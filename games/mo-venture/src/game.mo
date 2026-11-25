@@ -534,7 +534,7 @@ pub def mo_venture_levels (levels : List Level) : App :=
     let a8 : App := app_add_system a7 "mo.spin" update_s (WorldM.modify spin_step) in
     let a9 : App := app_add_system a8 "mo.camera" update_s (WorldM.modify follow) in
     let world : World := world_set_campaign (level_world l.looks first)
-                             { levels := Shared.get sh, index := 0, looks := l.looks, hero := hero_xiaozhu : Campaign } in
+                             { levels := levels, index := 0, looks := l.looks, hero := hero_xiaozhu : Campaign } in
     app_set_light
         (app_set_clear_color (app_set_initial_world (app_set_assets a9 l.assets) world) (color 0.5 0.74 0.95 1.0))
         (sun_for first)

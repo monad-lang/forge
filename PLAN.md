@@ -1429,7 +1429,7 @@ Recorded in full, with repros and the workarounds above, in
 | G5 | `web_wasm`'s GL enums have no `Copy` (the `Node` half is fixed: web_wasm declares `Copy Node` since monad `b0fe09df`) | enums rebuilt per use |
 | G6 | the web loader contract is oak-named and single-app (`Keep`) | forge exports `oak_mount`/`oak_dispatch_event`/a no-op `oak_tick` |
 | G7 | web host JS and stubs are not shipped to consumers; the loader generator and the wasm build need undocumented env | `scripts/web-smoke.sh` reads them from a monad checkout at the pin; `devenv.nix` sets `MONAD_WEB_CC` |
-| G8 | no `I64` -> `F64` in `init` | `f64_of_i64` in forge-math |
+| G8 | no `I64` -> `F64` in `init` | ✅ FIXED: `init::math` (monad `92f56d8e`, pin `0da9c1f6`) has `I64.to_f64`, `F64.sqrt`/`sin`/`cos`/`abs`/`round`/`floor`/…; forge-math's `f64_of_i64` and friends delegate |
 | G9 | `web_event`'s `WebEvent` cannot be named through `web_wasm`; trying breaks field access | one `WebEvent.current` getter per field in `forge_app::web` |
 | G10 | no prefix `!` on `Bool` (misleading "expected '('") | `Bool.not` |
 | G11 | no field access on a call result: `(f x).yaw` is "unknown variable 'yaw'" | bind with `let`, or a getter |
@@ -1451,6 +1451,8 @@ Recorded in full, with repros and the workarounds above, in
 | G27 | `web_wasm` has no audio API (no Web Audio, no `<audio>` control) | Mo Venture's game names its sound events in the HUD; the page mirrors them on a hidden element, and `web/audio.js` plays them with Web Audio |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge has not yet dropped those workarounds; that's the next cleanup. G4 now makes an unresolved `use` an error.
+
+The `0da9c1f6` pin (2026-11-25) carries `init::math`: `F64.sqrt`, `F64.sin`/`cos`/`atan2`, `F64.abs`/`min`/`max`/`clamp`, the rounding family, `F64.exp`/`ln`/`pow`, and `I64.to_f64`. It is pure Monad over the arithmetic natives, so it works natively and on wasm. Forge's `motes/forge-math/src/num.mo` is now a set of one-line aliases onto it (two keep a guard: `f64_sqrt` of a negative is 0, `f64_round` is ties-to-even). The newest published nightly (`nightly-2026-11-24-a668d7b`) predates `init::math`, while the lock is at `0da9c1f6`, and the compiler reads the ambient `init` from the active toolchain home; until the next nightly ships, builds need a compiler built from the checkout plus `MONAD_HOME` at a home whose active install is that checkout — see AGENTS.md.
 
 ## TDD approach
 

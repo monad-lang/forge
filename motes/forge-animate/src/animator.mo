@@ -42,6 +42,12 @@ pub instance Copy Channel {
     def copy (c : Channel) : Pair Channel Channel := Pair.pair c c
 }
 
+/// Immutable (see the `Copy` instance); a clone is the same value. It lets
+/// `clip` walk a list it also stores.
+pub instance Clone Channel {
+    def clone (c : Shared Channel) : Channel := Shared.get c
+}
+
 pub def channel (target : String) (tr : Track) : Channel := { target := target, track := tr : Channel }
 
 /// A named time in a clip. `Copy`.
@@ -74,7 +80,7 @@ def longest (cs : List Channel) (acc : F64) : F64 :=
 /// A clip as long as its longest track.
 pub def clip (channels : List Channel) (markers : List Marker) : Clip :=
     let sh : Shared (List Channel) := Shared.of channels in
-    { channels := Shared.get sh, markers := markers, duration := longest (Shared.get sh) 0.0 : Clip }
+    { channels := channels, markers := markers, duration := longest (Clone.clone sh) 0.0 : Clip }
 
 /// A clip of exactly `duration` seconds (a loop may end after its last key).
 pub def clip_timed (duration : F64) (channels : List Channel) (markers : List Marker) : Clip :=

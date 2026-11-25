@@ -1,11 +1,12 @@
 // forge-math: Vec2/Vec3/Vec4, Quat, Mat3/Mat4, and intersection primitives.
 // Phase 3, see ../../../PLAN.md.
 //
-// `num` is the F64 layer the rest of this mote is built on (there is no
-// `sqrt`/`sin`/`cos`/int->float in the toolchain). Only the handful of
-// scalars a CONSUMER cannot do without are re-exported -- a mesh builder
-// needs `sin`/`cos` and a segment count as a float, a game needs an angle --
-// the approximation helpers stay private.
+// `num` is the F64 layer the rest of this mote is built on: stable `f64_*`
+// names over the toolchain's `init::math` (`F64.sqrt`/`sin`/`cos`/`abs`,
+// `F64.round_half_even`, `I64.to_f64`, ...). Only the handful of scalars a
+// CONSUMER cannot do without are re-exported -- a mesh builder needs
+// `sin`/`cos` and a segment count as a float, a game needs an angle -- the
+// approximation helpers stay private.
 //
 // `Array` is not usable (not `pub` in `std::array`), and the toolchain ships no
 // generic `Vec (N : I64)` that could derive `Copy`, so each vector size is its

@@ -41,10 +41,31 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 
 ## Keep the monad pin current
 
-`mote.toml` tracks monad's `main` for `web_wasm`; `mote.lock` pins the
-commit. Run `monad update` when starting work. If `git_commit` in
-`mote.lock` changes, check that commit out in `../monad`, re-run
-`monad test -w` and `scripts/web-smoke.sh`, and commit the lock.
+`mote.toml` tracks monad's `main` (and now atproto-monad's `main`, which
+tracks monad's); `mote.lock` pins the commits. Run `monad update` when
+starting work. If `git_commit` in `mote.lock` changes, check that commit out
+in `../monad`, re-run `monad test -w` and `scripts/web-smoke.sh`, and commit
+the lock.
+
+Nightlies lag `main`, and a compiler only accepts a lock at its own commit.
+When the pin is newer than the newest `monadup` nightly (e.g. it moved for a
+just-landed `init` change), build one from the checkout and use it by
+absolute path:
+
+    cd ../monad && MONAD_HOST_BIN=monad scripts/build-self-hosted.sh "$PWD/target-monad/main"
+
+The compiler alone is not enough: it reads the ambient `init`/`std` (and the
+git-mote checkouts) from the active toolchain home. Until a nightly built
+from the pin ships, run with a `MONAD_HOME` whose active install is the
+checkout — the compiler built above, with `init`/`std`/`runtime`/... next to
+it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
+`~/.monad/cache` so the git motes still resolve. Then:
+
+    MONAD_HOME=<home> MONAD=<home>/downloads/<tag>/monad MONAD_SRC=../monad \
+        scripts/web-build.sh mo-venture
+
+`init::math` (the elementary functions) is why the pin moved; a compiler and
+toolchain older than `0da9c1f6` do not have `F64.sqrt`/`sin`/`cos`/`abs`.
 
 ## Monad idioms that save a failed compile
 
