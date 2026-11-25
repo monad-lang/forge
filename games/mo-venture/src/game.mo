@@ -6,6 +6,8 @@
 //   forge.orbit  camera rotation and zoom from input
 //   mo.animate   moving platforms, flags and the gem (forge-animate); carrier deltas
 //   mo.move      Mo's controller (carried by moving platforms)
+//   mo.finish    after the goal the play systems stop; this ages the win
+//                message (the autopilot's pause before the next level)
 //   mo.rules     sparks, checkpoints, falls, goal, HUD
 //   mo.banner    the goal message and the level on the HUD
 //   mo.tween     spark pops, squash and stretch
@@ -28,10 +30,11 @@ use forge_scene {Transform, transform_new, transform_name, entity_transform}
 use forge_schedule {update_s, world_time, time_elapsed}
 use forge_render {
     color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
-    light_with_env, env_new, light_fit_bounds
+    light_with_env, env_new, env_with_sky, light_fit_bounds
 }
 use forge_collide {Scene, collision_scene}
 use lib::level_gltf {level_to_gltf, level_of_gltf}
+use lib::sound {world_sound, world_clear_sounds, music_for}
 use forge_animate {animate_step, tween_step}
 use forge_app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world, app_set_clear_color, app_set_light,
@@ -41,7 +44,8 @@ use forge_app {
 }
 use lib::level {
     Level, skyway, level_name, level_start, level_kill_y, LevelSky, level_sky, level_bounds,
-    sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far
+    sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
+    sky_horizon, sky_zenith, sky_planet_dir, sky_planet_color, sky_planet_size
 }
 use lib::levels {all_levels}
 use lib::hero {hero_xiaozhu, hero_next, hero_name}
@@ -50,10 +54,11 @@ use lib::look {
 }
 use lib::mo {
     world_set_intent, world_intent, find_mo, find_companion, mo_position, entity_mo, mo_move, mo_move_in, carriers_step,
-    mo_swap, mo_hero, mo_facing, world_set_follow_intent, intent_swapped, intent_none, Intent, MoState
+    mo_swap, mo_hero, mo_facing, mo_grounded, world_set_follow_intent, intent_swapped, intent_none, Intent, MoState
 }
 use lib::rules {
-    rules_step, rules_step_in, GameState, world_game_opt, game_falls, game_won, game_message_age, world_clear_game
+    rules_step, rules_step_in, crumble_step, sign_step, stars_for, world_age_finished, GameState,
+    world_game_opt, game_sparks, game_total, game_falls, game_won, game_message_age, world_clear_game
 }
 use lib::bot {Bot, Thought, world_bot, world_set_bot, bot_think, bot_toggle, bot_on, bot_is_on, bot_resync, bot_restart}
 use lib::controls {keys_intent, autopilot_pressed}
@@ -173,7 +178,10 @@ pub def control_step (world : World) : World := control_step_in (collision_scene
 
 def control_step_in (sc : Scene) (world : World) : World :=
     let i : Intent := world_intent world in
-    let w1 : World := if intent_swapped i then mo_swap world else world in
+    // Swap only to a hero standing on ground: swapping to one in mid-air
+    // (or falling off the level, before the leash fetches it) would hand the
+    // player a fall. The press is simply ignored until then.
+    let w1 : World := if intent_swapped i && companion_grounded world then world_sound (mo_swap world) "swap" else world in
     let w2 : World :=
         match find_mo w1 {
             Option.some p => set_campaign_hero w1 (mo_hero (entity_mo w1 p)),
@@ -187,6 +195,13 @@ def control_step_in (sc : Scene) (world : World) : World :=
                 Option.some c0 => follow_for sc w2 p c0
             },
         Option.none => w2
+    }
+
+/// Is the companion standing on ground (a hero worth swapping to)?
+def companion_grounded (world : World) : Bool :=
+    match find_companion world {
+        Option.some c => mo_grounded (entity_mo world c),
+        Option.none => false
     }
 
 /// Compute the companion's slot and intent for this frame, and remember the
@@ -299,7 +314,8 @@ pub def campaign_step (world : World) : World :=
         Option.none => world
     }
 
-/// The goal message, and which level this is.
+/// Which level this is, whether it has ended (and with how many stars), and
+/// the goal message.
 pub def banner_step (world : World) : World :=
     match world_campaign_opt world {
         Option.some c0 =>
@@ -307,11 +323,27 @@ pub def banner_step (world : World) : World :=
             let n : I64 := campaign_count c in
             let w1 : World := hud_set world "level" (String.concat (I64.to_string (c.index + 1)) (String.concat "/" (I64.to_string n))) in
             let w1h : World := hud_set w1 "hero" (hero_name (world_hero w1)) in
-            let w2 : World := hud_set w1h "level-name" (level_name (level_of c c.index)) in
-            if won_for w2 >= 0.0
-            then hud_set w2 "message" (if c.index + 1 < n then "Goal! Enter: next level" else "Goal! Every level done")
-            else w2,
+            let w2m : World := hud_set w1h "level-name" (level_name (level_of c c.index)) in
+            let w2 : World := hud_set w2m "music" (music_for (level_name (level_of c c.index))) in
+            let won : Bool := won_for w2 >= 0.0 in
+            let has_next : Bool := c.index + 1 < n in
+            let w3 : World := hud_set w2 "won" (if won then "1" else "0") in
+            let w4 : World := hud_set w3 "has-next" (if has_next then "1" else "0") in
+            if won
+            then hud_set
+                     (hud_set w4 "message" (if has_next then "Goal! Enter: next level" else "Goal! Every level done"))
+                     "stars" (stars_text w4)
+            else w4,
         Option.none => world
+    }
+
+/// The finish card's stars for this run (1..3): goal, every spark, no falls.
+def stars_text (world : World) : String :=
+    match world_game_opt world {
+        Option.some g0 =>
+            let g : GameState := g0 in
+            I64.to_string (stars_for (game_sparks g) (game_total g) (game_falls g)),
+        Option.none => "1"
     }
 
 // ── Camera and sun ──────────────────────────────────────────────────
@@ -343,7 +375,8 @@ pub def sun_for (lv : Level) : Light :=
     let sk : LevelSky := level_sky lv in
     let base : Light :=
         light_with_env (light_with_shadows (light_sun (sky_sun sk) (sky_tint sk) 0.62 0.42) 22.0 70.0 2048)
-            (env_new (sky_sky sk) (sky_ground sk) sky_rgb (sky_fog_near sk) (sky_fog_far sk)) in
+            (env_with_sky (env_new (sky_sky sk) (sky_ground sk) (sky_horizon sk) (sky_fog_near sk) (sky_fog_far sk))
+                (sky_zenith sk) 1.0 (sky_planet_dir sk) (sky_planet_color sk) (sky_planet_size sk)) in
     match level_bounds lv {
         Pair.pair lo hi => light_fit_bounds base lo hi
     }
@@ -418,6 +451,25 @@ pub def move_step (world : World) : World :=
     let sc : Scene := collision_scene world in
     rules_step_in (world_level world) sc (mo_move_in sc world)
 
+// ── The end of a level ──────────────────────────────────────────────
+
+/// The run has reached the goal: the level has ended. The page shows its
+/// finish card (stars, the run's scores, NEXT/REPLAY/LEVELS) and the play
+/// systems below stop, so Mo cannot keep running, fall or be zapped behind
+/// it. The campaign, banner, animators, tweens and camera keep running:
+/// Enter (next level), Backspace (restart) and the level keys still work.
+pub def world_finished (world : World) : Bool := won_for world >= 0.0
+
+pub def think_playing (world : World) : World :=
+    if world_finished world then world else think_step world
+
+pub def move_playing (world : World) : World :=
+    if world_finished world then world else move_step world
+
+/// No sign card over the finish card.
+pub def signs_playing (world : World) : World :=
+    if world_finished world then world else sign_step world
+
 // ── Animation and rules ─────────────────────────────────────────────
 
 /// The animators (movers, flags, the gem), then each mover's delta.
@@ -465,13 +517,19 @@ pub def mo_venture_levels (levels : List Level) : App :=
         Option.some lv => lv,
         Option.none => skyway
     } in
-    let a0 : App := app_add_system app_new "mo.campaign" update_s (WorldM.modify campaign_step) in
-    let a1c : App := app_add_system a0 "mo.think" update_s (WorldM.modify think_step) in
+    let a00 : App := app_add_system app_new "mo.sound.clear" update_s (WorldM.modify world_clear_sounds) in
+    let a0 : App := app_add_system a00 "mo.campaign" update_s (WorldM.modify campaign_step) in
+    let a1c : App := app_add_system a0 "mo.think" update_s (WorldM.modify think_playing) in
     let a2 : App := app_add_orbit_camera a1c (camera_at first) in
     let a3 : App := app_add_system a2 "mo.animate" update_s (WorldM.modify animate_level) in
-    let a5 : App := app_add_system a3 "mo.move" update_s (WorldM.modify move_step) in
-    let a5c : App := app_add_system a5 "mo.companion" update_s (WorldM.modify companion_now) in
-    let a6 : App := app_add_system a5c "mo.banner" update_s (WorldM.modify banner_step) in
+    let a5 : App := app_add_system a3 "mo.move" update_s (WorldM.modify move_playing) in
+    // The play systems stop at the goal, so the win message's age (which the
+    // autopilot's pause before the next level reads) is kept here.
+    let a5f : App := app_add_system a5 "mo.finish" update_s (WorldM.modify world_age_finished) in
+    let a5k : App := app_add_system a5f "mo.crumble" update_s (WorldM.modify crumble_step) in
+    let a5c : App := app_add_system a5k "mo.companion" update_s (WorldM.modify companion_now) in
+    let a6b : App := app_add_system a5c "mo.banner" update_s (WorldM.modify banner_step) in
+    let a6 : App := app_add_system a6b "mo.signs" update_s (WorldM.modify signs_playing) in
     let a7 : App := app_add_system a6 "mo.tween" update_s (WorldM.modify tween_step) in
     let a8 : App := app_add_system a7 "mo.spin" update_s (WorldM.modify spin_step) in
     let a9 : App := app_add_system a8 "mo.camera" update_s (WorldM.modify follow) in

@@ -93,7 +93,7 @@ def test_bot_finishes_the_tiny_level : Bool :=
 #[test]
 def test_bot_finishes_the_skyway : Bool :=
     let a : App := mo_venture_autopilot skyway in
-    let r : Run := play a (app_initial_world a) 0 3600 in
+    let r : Run := play a (app_initial_world a) 0 5400 in
     let g : GameState := game_of r.world in
     // The bot's line (edge jumps, aimed landings) passes over a few sparks;
     // it must still take most of them, never fall, and pass both checkpoints.
@@ -119,23 +119,23 @@ def test_bot_runs_are_deterministic : Bool :=
 
 #[cfg test]
 #[test]
-def test_bot_finishes_cloud_steps : Bool := bot_clears cloud_steps 3600
+def test_bot_finishes_cloud_steps : Bool := bot_clears cloud_steps 5400
 
 #[cfg test]
 #[test]
-def test_bot_finishes_drift_docks : Bool := bot_clears drift_docks 6000
+def test_bot_finishes_drift_docks : Bool := bot_clears drift_docks 8000
 
 #[cfg test]
 #[test]
-def test_bot_finishes_sun_spire : Bool := bot_clears sun_spire 6000
+def test_bot_finishes_sun_spire : Bool := bot_clears sun_spire 8000
 
 #[cfg test]
 #[test]
-def test_bot_finishes_vine_wall : Bool := bot_clears vine_wall 6000
+def test_bot_finishes_vine_wall : Bool := bot_clears vine_wall 8000
 
 #[cfg test]
 #[test]
-def test_bot_finishes_brick_yard : Bool := bot_clears brick_yard 6000
+def test_bot_finishes_brick_yard : Bool := bot_clears brick_yard 9000
 
 /// The ability levels play the same way twice.
 #[cfg test]

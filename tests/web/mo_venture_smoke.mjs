@@ -16,6 +16,9 @@
 //   - autopilot: P hands Mo to the route bot, which climbs the stairs and
 //     collects sparks without falling;
 //   - context loss: a lost frame draws nothing; restore draws again;
+//   - the goal ends the level: level 3's goal is moved next to its start, so
+//     walking in shows the finish card (stars, scores, NEXT), freezes Mo and
+//     NEXT starts level 4;
 //   - heap: a further LONG_FRAMES frames (default 900, 15 s of play) keep
 //     the wasm memory under HEAP_CEILING_MIB (default 256). The game makes
 //     about 11 MB of garbage per frame; before monad's web collector
@@ -41,10 +44,23 @@ installDocument();
 // (`/levels/<n>.gltf`) at start. There is no broker here: `/api/me` is a
 // 404 (the start screen says "offline"), and the level files are served
 // from the build directory, so the shipped files are what the game plays.
-const ORIGIN = 'http://127.0.0.1:8080';
+const ORIGIN = process.env.ORIGIN || 'http://127.0.0.1:8080';
+const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)/.test(ORIGIN);
 globalThis.location.origin = ORIGIN;
 const fetched = [];
 const encoder = new TextEncoder();
+// Level 3 is the finish check's level (see the end of this file): its goal is
+// moved to just past its start, so walking in from the spawn ends the level
+// in a few frames instead of a full playthrough. The page fetches this file
+// only when its start-screen card is clicked, which the level-list check does.
+function goal_next_to_start(text) {
+  const doc = JSON.parse(text);
+  const start = doc.nodes.find((n) => n.extras && n.extras.mo === 'start');
+  const goal = doc.nodes.find((n) => n.extras && n.extras.mo === 'goal');
+  const [x, y, z] = start.translation;
+  goal.translation = [x, y + 0.6, z - 3];
+  return JSON.stringify(doc);
+}
 globalThis.fetch = async (url) => {
   const u = String(url);
   fetched.push(u);
@@ -53,7 +69,11 @@ globalThis.fetch = async (url) => {
   const m = u.match(/\/levels\/(\d+)\.gltf$/);
   if (m) {
     const file = join(dirname(path), 'levels', `${m[1]}.gltf`);
-    if (existsSync(file)) { status = 200; text = readFileSync(file, 'utf8'); }
+    if (existsSync(file)) {
+      status = 200;
+      text = readFileSync(file, 'utf8');
+      if (m[1] === '3') text = goal_next_to_start(text);
+    }
   }
   const body = encoder.encode(text);
   return {
@@ -169,6 +189,21 @@ byId('level-0').fire('click', { button: 0 });
 frames(1);
 byId('start-play').fire('click', { button: 0 });
 
+// On a real host the autopilot is not offered: no AUTO, and P does nothing.
+if (!LOCAL) {
+  frames(40);
+  if (byId('t-pilot')) fail('AUTO is shown on a page served from a real host');
+  const before = byId('hud-pos') ? byId('hud-pos').textContent : '';
+  window.fire('keydown', { code: 'KeyP', key: 'p' });
+  frames(2);
+  window.fire('keyup', { code: 'KeyP', key: 'p' });
+  frames(60);
+  const after = byId('hud-pos') ? byId('hud-pos').textContent : '';
+  if (before !== after) fail(`P moved Mo on a real host (${before} -> ${after})`);
+  console.log(`ok: ${path} [${mode}] -> on ${ORIGIN}: no AUTO, P ignored`);
+  process.exit(0);
+}
+
 // ── mount ──
 // The first frame that draws is frame 1 for every check below.
 let f1 = null;
@@ -180,13 +215,19 @@ if (!f1) fail('the game never drew after Play');
 if (byId('start')) fail('Play did not leave the start screen');
 if (count(f1, 'drawElements') < 40) fail(`frame 1 drew ${count(f1, 'drawElements')} meshes, want the whole level`);
 settle(4);
-if (hud('sparks') !== '0/20') fail(`HUD sparks ${JSON.stringify(hud('sparks'))}, want "0/20"`);
+if (hud('sparks') !== '0/25') fail(`HUD sparks ${JSON.stringify(hud('sparks'))}, want "0/25"`);
 
 // ── shadows ──
 if (count(f1, 'createFramebuffer') !== (shadows ? 1 : 0)) fail(`frame 1 made ${count(f1, 'createFramebuffer')} framebuffers`);
-if (shadows) {
-  if (count(f1, 'checkFramebufferStatus') !== 1) fail('the shadow framebuffer was not checked');
-  if (count(f1, 'linkProgram') !== 1) fail(`frame 1 linked ${count(f1, 'linkProgram')} programs, want the depth program`);
+if (shadows && count(f1, 'checkFramebufferStatus') !== 1) fail('the shadow framebuffer was not checked');
+// Frame 1 links the space sky's program (and the depth program with shadows),
+// and draws the sky as one full-screen triangle before the scene.
+if (count(f1, 'linkProgram') !== (shadows ? 2 : 1)) fail(`frame 1 linked ${count(f1, 'linkProgram')} programs, want the sky${shadows ? ' and depth' : ''} program(s)`);
+{
+  const n = f1.map((c) => c[0]);
+  const sky = n.indexOf('drawArrays');
+  if (count(f1, 'drawArrays') !== 1) fail(`frame 1 drew the sky ${count(f1, 'drawArrays')} times`);
+  if (!(sky >= 0 && sky < n.lastIndexOf('drawElements'))) fail('the sky was not drawn before the scene');
 }
 {
   const f = frame();
@@ -226,9 +267,18 @@ window.fire('keyup', { code: 'Space', key: ' ' });
 frames(40);
 const [, yDown] = pos();
 if (!(yUp > y0 + 0.8)) fail(`Space lifted Mo only to y ${yUp}`);
+// Sound: the jump and the landing reached the audio bridge's element.
+{
+  const a = byId('forge-audio');
+  if (!a || !(Number(a.attrs['data-seq']) >= 1)) fail(`the audio element saw no sound events (data-seq ${a && a.attrs['data-seq']})`);
+  if (a.attrs['data-music'] !== 'skyway') fail(`the music for the Skyway is ${JSON.stringify(a.attrs['data-music'])}`);
+}
 if (!(Math.abs(yDown - y0) < 0.05)) fail(`after the jump Mo is at y ${yDown}, want back on the ground`);
 
 // ── autopilot ──
+// The page is served from 127.0.0.1, so the developer's AUTO button is there
+// (the ORIGIN=https://... run below checks it is not on a real host).
+if (touch && !byId('t-pilot')) fail('AUTO is missing on a page served from this machine');
 const sparksBefore = Number((hud('sparks') || '0/').split('/')[0]);
 window.fire('keydown', { code: 'KeyP', key: 'p' });
 frame();
@@ -236,6 +286,7 @@ window.fire('keyup', { code: 'KeyP', key: 'p' });
 frames(110);
 const [, yBot, zBot] = pos();
 const sparksAfter = Number((hud('sparks') || '0/').split('/')[0]);
+const sparksAtAutopilot = hud('sparks');
 if (!(zBot < -6 && yBot > 1.8)) fail(`the autopilot did not climb the stairs (at ${hud('pos')})`);
 if (!(sparksAfter >= sparksBefore + 3)) fail(`the autopilot collected ${sparksAfter - sparksBefore} sparks`);
 if (hud('falls') !== '0') fail(`the autopilot fell ${hud('falls')} times`);
@@ -298,7 +349,7 @@ glStub.lost = true;
 if (count(frame(), 'drawElements') !== 0) fail('a lost context was drawn to');
 glStub.lost = false;
 const back = frame();
-if (count(back, 'linkProgram') !== (shadows ? 3 : 2) || count(back, 'drawElements') < 30) fail('the restored context did not draw the level');
+if (count(back, 'linkProgram') !== (shadows ? 4 : 3) || count(back, 'drawElements') < 30) fail('the restored context did not draw the level');
 if (count(back, 'createFramebuffer') !== (shadows ? 1 : 0)) fail('the restored context did not rebuild the shadow map');
 
 // ── heap: garbage is collected ──
@@ -317,4 +368,47 @@ for (let i = 0; i < longFrames; i++) {
 const msPerFrame = (Date.now() - loopStart) / longFrames;
 if (peak > ceiling) fail(`wasm memory reached ${mib(peak)} MiB over ${longFrames} frames (ceiling ${mib(ceiling)} MiB)`);
 
-console.log(`ok: ${path} [${mode}] -> setup, HUD, idle, run, jump, touch stick, autopilot up the stairs (sparks ${hud('sparks')}), loss + restore, ${longFrames} more frames at ${msPerFrame.toFixed(2)} ms/frame, peak ${mib(peak)} MiB`);
+// ── the goal ends the level ──
+// Level 3's file (fetched when its start-screen card was clicked above) has
+// its goal just past its start, so walking in finishes it. The level key 3
+// switches to it; reaching the goal must end the level: the finish card with
+// the run's stars and scores, a NEXT button, and a frozen Mo behind it.
+window.fire('keydown', { code: 'Digit3', key: '3' });
+frame();
+window.fire('keyup', { code: 'Digit3', key: '3' });
+frames(3);
+window.fire('keydown', { code: 'KeyW', key: 'w' });
+let fin = null;
+for (let i = 0; i < 180 && !(fin = byId('finish-dialog')); i++) frame();
+window.fire('keyup', { code: 'KeyW', key: 'w' });
+if (!fin) fail(`reaching the goal did not show #finish-dialog (title ${text(byId('hud-title'))})`);
+{
+  const levelLine = text(byId('finish-level'));
+  if (!levelLine.includes('Drift Docks') || !levelLine.includes('/6')) {
+    fail(`the finish card's level line is ${JSON.stringify(levelLine)}`);
+  }
+  // Only the start's spark, and no fall: the goal plus the clean run.
+  const stars = text(byId('finish-stars'));
+  const filled = (stars.match(/★/g) || []).length;
+  const want = 1 + (hud('falls') === '0' ? 1 : 0);
+  if (filled !== want) fail(`the finish card shows ${filled} stars (${stars}), want ${want}`);
+  if (text(byId('finish-sparks')) !== hud('sparks')) fail('the finish card sparks differ from the HUD');
+  if (text(byId('finish-time')) !== hud('time')) fail('the finish card time differs from the HUD');
+  if (text(byId('finish-falls')) !== hud('falls')) fail('the finish card falls differ from the HUD');
+  if (!byId('finish-next')) fail('the finish card has no NEXT button');
+}
+// The level has ended: W does not move Mo behind the card.
+{
+  const before = hud('pos');
+  window.fire('keydown', { code: 'KeyW', key: 'w' });
+  frames(20);
+  window.fire('keyup', { code: 'KeyW', key: 'w' });
+  if (hud('pos') !== before) fail(`the ended level still moves Mo (${before} -> ${hud('pos')})`);
+}
+// NEXT starts the next level.
+byId('finish-next').fire('click', { button: 0 });
+frames(4);
+if (byId('finish-dialog')) fail('NEXT did not leave the finish card');
+if (!/Sun Spire/.test(text(byId('hud-title')))) fail(`NEXT did not start the next level (${text(byId('hud-title'))})`);
+
+console.log(`ok: ${path} [${mode}] -> setup, HUD, idle, run, jump, touch stick, autopilot up the stairs (sparks ${sparksAtAutopilot}), loss + restore, ${longFrames} more frames at ${msPerFrame.toFixed(2)} ms/frame, peak ${mib(peak)} MiB, goal ends the level (finish card, stars, NEXT)`);

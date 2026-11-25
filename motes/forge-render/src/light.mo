@@ -61,16 +61,46 @@ pub struct LightEnv {
     ground : Vec3,
     fog : Vec3,
     fog_near : F64,
-    fog_far : F64
+    fog_far : F64,
+    /// The backdrop a backend draws behind everything (`sky_on`): a gradient
+    /// from `fog` at the horizon to `zenith`, a starfield of brightness
+    /// `stars`, and a planet toward `planet_dir` of angular radius
+    /// `planet_size` (radians; 0: none).
+    sky_on : Bool,
+    zenith : Vec3,
+    stars : F64,
+    planet_dir : Vec3,
+    planet_color : Vec3,
+    planet_size : F64
 }
 
 /// White hemisphere, no fog: exactly the old flat ambient.
 pub def env_plain : LightEnv :=
-    { sky := vec3 1.0 1.0 1.0, ground := vec3 1.0 1.0 1.0, fog := vec3 1.0 1.0 1.0,
-      fog_near := 0.0, fog_far := 0.0 : LightEnv }
+    env_new (vec3 1.0 1.0 1.0) (vec3 1.0 1.0 1.0) (vec3 1.0 1.0 1.0) 0.0 0.0
 
 pub def env_new (sky : Vec3) (ground : Vec3) (fog : Vec3) (fog_near : F64) (fog_far : F64) : LightEnv :=
-    { sky := sky, ground := ground, fog := fog, fog_near := fog_near, fog_far := fog_far : LightEnv }
+    { sky := sky, ground := ground, fog := fog, fog_near := fog_near, fog_far := fog_far,
+      sky_on := false, zenith := fog, stars := 0.0, planet_dir := vec3 0.0 1.0 0.0,
+      planet_color := vec3 1.0 1.0 1.0, planet_size := 0.0 : LightEnv }
+
+/// `e` with a drawn backdrop (see `LightEnv`): the horizon is `e`'s fog
+/// colour, so the scene fades into the sky.
+pub def env_with_sky (e : LightEnv) (zenith : Vec3) (stars : F64) (planet_dir : Vec3) (planet_color : Vec3)
+    (planet_size : F64) : LightEnv :=
+    { e with sky_on := true, zenith := zenith, stars := stars, planet_dir := v3_normalize planet_dir,
+             planet_color := planet_color, planet_size := planet_size }
+
+pub def env_sky_on (e : LightEnv) : Bool := e.sky_on
+
+pub def env_zenith (e : LightEnv) : Vec3 := e.zenith
+
+pub def env_stars (e : LightEnv) : F64 := e.stars
+
+pub def env_planet_dir (e : LightEnv) : Vec3 := e.planet_dir
+
+pub def env_planet_color (e : LightEnv) : Vec3 := e.planet_color
+
+pub def env_planet_size (e : LightEnv) : F64 := e.planet_size
 
 pub def env_sky (e : LightEnv) : Vec3 := e.sky
 

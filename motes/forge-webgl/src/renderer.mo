@@ -60,7 +60,7 @@ use web_wasm::gl {
     Gl.create_buffer, Gl.bind_buffer, Gl.delete_buffer,
     Gl.vertex_attrib_pointer, Gl.enable_vertex_attrib,
     Gl.viewport, Gl.clear_color, Gl.clear, Gl.enable, Gl.blend_func, Gl.depth_func,
-    Gl.draw_elements, Gl.disable, Gl.color_mask, Gl.polygon_offset,
+    Gl.draw_elements, Gl.draw_arrays, Gl.depth_mask, Gl.disable, Gl.color_mask, Gl.polygon_offset,
     Gl.create_framebuffer, Gl.bind_framebuffer, Gl.bind_default_framebuffer, Gl.delete_framebuffer,
     Gl.framebuffer_texture, Gl.framebuffer_complete, Gl.tex_image_depth,
     Gl.create_texture, Gl.bind_texture, Gl.delete_texture, Gl.active_texture,
@@ -80,11 +80,13 @@ use forge_render::{
     FramePlan, plan_clears, plan_clear_color, plan_view, plan_projection, plan_draws, plan_light,
     plan_shadows, plan_light_view_projection, plan_casters, plan_eye,
     Light, light_toward, light_diffuse, light_ambient, light_map_size,
-    LightEnv, light_env, env_sky, env_ground, env_fog, env_fog_near, env_fog_far
+    LightEnv, light_env, env_sky, env_ground, env_fog, env_fog_near, env_fog_far,
+    env_sky_on, env_zenith, env_stars, env_planet_dir, env_planet_color, env_planet_size,
+    plan_inverse_view_projection
 }
 use lib::shaders {
     vertex_source, flat_fragment_source, textured_fragment_source,
-    depth_vertex_source, depth_fragment_source,
+    depth_vertex_source, depth_fragment_source, sky_vertex_source, sky_fragment_source,
     vertex_stride_bytes, uv_offset_bytes, normal_offset_bytes
 }
 
@@ -386,7 +388,40 @@ pub struct WebGlRenderer {
     shadow : Ref ShadowState,
     /// The largest shadow map this page allows (`webgl_set_shadow_cap`): a
     /// phone gets 1024^2 rather than the light's 2048^2.
-    shadow_cap : Ref I64
+    shadow_cap : Ref I64,
+    /// The backdrop program (built on the first frame that wants a sky) and
+    /// a frame counter that makes the stars twinkle.
+    sky : Ref SkyState,
+    ticks : Ref I64
+}
+
+/// The backdrop's GL objects: its program, slots and the triangle's buffer.
+struct SkyGl {
+    program : GlProgram,
+    a_pos : I64,
+    u_inv_vp : Slot,
+    u_zenith : Slot,
+    u_horizon : Slot,
+    u_stars : Slot,
+    u_planet_dir : Slot,
+    u_planet_color : Slot,
+    u_planet_size : Slot,
+    u_time : Slot,
+    buffer : GlBuffer
+}
+
+instance Copy SkyGl {
+    def copy (s : SkyGl) : Pair SkyGl SkyGl := Pair.pair s s
+}
+
+type SkyState {
+    sky_untried,
+    sky_failed,
+    sky_ready (gl : SkyGl)
+}
+
+instance Copy SkyState {
+    def copy (s : SkyState) : Pair SkyState SkyState := Pair.pair s s
 }
 
 pub instance Copy WebGlRenderer {
@@ -395,9 +430,11 @@ pub instance Copy WebGlRenderer {
 
 def renderer_new (canvas : Node) (ctx : GlContext) (programs : Ref Programs)
     (meshes : Ref (HashMap I64 GpuMesh)) (textures : Ref (HashMap I64 GpuTexture))
-    (assets : Ref Assets) (lost : Ref Bool) (shadow : Ref ShadowState) (cap : Ref I64) : WebGlRenderer :=
+    (assets : Ref Assets) (lost : Ref Bool) (shadow : Ref ShadowState) (cap : Ref I64)
+    (sky : Ref SkyState) (ticks : Ref I64) : WebGlRenderer :=
     { canvas := canvas, ctx := ctx, programs := programs, meshes := meshes,
-      textures := textures, assets := assets, lost := lost, shadow := shadow, shadow_cap := cap
+      textures := textures, assets := assets, lost := lost, shadow := shadow, shadow_cap := cap,
+      sky := sky, ticks := ticks
       : WebGlRenderer }
 
 // ── Uploads ─────────────────────────────────────────────────────────
@@ -600,7 +637,9 @@ def finish_setup (canvas : Node) (ctx : GlContext) (assets : Assets) (ps : Progr
     let lost <- Ref.new false;
     let shadow <- Ref.new ShadowState.shadow_untried;
     let cap <- Ref.new 4096;
-    let r : WebGlRenderer := renderer_new canvas ctx programs meshes textures held lost shadow cap;
+    let sky <- Ref.new SkyState.sky_untried;
+    let ticks <- Ref.new 0;
+    let r : WebGlRenderer := renderer_new canvas ctx programs meshes textures held lost shadow cap sky ticks;
     let _ <- init_state ctx;
     let _ <- upload_all r assets;
     IO.pure (Result.ok r)
@@ -714,6 +753,7 @@ def rebuilt (r : WebGlRenderer) (ps : Programs) : IO Bool := do {
     let _ <- upload_all r assets;
     let _ <- Ref.set r.lost false;
     let _ <- Ref.set r.shadow ShadowState.shadow_untried;
+    let _ <- Ref.set r.sky SkyState.sky_untried;
     IO.pure true
 }
 
@@ -874,11 +914,105 @@ def live_frame_lit (r : WebGlRenderer) (ps : Programs) (plan : FramePlan) (shado
     let size <- Gl.drawing_buffer_size ctx;
     let _ <- viewport_to ctx size;
     let _ <- if plan_clears plan then clear_to ctx (plan_clear_color plan) else IO.pure unit;
+    let _ <- sky_pass r plan;
     let eye : Vec3 := plan_eye plan;
     let _ <- prime ctx ps.flat (plan_view plan) (plan_projection plan) (plan_light plan) eye;
     let _ <- prime ctx ps.textured (plan_view plan) (plan_projection plan) (plan_light plan) eye;
     draw_go r ps (plan_draws plan) 0
 }
+
+// ── The backdrop ────────────────────────────────────────────────────
+
+def sky_build (r : WebGlRenderer) : IO SkyState := do {
+    let ctx : GlContext := r.ctx;
+    let built <- Gl.program ctx sky_vertex_source sky_fragment_source;
+    match built {
+        Result.err _ => IO.pure SkyState.sky_failed,
+        Result.ok p => sky_slots ctx p,
+    }
+}
+
+def sky_slots (ctx : GlContext) (p : GlProgram) : IO SkyState := do {
+    let a_pos <- Gl.attrib_location ctx p "a_pos";
+    let u_inv_vp <- Gl.uniform_location ctx p "u_inv_vp";
+    let u_zenith <- Gl.uniform_location ctx p "u_zenith";
+    let u_horizon <- Gl.uniform_location ctx p "u_horizon";
+    let u_stars <- Gl.uniform_location ctx p "u_stars";
+    let u_planet_dir <- Gl.uniform_location ctx p "u_planet_dir";
+    let u_planet_color <- Gl.uniform_location ctx p "u_planet_color";
+    let u_planet_size <- Gl.uniform_location ctx p "u_planet_size";
+    let u_time <- Gl.uniform_location ctx p "u_time";
+    let buf <- Gl.create_buffer ctx;
+    let _ <- Gl.bind_buffer ctx GlBufferTarget.array buf;
+    let tri <- Gl.f32_buf [0.0 - 1.0, 0.0 - 1.0, 3.0, 0.0 - 1.0, 0.0 - 1.0, 3.0];
+    let _ <- Gl.buffer_data_f32 ctx GlBufferTarget.array (Shared.of tri) GlUsage.static_draw;
+    IO.pure (SkyState.sky_ready
+        { program := p, a_pos := index_of a_pos, u_inv_vp := slot_of u_inv_vp, u_zenith := slot_of u_zenith,
+          u_horizon := slot_of u_horizon, u_stars := slot_of u_stars, u_planet_dir := slot_of u_planet_dir,
+          u_planet_color := slot_of u_planet_color, u_planet_size := slot_of u_planet_size,
+          u_time := slot_of u_time, buffer := buf : SkyGl })
+}
+
+def sky_settle (r : WebGlRenderer) (s : SkyState) : IO SkyState :=
+    match s {
+        SkyState.sky_untried => do {
+            let made <- sky_build r;
+            let _ <- Ref.set r.sky made;
+            IO.pure made
+        },
+        SkyState.sky_failed => IO.pure SkyState.sky_failed,
+        SkyState.sky_ready g => IO.pure (SkyState.sky_ready g)
+    }
+
+/// Draw the backdrop (when the light's environment asks for one): no depth
+/// test or write, so the scene draws over it.
+def sky_pass (r : WebGlRenderer) (plan : FramePlan) : IO Unit :=
+    if Bool.not (env_sky_on (light_env (plan_light plan))) then IO.pure unit
+    else do {
+        let s0 <- Ref.get r.sky;
+        let s <- sky_settle r s0;
+        match s {
+            SkyState.sky_ready g => sky_draw r g plan,
+            SkyState.sky_untried => IO.pure unit,
+            SkyState.sky_failed => IO.pure unit
+        }
+    }
+
+def sky_draw (r : WebGlRenderer) (g : SkyGl) (plan : FramePlan) : IO Unit := do {
+    let ctx : GlContext := r.ctx;
+    let e : LightEnv := light_env (plan_light plan);
+    let t0 <- Ref.get r.ticks;
+    let secs <- tick_time r t0;
+    let _ <- Gl.use_program ctx g.program;
+    let _ <- set_matrix ctx g.u_inv_vp (plan_inverse_view_projection plan);
+    let _ <- set_vec3 ctx g.u_zenith (env_zenith e);
+    let _ <- set_vec3 ctx g.u_horizon (env_fog e);
+    let _ <- set_float ctx g.u_stars (env_stars e);
+    let _ <- set_vec3 ctx g.u_planet_dir (env_planet_dir e);
+    let _ <- set_vec3 ctx g.u_planet_color (env_planet_color e);
+    let _ <- set_float ctx g.u_planet_size (env_planet_size e);
+    let _ <- set_float ctx g.u_time secs;
+    let _ <- Gl.bind_buffer ctx GlBufferTarget.array g.buffer;
+    let _ <- sky_attribute ctx g.a_pos;
+    let _ <- Gl.disable ctx GlCap.depth_test;
+    let _ <- Gl.depth_mask ctx false;
+    let _ <- Gl.draw_arrays ctx GlPrimitive.triangles 0 3;
+    let _ <- Gl.depth_mask ctx true;
+    Gl.enable ctx GlCap.depth_test
+}
+
+/// Advance the twinkle clock; the seconds it stood at.
+def tick_time (r : WebGlRenderer) (t : I64) : IO F64 := do {
+    let _ <- Ref.set r.ticks (t + 1);
+    IO.pure (f64_of_i64 t / 60.0)
+}
+
+def sky_attribute (ctx : GlContext) (index : I64) : IO Unit :=
+    if index < 0 then IO.pure unit
+    else do {
+        let _ <- Gl.vertex_attrib_pointer ctx index 2 GlAttribType.f32 false 8 0;
+        Gl.enable_vertex_attrib ctx index
+    }
 
 // ── Shadows ─────────────────────────────────────────────────────────
 

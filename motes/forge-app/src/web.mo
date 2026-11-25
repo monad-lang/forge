@@ -47,6 +47,7 @@ use web_wasm::types {Node}
 use web_wasm::dom {Dom.query}
 use web_wasm::window {Window.origin, Window.navigate}
 use web_wasm::fetch {Fetch.begin, Fetch.begin_with, Fetch.poll, Fetch.status, Fetch.read}
+use web_wasm::storage {Storage.get, Storage.set}
 use web_wasm::types {WebSocket, RequestId}
 use web_wasm::websocket {WebSocket.connect, WebSocket.next, WebSocket.send}
 use web_wasm::media {Media.matches}
@@ -75,7 +76,15 @@ use forge_render {Assets}
 use forge_online::api {path_ws_ticket, path_me, path_providers, path_logout, provider_start_path}
 use forge_online::identity {
     Provider, provider_name, provider_of, provider_label, Whoami, whoami_decode, whoami_identity, whoami_csrf,
-    identity_display, providers_info_decode, providers_list
+    identity_display, providers_info_decode, providers_list, ProvidersInfo, providers_client_name, providers_scope
+}
+use atproto_oauth::client_metadata {Atp.ClientConfig}
+use atproto_oauth::oauth {Atp.Session}
+use atproto_web::machine {Atp.State}
+use lib::signin {SignIn, sign_in_action, offered_providers, autopilot_allowed}
+use lib::online {
+    AtpTurn, AtpNext, turn_state, turn_next, online_config, online_begin, online_step, online_finish_if_callback,
+    online_busy, online_idle, online_clean_url, Xchg, xchg_idle, xchg_begin, xchg_step, xchg_stage, xchg_request, xchg_note
 }
 use forge_online::net {NetMsg, WireIntent, net_encode, wire_neutral, wire_intent, coop_protocol, role_host, role_guest}
 use web_event::websocket {WsEvent, WsData, WsData.text_of}
@@ -99,7 +108,7 @@ use lib::coop {
     received, with_code, with_url, with_notice, failed, hello, create_msg, join_msg,
     bad_code_notice, end_session, coop_protocol_name, socket_url, state_line,
     CoopHooks, coop_hooks_none, coop_state_text_of, coop_apply_state_text,
-    coop_set_guest_intent, coop_clear_guest, coop_intent_of_input, coop_level_names, coop_select_level, coop_export_level, coop_put_level
+    coop_set_guest_intent, coop_clear_guest, coop_intent_of_input, coop_level_names, coop_select_level, coop_export_level, coop_put_level, coop_level_index
 }
 use lib::input {
     Input, InputEvent, input_empty, input_apply, input_end_frame,
@@ -199,7 +208,30 @@ pub struct WebModel {
     /// is fetched and parsed when its level is picked, not all at mount: six
     /// parses in one tick grew the wasm heap past 240 MiB before the
     /// collector could run.
-    level_asked : List I64
+    level_asked : List I64,
+    /// atproto sign-in (`lib::online`): the login machine, the broker
+    /// exchange, the handle form and its message, and the client's name and
+    /// scope as `/api/providers` advertises them.
+    atp : Atp.State,
+    xchg : Xchg,
+    atp_form : Bool,
+    atp_handle : String,
+    atp_note : String,
+    atp_name : String,
+    atp_scope : String,
+    /// The autopilot is offered only on a page served from this machine
+    /// (`lib::signin::autopilot_allowed`); elsewhere AUTO is not drawn and
+    /// `P` never reaches the game.
+    auto_ok : Bool,
+    /// The sign card the player closed (its title); cleared when no sign is
+    /// near any more, so walking back opens it again.
+    sign_closed : String,
+    /// Sound: a counter that changes whenever a step produced sound events
+    /// (the page's audio bridge watches it), and the two switches (kept in
+    /// localStorage).
+    audio_seq : I64,
+    sound_on : Bool,
+    music_on : Bool
 }
 
 /// The page's screens.
@@ -235,7 +267,10 @@ def model_new_with (a : App) (rig : CameraRig) (css : String) (hooks : CoopHooks
       screen := (if List.length (coop_level_names hooks (app_initial_world a)) > 0 then screen_start else screen_play),
       level_pick := 0, me_state := me_checking, me_name := "", csrf := "",
       providers := List.empty, pending := List.empty,
-      import_url := "", import_text := "", import_note := "", export_href := "", level_asked := [0] : WebModel }
+      import_url := "", import_text := "", import_note := "", export_href := "", level_asked := [0],
+      atp := online_idle, xchg := xchg_idle, atp_form := false, atp_handle := "", atp_note := "",
+      atp_name := "", atp_scope := "", auto_ok := false, sign_closed := "", audio_seq := 0,
+      sound_on := true, music_on := true : WebModel }
 
 /// The mounted model. The stylesheet is static (two fixed themes), so it is
 /// built here, once, rather than in `view` on every render.
@@ -254,7 +289,7 @@ def model_blank : WebModel :=
 /// What the page sends itself.
 pub type WebMsg {
     frame (t : F64),
-    ready (r : WebGlRenderer) (touch : Bool),
+    ready (r : WebGlRenderer) (touch : Bool) (auto_ok : Bool),
     failed (e : String),
     stepped (world : World) (vw : F64) (vh : F64),
     key (code : String) (down : Bool),
@@ -309,6 +344,13 @@ pub type WebMsg {
     /// Menu actions: close the menu and tap a key the game reads next step.
     menu_restart,
     menu_pilot,
+    menu_next,
+    /// The sign card's OK.
+    sign_close (title : String),
+    /// The menu's sound and music switches; the stored settings at mount.
+    toggle_sound,
+    toggle_music,
+    audio_prefs (sound : Bool) (music : Bool),
     open_menu,
     close_menu,
     quit_to_start,
@@ -316,6 +358,11 @@ pub type WebMsg {
     join_from_start,
     sign_in (provider : String),
     sign_out,
+    /// atproto: the handle field, Continue, and one step of each machine.
+    atp_handle_typed (handle : String),
+    atp_go,
+    atp_turn (turn : AtpTurn),
+    xchg_turn (x : Xchg),
     /// Level files: the menu's export, and the start screen's load by URL or
     /// from pasted text.
     export_level,
@@ -354,7 +401,20 @@ pub type WebFx {
     /// One poll of request `r` of `kind`.
     fetch_poll (kind : String) (r : RequestId),
     /// Leave the page for `path` on this origin (a sign-in redirect).
-    navigate (path : String)
+    navigate (path : String),
+    /// Leave the page for an absolute URL (the player's atproto server).
+    navigate_url (url : String),
+    /// atproto: begin, step and (at mount) finish the login; begin and step
+    /// the broker exchange; tidy the address bar after the callback.
+    atp_begin (cfg : Atp.ClientConfig) (handle : String),
+    atp_step (st : Atp.State),
+    atp_finish (cfg : Atp.ClientConfig),
+    xchg_begin (session : Atp.Session),
+    xchg_step (x : Xchg),
+    clean_url,
+    /// Keep a setting in localStorage; read the sound settings at mount.
+    store_pref (key : String) (value : String),
+    load_prefs
 }
 
 // ── Touch stick ─────────────────────────────────────────────────────
@@ -586,7 +646,11 @@ def stepped_pair (m : WebModel) (world : World) (vw : F64) (vh : F64)
     let m1 : WebModel :=
         { m with world := world, vw := vw, vh := vh, input := input_end_frame m.input } in
     let m2 : WebModel := { m1 with world := coop_world m1 m1.world } in
-    coop_send m2
+    let h : Hud := world_hud m2.world in
+    let m3 : WebModel :=
+        { m2 with audio_seq := (if String.is_empty (hud_text h "sfx") then m2.audio_seq else m2.audio_seq + 1),
+                  sign_closed := (if String.is_empty (hud_text h "sign-title") then "" else m2.sign_closed) } in
+    coop_send m3
 
 /// Fold this page's co-op state into the world: a host writes the guest's
 /// intent (which displaces the companion's follow AI), a guest copies the
@@ -795,7 +859,8 @@ def fetch_poll_cmds (ps : List (Pair String RequestId)) : List (Command WebFx We
     }
 
 def on_frame (m : WebModel) (t : F64) : Pair WebModel (Command WebFx WebMsg) :=
-    let net : List (Command WebFx WebMsg) := List.append (frame_net_cmds m) (fetch_poll_cmds m.pending) in
+    let net : List (Command WebFx WebMsg) :=
+        List.append (frame_net_cmds m) (List.append (fetch_poll_cmds m.pending) (online_cmds m)) in
     match m.renderer {
         Option.none =>
             if m.setting_up
@@ -820,16 +885,16 @@ def on_frame (m : WebModel) (t : F64) : Pair WebModel (Command WebFx WebMsg) :=
 def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) :=
     match msg {
         WebMsg.frame t => on_frame m t,
-        WebMsg.ready r touch => settled (with_renderer m r touch),
+        WebMsg.ready r touch auto_ok => settled (ready_model m r touch auto_ok),
         WebMsg.failed e => settled (with_status m e),
         WebMsg.stepped world vw vh => stepped_pair m world vw vh,
-        WebMsg.key code down => settled (if m.typing then m else key_model m code down),
+        WebMsg.key code down => settled (if m.typing || (code == "KeyP" && Bool.not m.auto_ok) then m else key_model m code down),
         WebMsg.pointer kind x y button => settled (pointer_model m kind x y button),
         WebMsg.wheel dy mode => settled (with_input m (input_wheel (input_wheel_pixels dy mode))),
         WebMsg.stick_start id x y => settled (stick_start_model m id x y),
         WebMsg.stick id x y => settled (stick_move_model m id x y),
         WebMsg.stick_release id => settled (stick_release_for m id),
-        WebMsg.touch_key code down => settled (touch_model m code down),
+        WebMsg.touch_key code down => settled (if code == "KeyP" && Bool.not m.auto_ok then m else touch_model m code down),
         WebMsg.release => settled (release_all m m.held),
         WebMsg.click x y => settled (click_model m x y),
         WebMsg.window_blur => settled (with_input (release_all m m.held) input_focus_lost),
@@ -856,11 +921,27 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
         WebMsg.open_menu => settled (open_menu m),
         WebMsg.close_menu => settled { m with screen := screen_play },
         WebMsg.menu_restart => settled (tap_and_play m "Backspace"),
-        WebMsg.menu_pilot => settled (tap_and_play m "KeyP"),
+        WebMsg.menu_next => settled (next_level m),
+        WebMsg.sign_close t => settled { m with sign_closed := t },
+        WebMsg.toggle_sound =>
+            Pair.pair { m with sound_on := Bool.not m.sound_on }
+                (Command.perform (WebFx.store_pref "forge.sound" (if m.sound_on then "off" else "on"))),
+        WebMsg.toggle_music =>
+            Pair.pair { m with music_on := Bool.not m.music_on }
+                (Command.perform (WebFx.store_pref "forge.music" (if m.music_on then "off" else "on"))),
+        WebMsg.audio_prefs snd mus => settled { m with sound_on := snd, music_on := mus },
+        WebMsg.menu_pilot => settled (if m.auto_ok then tap_and_play m "KeyP" else m),
         WebMsg.quit_to_start => quit_to_start m,
         WebMsg.host_from_start => coop_host (start_playing m),
         WebMsg.join_from_start => join_from_start m,
-        WebMsg.sign_in p => Pair.pair m (Command.perform (WebFx.navigate (sign_in_path p))),
+        WebMsg.sign_in p => sign_in m p,
+        WebMsg.atp_handle_typed h => settled { m with atp_handle := h },
+        WebMsg.atp_go =>
+            if String.is_empty m.atp_handle then settled { m with atp_note := "Type your handle, e.g. you.bsky.social" }
+            else Pair.pair { m with atp_note := "Contacting your server…" }
+                     (Command.perform (WebFx.atp_begin (online_config m.atp_name m.atp_scope) m.atp_handle)),
+        WebMsg.atp_turn t => atp_turned m t,
+        WebMsg.xchg_turn x => xchg_turned m x,
         WebMsg.sign_out => Pair.pair m (Command.perform (WebFx.fetch_begin "logout" path_logout 1 m.csrf)),
         WebMsg.fetch_started kind req => settled { m with pending := List.cons (Pair.pair kind req) m.pending },
         WebMsg.fetched kind status body => on_fetched (drop_pending m kind) kind status body,
@@ -874,6 +955,14 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
         WebMsg.noop => settled m
     }
 
+// ── atproto ─────────────────────────────────────────────────────────
+
+/// One step per frame of whichever sign-in machine is running.
+def online_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
+    let a : List (Command WebFx WebMsg) := if online_busy m.atp then [Command.after_render (WebFx.atp_step m.atp)] else List.empty in
+    let s : I64 := xchg_stage m.xchg in
+    if s == 1 || s == 2 then List.cons (Command.after_render (WebFx.xchg_step m.xchg)) a else a
+
 // ── Level files ─────────────────────────────────────────────────────
 
 /// What a game page asks for at mount: who is signed in, and the shipped
@@ -881,7 +970,9 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
 def game_page_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
     let n : I64 := List.length (coop_level_names m.hooks m.world) in
     if n == 0 then List.empty
-    else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""), level_fetch_cmd 0 ]
+    else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""), level_fetch_cmd 0,
+           Command.after_render (WebFx.atp_finish (online_config "" "")),
+           Command.after_render WebFx.load_prefs ]
 
 /// The shipped level `i`: `levels/<i+1>.gltf`.
 def level_fetch_cmd (i : I64) : Command WebFx WebMsg :=
@@ -939,6 +1030,18 @@ def tap_and_play (m : WebModel) (code : String) : WebModel :=
     let m1 : WebModel := key_tap m code in
     { m1 with screen := screen_play }
 
+def ready_model (m : WebModel) (r : WebGlRenderer) (touch : Bool) (auto_ok : Bool) : WebModel :=
+    let m1 : WebModel := with_renderer m r touch in
+    { m1 with auto_ok := auto_ok }
+
+/// The menu's "Next level": the campaign's next one, from its start.
+def next_level (m : WebModel) : WebModel :=
+    let i : I64 := coop_level_index m.hooks m.world in
+    let n : I64 := List.length (coop_level_names m.hooks m.world) in
+    if i + 1 < n
+    then { m with world := coop_select_level m.hooks m.world (i + 1), screen := screen_play, level_pick := i + 1 }
+    else { m with screen := screen_play }
+
 def open_menu (m : WebModel) : WebModel :=
     let m1 : WebModel := release_all m m.held in
     { m1 with screen := screen_menu, export_href := "" }
@@ -970,11 +1073,36 @@ def quit_to_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
 
 // ── The account ─────────────────────────────────────────────────────
 
-def sign_in_path (provider : String) : String :=
-    match provider_of provider {
-        Result.ok p => provider_start_path p,
-        Result.err _ => "/"
+/// A provider's button: atproto opens the handle form (the login runs in
+/// this page), dev goes to the broker's dev route (`lib::signin`).
+def sign_in (m : WebModel) (p : String) : Pair WebModel (Command WebFx WebMsg) :=
+    match sign_in_action p "player" {
+        SignIn.sign_in_atproto => settled { m with atp_form := true, atp_note := "" },
+        SignIn.sign_in_go path => Pair.pair m (Command.perform (WebFx.navigate path)),
+        SignIn.sign_in_none => settled m
     }
+
+/// One login step came back.
+def atp_turned (m : WebModel) (t : AtpTurn) : Pair WebModel (Command WebFx WebMsg) :=
+    let m1 : WebModel := { m with atp := turn_state t } in
+    match turn_next t {
+        AtpNext.next_wait => settled m1,
+        AtpNext.next_redirect url => Pair.pair { m1 with atp_note := "Opening your server's sign-in page…" } (Command.perform (WebFx.navigate_url url)),
+        AtpNext.next_note msg => settled { m1 with atp_note := msg, atp_form := true },
+        AtpNext.next_signed_in session =>
+            Pair.pair { m1 with atp_note := "Signing in to the game…" } (Command.perform (WebFx.xchg_begin session))
+    }
+
+/// One exchange step came back: stage 3 hands its request to the fetch
+/// poller (its answer arrives as `fetched "atp-session"`).
+def xchg_turned (m : WebModel) (x : Xchg) : Pair WebModel (Command WebFx WebMsg) :=
+    if xchg_stage x == 3 then
+        (match xchg_request x {
+            Option.some req => settled { m with xchg := xchg_idle, pending := List.cons (Pair.pair "atp-session" req) m.pending },
+            Option.none => settled { m with xchg := xchg_idle }
+        })
+    else if xchg_stage x == 9 then settled { m with xchg := xchg_idle, atp_note := xchg_note x, atp_form := true }
+    else settled { m with xchg := x }
 
 #[terminating]
 def drop_kind (ps : List (Pair String RequestId)) (kind : String) : List (Pair String RequestId) :=
@@ -1000,7 +1128,11 @@ def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : P
              Pair.pair { m with me_state := me_signed_out, me_name := "", csrf := "" }
                  (Command.perform (WebFx.fetch_begin "providers" path_providers 0 ""))
          else settled { m with me_state := me_offline })
-    else if kind == "providers" then settled { m with providers := provider_names body }
+    else if kind == "providers" then settled (with_providers m body)
+    else if kind == "atp-session" then
+        (if status == 200
+         then Pair.pair (signed_in_atp m body) (Command.perform WebFx.clean_url)
+         else settled { m with atp_note := String.concat "The game server did not accept the sign-in (status " (String.concat (I64.to_string status) ")"), atp_form := true })
     else if String.starts_with "level:" kind then settled (shipped_level m kind status body)
     else if kind == "import" then
         (if status == 200 then settled (imported m body)
@@ -1010,6 +1142,10 @@ def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : P
             (Command.perform (WebFx.fetch_begin "providers" path_providers 0 ""))
     else settled m
 
+def signed_in_atp (m : WebModel) (body : String) : WebModel :=
+    let m1 : WebModel := signed_in m body in
+    { m1 with atp_form := false, atp_note := "" }
+
 def signed_in (m : WebModel) (body : String) : WebModel :=
     match whoami_decode body {
         Result.ok w =>
@@ -1018,10 +1154,15 @@ def signed_in (m : WebModel) (body : String) : WebModel :=
         Result.err _ => { m with me_state := me_offline }
     }
 
-def provider_names (body : String) : List String :=
+/// The providers worth a button (`lib::signin::offered_providers`), and the
+/// atproto client's name and scope.
+def with_providers (m : WebModel) (body : String) : WebModel :=
     match providers_info_decode body {
-        Result.ok info => List.map (fn (p : Provider) => provider_name p) (providers_list info),
-        Result.err _ => List.empty
+        Result.ok info0 =>
+            let info : ProvidersInfo := info0 in
+            { m with providers := offered_providers (List.map (fn (p : Provider) => provider_name p) (providers_list info)),
+                     atp_name := providers_client_name info, atp_scope := providers_scope info },
+        Result.err _ => { m with providers := List.empty }
     }
 
 // ── Subscriptions ───────────────────────────────────────────────────
@@ -1048,6 +1189,14 @@ def hud_text (h : Hud) (k : String) : String :=
     }
 
 def has_text (s : String) : Bool := Bool.not (String.is_empty s)
+
+/// The goal ended the level: `mo.banner` writes `won` and the game's play
+/// systems stop there, so the page shows the finish card instead of the
+/// touch controls.
+def finished (h : Hud) : Bool := hud_text h "won" == "1"
+
+/// Another level follows this one (`mo.banner` writes `has-next`).
+def has_next_level (h : Hud) : Bool := hud_text h "has-next" == "1"
 
 def hero_mark (hero : String) : String := if hero == "Xiaomao Mo" then "\u{1F431} " else "\u{1F437} "
 
@@ -1080,7 +1229,7 @@ def panel_stats (h : Hud) : Oak.Node WebMsg :=
 /// The game's message line (empty most of the time) and, beside it, the
 /// headless position readout (`#hud-pos`) the smoke test follows Mo by.
 def panel_message (h : Hud) : Oak.Node WebMsg :=
-    let msg : String := hud_text h "message" in
+    let msg : String := if finished h then "" else hud_text h "message" in
     let cls : List String := if has_text msg then ["forge-panel"] else ["forge-panel", "forge-hidden"] in
     Html.div [Html.id_ "hud-message", Html.class_ cls]
         [Html.text msg,
@@ -1096,7 +1245,7 @@ def status_node (m : WebModel) : Oak.Node WebMsg :=
 
 def key_cap (k : String) : Oak.Node WebMsg := Html.kbd [Html.class_ ["forge-key"]] [Html.text k]
 
-def help_panel : Oak.Node WebMsg :=
+def help_panel (auto_ok : Bool) : Oak.Node WebMsg :=
     Html.div [Html.id_ "hud-help", Html.class_ ["forge-panel"]]
         [Html.div List.empty
             [key_cap "W", key_cap "A", key_cap "S", key_cap "D", Html.text " / arrows: run",
@@ -1104,7 +1253,7 @@ def help_panel : Oak.Node WebMsg :=
              Html.text " · ", key_cap "Shift", Html.text ": sprint / air dash"],
          Html.div List.empty
             [Html.text "right-drag, ", key_cap "Q", key_cap "E", Html.text ": camera · wheel: zoom",
-             Html.text " · ", key_cap "P", Html.text ": autopilot · ", key_cap "1", Html.text "–",
+             Html.text (if auto_ok then " · P: autopilot · " else " · "), key_cap "1", Html.text "–",
              key_cap "6", Html.text ": level"],
          Html.div List.empty
             [key_cap "X", Html.text ": ability (Xiaozhu slams, Xiaomao spins) · ",
@@ -1174,7 +1323,50 @@ def touch_ui (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
                     (fn (_e : WebEvent) => HandlerResult.prevent WebMsg.run_toggle) ]
               [Html.text "RUN"],
           tbutton "t-hero" ["tbtn", "tbtn-small", "tbtn-top-2"] "SWAP" "KeyC",
-          tbutton "t-pilot" ["tbtn", "tbtn-small", "tbtn-top-3"] "AUTO" "KeyP" ]
+          (if m.auto_ok then tbutton "t-pilot" ["tbtn", "tbtn-small", "tbtn-top-3"] "AUTO" "KeyP"
+           else Html.span [Html.class_ ["forge-hidden"]] List.empty) ]
+
+/// Is star `n` (1..3) earned? `stars` is the HUD's "1".."3" (the prelude has
+/// no string-to-int; three values need none).
+def star_on (n : I64) (stars : String) : Bool :=
+    (n == 1 && (stars == "1" || stars == "2" || stars == "3"))
+        || (n == 2 && (stars == "2" || stars == "3"))
+        || (n == 3 && stars == "3")
+
+def star_glyph (on : Bool) : Oak.Node WebMsg :=
+    Html.span [Html.class_ (if on then ["forge-star", "forge-star-on"] else ["forge-star"])]
+        [Html.text (if on then "★" else "☆")]
+
+def finish_stat (key : String) (label : String) (value : String) : Oak.Node WebMsg :=
+    Html.div [Html.class_ ["forge-finish-stat"]]
+        [Html.span [Html.class_ ["forge-label"]] [Html.text label],
+         Html.span [Html.id_ key] [Html.text value]]
+
+/// The finish card: the goal ended the level. The stars are the goal itself,
+/// every spark and no falls; the scores are the HUD's sparks, time and falls.
+/// In a co-op session it is the host's page that runs the level, so only the
+/// host reaches the goal (`apply_state` replicates heroes, not the run).
+def finish_card (h : Hud) : Oak.Node WebMsg :=
+    let next : Bool := has_next_level h in
+    let stars : String := hud_text h "stars" in
+    Html.div [Html.id_ "finish-dialog", Html.class_ ["forge-finish"],
+              Html.attr "role" "dialog", Html.attr "aria-label" "Level complete"]
+        [ Html.div [Html.class_ ["forge-finish-title"]]
+              [Html.text (if next then "Level complete!" else "All levels done!")],
+          Html.div [Html.id_ "finish-level", Html.class_ ["forge-finish-level"]]
+              [Html.text (String.concat (hud_text h "level-name")
+                              (String.concat "  " (hud_text h "level")))],
+          Html.div [Html.id_ "finish-stars", Html.class_ ["forge-stars"]]
+              [star_glyph (star_on 1 stars), star_glyph (star_on 2 stars), star_glyph (star_on 3 stars)],
+          finish_stat "finish-sparks" "Sparks" (hud_text h "sparks"),
+          finish_stat "finish-time" "Time" (hud_text h "time"),
+          finish_stat "finish-falls" "Falls" (hud_text h "falls"),
+          Html.div [Html.class_ ["forge-finish-buttons"]]
+              (List.cons
+                  (if next then coop_button "finish-next" "NEXT ▶" WebMsg.menu_next
+                   else Html.span [Html.class_ ["forge-hidden"]] List.empty)
+                  [ coop_button "finish-replay" "REPLAY" WebMsg.menu_restart,
+                    coop_button "finish-levels" "LEVELS" WebMsg.quit_to_start ]) ]
 
 /// The ☰ button (every device): opens the menu.
 def menu_button : Oak.Node WebMsg :=
@@ -1189,12 +1381,16 @@ def menu_screen (m : WebModel) : Oak.Node WebMsg :=
         [ Html.h2 [Html.class_ ["forge-sheet-title"]] [Html.text "Paused"],
           coop_button "menu-resume" "Resume" WebMsg.close_menu,
           coop_button "menu-restart" "Restart level" WebMsg.menu_restart,
-          coop_button "menu-pilot" "Autopilot on/off" WebMsg.menu_pilot,
+          coop_button "menu-next" "Next level" WebMsg.menu_next,
+          (if m.auto_ok then coop_button "menu-pilot" "Autopilot on/off" WebMsg.menu_pilot
+           else Html.span [Html.class_ ["forge-hidden"]] List.empty),
           (if String.is_empty m.export_href
            then coop_button "menu-export" "Export level (.gltf)" WebMsg.export_level
            else Html.a [Html.id_ "export-link", Html.class_ ["forge-cbtn"], Html.attr "href" m.export_href,
                         Html.attr "download" "mo-venture-level.gltf"]
                     [Html.text "Download level.gltf"]),
+          coop_button "menu-sound" (if m.sound_on then "Sound effects: on" else "Sound effects: off") WebMsg.toggle_sound,
+          coop_button "menu-music" (if m.music_on then "Music: on" else "Music: off") WebMsg.toggle_music,
           coop_button "menu-quit" "Quit to start" WebMsg.quit_to_start ]
 
 /// The start screen's "Load a level": a same-origin address, or a pasted
@@ -1224,6 +1420,7 @@ def account_node (m : WebModel) : Oak.Node WebMsg :=
             [ Html.span List.empty [Html.text "Signed in as "],
               Html.strong [Html.id_ "account-name"] [Html.text m.me_name],
               coop_button "sign-out" "Sign out" WebMsg.sign_out ]
+    else if m.me_state == me_signed_out && m.atp_form then atp_form_node m
     else if m.me_state == me_signed_out then
         Html.div [Html.id_ "account", Html.class_ ["forge-account"]]
             (List.cons (Html.span List.empty [Html.text "Sign in to play together: "])
@@ -1232,6 +1429,19 @@ def account_node (m : WebModel) : Oak.Node WebMsg :=
         Html.div [Html.id_ "account", Html.class_ ["forge-account", "forge-label"]]
             [Html.text "Offline — sign-in and co-op need the game server. Solo play works."]
     else Html.div [Html.id_ "account", Html.class_ ["forge-account", "forge-label"]] [Html.text "Checking sign-in…"]
+
+/// The atproto handle form: the login itself runs in this page and on the
+/// player's own server (`lib::online`).
+def atp_form_node (m : WebModel) : Oak.Node WebMsg :=
+    Html.div [Html.id_ "account", Html.class_ ["forge-account"]]
+        [ Html.input [ Html.id_ "atp-handle", Html.class_ ["forge-cinput", "forge-wide"], Html.attr "type" "text",
+                       Html.attr "autocapitalize" "off", Html.attr "autocomplete" "username", Html.attr "spellcheck" "false",
+                       Html.placeholder "you.bsky.social", Html.on_input (fn (h : String) => WebMsg.atp_handle_typed h),
+                       Html.on "focus" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing true)),
+                       Html.on "blur" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing false)) ],
+          coop_button "atp-go" "Continue" WebMsg.atp_go,
+          (if String.is_empty m.atp_note then Html.span [Html.class_ ["forge-hidden"]] List.empty
+           else Html.div [Html.id_ "atp-note", Html.class_ ["forge-notice"]] [Html.text m.atp_note]) ]
 
 def provider_button (p : String) : Oak.Node WebMsg :=
     coop_button (String.concat "sign-in-" p) (provider_title p) (WebMsg.sign_in p)
@@ -1376,19 +1586,50 @@ def view (m : WebModel) : Oak.Node WebMsg :=
           status_node m,
           Html.span [Html.id_ "picked", Html.class_ ["forge-hidden"]]
               [Html.text (I64.to_string m.picked)],
+          audio_node m h,
           (if m.screen == screen_start then start_screen m
            else if m.screen == screen_menu then menu_screen m
            else play_overlay m h) ]
 
-/// What is over the game while playing: the menu button, the co-op panel
-/// in a session, and the touch controls (or the key help).
+/// The audio bridge's input (`web/index.html` plays it): this step's sound
+/// events, a counter that changes whenever there are new ones, the music
+/// for the current screen and the two switches. Hidden.
+def audio_node (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
+    let music : String := if m.screen == screen_start then "menu" else hud_text h "music" in
+    Html.span [ Html.id_ "forge-audio", Html.class_ ["forge-hidden"],
+                Html.attr "data-seq" (I64.to_string m.audio_seq),
+                Html.attr "data-sfx" (hud_text h "sfx"),
+                Html.attr "data-music" music,
+                Html.attr "data-paused" (if m.screen == screen_play then "0" else "1"),
+                Html.attr "data-sound" (if m.sound_on then "1" else "0"),
+                Html.attr "data-music-on" (if m.music_on then "1" else "0") ] List.empty
+
+/// A tutorial sign's card: open while the player is near a sign whose card
+/// they have not closed. It does not block play.
+def sign_card (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
+    let title : String := hud_text h "sign-title" in
+    if String.is_empty title || title == m.sign_closed
+    then Html.span [Html.id_ "sign-dialog", Html.class_ ["forge-hidden"]] List.empty
+    else Html.div [Html.id_ "sign-dialog", Html.class_ ["forge-sign"], Html.attr "role" "dialog", Html.attr "aria-label" title]
+             [ Html.div [Html.class_ ["forge-sign-title"]] [Html.text title],
+               Html.div [Html.class_ ["forge-sign-body"]] [Html.text (hud_text h "sign-body")],
+               tap_button "sign-ok" ["forge-cbtn", "forge-sign-ok"] "OK" (WebMsg.sign_close title) ]
+
+/// What is over the game while playing: the finish card once the goal has
+/// ended the level, or the menu button, a tutorial sign, the co-op panel and
+/// the touch controls (or the key help). The co-op panel stays up after the
+/// finish too, so the host can still leave the session.
 def play_overlay (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
+    let done : Bool := finished h in
     Html.div [Html.id_ "play", Html.class_ ["forge-play-layer"]]
-        [ menu_button,
+        [ (if done then finish_card h else Html.span [Html.class_ ["forge-hidden"]] List.empty),
+          (if done then Html.span [Html.class_ ["forge-hidden"]] List.empty else menu_button),
+          (if done then Html.span [Html.class_ ["forge-hidden"]] List.empty else sign_card m h),
           // In a session, or just after one (its notice says why it ended).
           (if is_solo (coop_role m.coop) && String.is_empty (coop_notice m.coop)
            then Html.span [Html.class_ ["forge-hidden"]] List.empty else coop_panel m),
-          (if m.touch then touch_ui m h else help_panel) ]
+          (if done then Html.span [Html.class_ ["forge-hidden"]] List.empty
+           else if m.touch then touch_ui m h else help_panel m.auto_ok) ]
 
 /// forge's own layout: the canvas fills the viewport, the HUD sits over it,
 /// and the touch controls sit at the bottom corners. The oak_ui stylesheet
@@ -1454,6 +1695,23 @@ def forge_css : String :=
           ".forge-start-coop { display: flex; flex-direction: column; gap: .5rem; position: static; }\n",
           ".forge-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }\n",
           ".forge-start-help { font-size: 13px; text-align: center; line-height: 1.5; }\n",
+          ".forge-sign { position: fixed; z-index: 3; left: 50%; transform: translateX(-50%); bottom: calc(10.5rem + env(safe-area-inset-bottom)); width: min(30rem, calc(100vw - 2rem)); box-sizing: border-box; background: rgba(250, 244, 226, .96); color: #2b2418; border-radius: 14px; padding: .8rem 1rem; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); font: 15px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; gap: .4rem; }\n",
+          ".forge-sign-title { font-weight: 800; font-size: 17px; }\n",
+          ".forge-sign-ok { align-self: flex-end; background: #3b6fd8; border-color: #3b6fd8; min-width: 5rem; }\n",
+          "@media (hover: hover) and (pointer: fine) { .forge-sign { bottom: auto; top: calc(5rem + env(safe-area-inset-top)); left: auto; right: 1rem; transform: none; } }\n",
+          // The finish card: the goal ended the level. Over the touch
+          // controls (their z-index is 3) and the sheets (4), centred, and
+          // scrollable if a short phone cannot fit it.
+          ".forge-finish { position: fixed; z-index: 6; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(24rem, calc(100vw - 2rem)); box-sizing: border-box; max-height: calc(100dvh - 2rem); overflow-y: auto; background: rgba(14, 24, 50, .95); color: #fff; border-radius: 16px; padding: 1.1rem 1.2rem; box-shadow: 0 12px 48px rgba(0, 0, 0, .55); font: 15px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; gap: .5rem; }\n",
+          ".forge-finish-title { font-size: 1.45rem; font-weight: 800; text-align: center; }\n",
+          ".forge-finish-level { text-align: center; opacity: .8; }\n",
+          ".forge-stars { text-align: center; font-size: 2.1rem; line-height: 1.1; letter-spacing: .18em; color: rgba(255, 255, 255, .3); }\n",
+          ".forge-star-on { color: #ffd36b; }\n",
+          ".forge-finish-stat { display: flex; justify-content: space-between; gap: 1rem; }\n",
+          ".forge-finish-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .2rem; }\n",
+          ".forge-finish-buttons .forge-cbtn { flex: 1; min-width: 6.5rem; font-weight: 700; }\n",
+          "#finish-next { background: #ffc840; border-color: #ffc840; color: #1b1b1b; }\n",
+          "@media (max-width: 420px) { .forge-finish { width: calc(100vw - 1.6rem); padding: .9rem 1rem; } .forge-stars { font-size: 1.8rem; } }\n",
           "#menu .forge-cbtn { width: 100%; max-width: 20rem; font-size: 17px; box-sizing: border-box; text-align: center; text-decoration: none; }\n",
           ".forge-import summary { cursor: pointer; opacity: .85; min-height: 32px; }\n",
           ".forge-import > * { margin-top: .5rem; }\n",
@@ -1482,7 +1740,8 @@ def setup_effect (a : App) : IO (Option WebMsg) := do {
             let any <- Media.matches "(any-pointer: coarse)";
             // A phone's GPU budget: a quarter of the shadow-map texels.
             let _ <- if coarse || any then webgl_set_shadow_cap r 1024 else IO.pure unit;
-            return (Option.some (WebMsg.ready r (coarse || any)))
+            let origin <- Window.origin;
+            return (Option.some (WebMsg.ready r (coarse || any) (autopilot_allowed origin)))
         },
     }
 }
@@ -1600,8 +1859,37 @@ def run_fx (fx : WebFx) : IO (Option WebMsg) :=
         WebFx.pump w => pump_effect w,
         WebFx.fetch_begin kind path method csrf => fetch_begin_effect kind path method csrf,
         WebFx.fetch_poll kind req => fetch_poll_effect kind req,
-        WebFx.navigate path => navigate_effect path
+        WebFx.navigate path => navigate_effect path,
+        WebFx.navigate_url url => do { let _ <- Window.navigate url; IO.pure Option.none },
+        WebFx.atp_begin cfg handle => do { let t <- online_begin cfg handle; IO.pure (Option.some (WebMsg.atp_turn t)) },
+        WebFx.atp_step st => do { let t <- online_step st; IO.pure (Option.some (WebMsg.atp_turn t)) },
+        WebFx.atp_finish cfg => atp_finish_effect cfg,
+        WebFx.xchg_begin session => do { let x <- xchg_begin session; IO.pure (Option.some (WebMsg.xchg_turn x)) },
+        WebFx.xchg_step x => do { let x2 <- xchg_step x; IO.pure (Option.some (WebMsg.xchg_turn x2)) },
+        WebFx.clean_url => do { let _ <- online_clean_url; IO.pure Option.none },
+        WebFx.store_pref k v => do { let _ <- Storage.set k v; IO.pure Option.none },
+        WebFx.load_prefs => load_prefs_effect
     }
+
+def pref_on (o : Option String) : Bool :=
+    match o {
+        Option.some v => Bool.not (v == "off"),
+        Option.none => true
+    }
+
+def load_prefs_effect : IO (Option WebMsg) := do {
+    let snd <- Storage.get "forge.sound";
+    let mus <- Storage.get "forge.music";
+    IO.pure (Option.some (WebMsg.audio_prefs (pref_on snd) (pref_on mus)))
+}
+
+def atp_finish_effect (cfg : Atp.ClientConfig) : IO (Option WebMsg) := do {
+    let r <- online_finish_if_callback cfg;
+    match r {
+        Option.none => IO.pure Option.none,
+        Option.some t => IO.pure (Option.some (WebMsg.atp_turn t)),
+    }
+}
 
 def fetch_begin_effect (kind : String) (path : String) (method : I64) (csrf : String) : IO (Option WebMsg) := do {
     let origin <- Window.origin;

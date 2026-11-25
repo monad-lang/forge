@@ -29,6 +29,10 @@ pub def kind_gold : I64 := 3
 /// A wall Xiaomao can climb (green; its collider is on the climb layer).
 pub def kind_climb : I64 := 4
 
+/// A platform that crumbles a moment after the player stands on it, and
+/// comes back a few seconds later (`rules.mo`: `crumble_step`).
+pub def kind_crumble : I64 := 5
+
 /// A box platform: centre, half extents and kind. A moving one also has
 /// the far end of its path, `to` (a still one has `to = center`). `Copy`.
 #[derive Copy Clone]
@@ -103,6 +107,10 @@ pub def act_as_kitty : I64 := 11
 /// Be controlling Xiaozhu here (swap if the kitty is controlled).
 pub def act_as_piggy : I64 := 12
 
+/// Cross to this spot only while no hazard bar is on its way across the
+/// path (the bot waits at the previous spot while one is near or closing).
+pub def act_wait_hazard : I64 := 13
+
 /// A landing spot on a platform top, and how to get there. `Copy`.
 #[derive Copy Clone]
 pub struct Way {
@@ -156,7 +164,14 @@ pub struct LevelSky {
     sky : Vec3,
     ground : Vec3,
     fog_near : F64,
-    fog_far : F64
+    fog_far : F64,
+    /// The space backdrop: the horizon colour (fog fades to it), the zenith,
+    /// and a planet (direction, colour, angular radius in radians).
+    horizon : Vec3,
+    zenith : Vec3,
+    planet_dir : Vec3,
+    planet_color : Vec3,
+    planet_size : F64
 }
 
 pub instance Copy LevelSky {
@@ -164,7 +179,23 @@ pub instance Copy LevelSky {
 }
 
 pub def level_sky_new (sun : Vec3) (tint : Vec3) (sky : Vec3) (ground : Vec3) (fog_near : F64) (fog_far : F64) : LevelSky :=
-    { sun := sun, tint := tint, sky := sky, ground := ground, fog_near := fog_near, fog_far := fog_far : LevelSky }
+    { sun := sun, tint := tint, sky := sky, ground := ground, fog_near := fog_near, fog_far := fog_far,
+      horizon := vec3 0.33 0.42 0.75, zenith := vec3 0.03 0.04 0.14, planet_dir := vec3 (0.0 - 0.6) 0.25 (0.0 - 0.75),
+      planet_color := vec3 0.95 0.62 0.42, planet_size := 0.16 : LevelSky }
+
+/// `s` with its space backdrop.
+pub def sky_space (s : LevelSky) (horizon : Vec3) (zenith : Vec3) (planet_dir : Vec3) (planet_color : Vec3) (planet_size : F64) : LevelSky :=
+    { s with horizon := horizon, zenith := zenith, planet_dir := planet_dir, planet_color := planet_color, planet_size := planet_size }
+
+pub def sky_horizon (s : LevelSky) : Vec3 := s.horizon
+
+pub def sky_zenith (s : LevelSky) : Vec3 := s.zenith
+
+pub def sky_planet_dir (s : LevelSky) : Vec3 := s.planet_dir
+
+pub def sky_planet_color (s : LevelSky) : Vec3 := s.planet_color
+
+pub def sky_planet_size (s : LevelSky) : F64 := s.planet_size
 
 pub def sky_sun (s : LevelSky) : Vec3 := s.sun
 
@@ -184,6 +215,47 @@ pub def sky_noon : LevelSky :=
     level_sky_new (vec3 (0.0 - 0.35) 0.95 (0.0 - 0.55)) (vec3 1.0 0.96 0.88)
         (vec3 1.06 1.08 1.18) (vec3 0.78 0.72 0.62) 45.0 140.0
 
+/// A hazard: a glowing bar shuttling between `at` and `to` (the movers'
+/// timing, ping-pong). Touching it sends the player back to the last
+/// checkpoint. `Copy`.
+#[derive Copy Clone]
+pub struct Hazard {
+    at : Vec3,
+    half : Vec3,
+    to : Vec3
+}
+
+pub def hazard (x : F64) (y : F64) (z : F64) (hx : F64) (hy : F64) (hz : F64) (tx : F64) (ty : F64) (tz : F64) : Hazard :=
+    { at := vec3 x y z, half := vec3 hx hy hz, to := vec3 tx ty tz : Hazard }
+
+pub def hazard_at (h : Hazard) : Vec3 := h.at
+
+pub def hazard_half (h : Hazard) : Vec3 := h.half
+
+pub def hazard_to (h : Hazard) : Vec3 := h.to
+
+/// A tutorial sign: a post at `at` whose card (`title`, `body`) opens when
+/// the player comes near. One stands before every obstacle that needs a
+/// new move. `Copy`.
+pub struct Sign {
+    at : Vec3,
+    title : String,
+    body : String
+}
+
+pub instance Copy Sign {
+    def copy (s : Sign) : Pair Sign Sign := Pair.pair s s
+}
+
+pub def sign (x : F64) (y : F64) (z : F64) (title : String) (body : String) : Sign :=
+    { at := vec3 x y z, title := title, body := body : Sign }
+
+pub def sign_at (s : Sign) : Vec3 := s.at
+
+pub def sign_title (s : Sign) : String := s.title
+
+pub def sign_body (s : Sign) : String := s.body
+
 /// A whole level. `Copy` (identity: persistent lists). `climbs` are walls
 /// (kept out of `plats` so the jump reachability tests never see them);
 /// `boxes`, `switches` and `gates` are the puzzle props.
@@ -200,7 +272,9 @@ pub struct Level {
     start : Vec3,
     kill_y : F64,
     route : List Way,
-    sky : LevelSky
+    sky : LevelSky,
+    hazards : List Hazard,
+    signs : List Sign
 }
 
 pub instance Copy Level {
@@ -235,6 +309,14 @@ pub def level_spark_count (l : Level) : I64 := List.length l.sparks
 
 pub def level_sky (l : Level) : LevelSky := l.sky
 
+pub def level_hazards (l : Level) : List Hazard := l.hazards
+
+pub def level_signs (l : Level) : List Sign := l.signs
+
+/// `lv` with hazard bars and tutorial signs.
+pub def level_obstacles (lv : Level) (hazards : List Hazard) (signs : List Sign) : Level :=
+    { lv with hazards := hazards, signs := signs }
+
 /// `lv` under another sky.
 pub def level_with_sky (lv : Level) (s : LevelSky) : Level := { lv with sky := s }
 
@@ -243,7 +325,14 @@ pub def level_with_sky (lv : Level) (s : LevelSky) : Level := { lv with sky := s
 pub def level_bounds (l : Level) : Pair Vec3 Vec3 :=
     let b0 : Pair Vec3 Vec3 := Pair.pair (l.start) (l.start) in
     let b1 : Pair Vec3 Vec3 := grow_point b0 l.goal in
-    grow_plats (grow_plats b1 l.plats) l.climbs
+    grow_hazards (grow_plats (grow_plats b1 l.plats) l.climbs) l.hazards
+
+#[terminating]
+def grow_hazards (b : Pair Vec3 Vec3) (hs : List Hazard) : Pair Vec3 Vec3 :=
+    match hs {
+        List.empty => b,
+        List.cons h rest => grow_hazards (grow_box (grow_box b h.at h.half) h.to h.half) rest
+    }
 
 def grow_point (b : Pair Vec3 Vec3) (p : Vec3) : Pair Vec3 Vec3 :=
     match b {
@@ -275,7 +364,8 @@ pub def level_new (name : String) (plats : List Plat) (sparks : List Vec3) (post
     (start : Vec3) (kill_y : F64) (route : List Way) : Level :=
     { name := name, plats := plats, climbs := List.empty, boxes := List.empty,
       switches := List.empty, gates := List.empty, sparks := sparks, posts := posts, goal := goal,
-      start := start, kill_y := kill_y, route := route, sky := sky_noon
+      start := start, kill_y := kill_y, route := route, sky := sky_noon,
+      hazards := List.empty, signs := List.empty
       : Level }
 
 /// `lv` with puzzle props: climb walls, breakable boxes, switches and the
@@ -284,7 +374,8 @@ pub def level_puzzles (lv : Level) (climbs : List Plat) (boxes : List Vec3)
     (switches : List Switch) (gates : List Gate) : Level :=
     { name := lv.name, plats := lv.plats, climbs := climbs, boxes := boxes,
       switches := switches, gates := gates, sparks := lv.sparks, posts := lv.posts,
-      goal := lv.goal, start := lv.start, kill_y := lv.kill_y, route := lv.route, sky := lv.sky
+      goal := lv.goal, start := lv.start, kill_y := lv.kill_y, route := lv.route, sky := lv.sky,
+      hazards := lv.hazards, signs := lv.signs
       : Level }
 
 pub def way (x : F64) (y : F64) (z : F64) (act : I64) : Way := { at := vec3 x y z, act := act : Way }
@@ -310,7 +401,12 @@ def skyway_plats : List Plat :=
       plat (n 3.0) 3.1 (n 44.3) 1.5 0.5 1.5 kind_grass,     // past the 5.6 dash gap, z -45.8..-42.8
       plat (n 3.0) 3.1 (n 50.5) 2.5 0.5 2.5 kind_grass,     // checkpoint 2, z -53..-48
       plat (n 3.0) 4.5 (n 56.5) 2.0 0.5 1.5 kind_stone,     // high ledge, top 5.0, z -58..-55
-      plat (n 3.0) 4.5 (n 62.5) 2.5 0.5 2.5 kind_gold ]     // goal, z -65..-60
+      plat (n 3.0) 4.5 (n 62.5) 2.5 0.5 2.5 kind_grass,    // old goal, z -65..-60
+      plat (n 3.0) 4.5 (n 68.5) 1.2 0.5 1.2 kind_crumble,  // crumbling run, z -69.7..-67.3
+      plat (n 3.0) 4.5 (n 73.5) 1.2 0.5 1.2 kind_crumble,  // z -74.7..-72.3
+      plat (n 3.0) 4.5 (n 78.5) 1.2 0.5 1.2 kind_crumble,  // z -79.7..-77.3
+      plat (n 3.0) 4.5 (n 84.5) 2.0 0.5 2.0 kind_grass,    // z -86.5..-82.5
+      plat (n 3.0) 5.1 (n 91.5) 2.5 0.5 2.5 kind_gold ]    // goal, top 5.6, z -94..-89
 
 /// Sparks at platform top + 0.7: the height of Mo's body.
 def skyway_sparks : List Vec3 :=
@@ -323,7 +419,9 @@ def skyway_sparks : List Vec3 :=
       vec3 (n 3.0) 4.3 (n 43.6), vec3 (n 3.0) 4.3 (n 45.0),
       vec3 (n 3.0) 4.3 (n 50.5),
       vec3 (n 3.0) 5.7 (n 56.5),
-      vec3 (n 3.0) 5.7 (n 61.0), vec3 (n 3.0) 5.7 (n 63.5) ]
+      vec3 (n 3.0) 5.7 (n 61.0), vec3 (n 3.0) 5.7 (n 63.5),
+      vec3 (n 3.0) 5.7 (n 68.5), vec3 (n 3.0) 5.7 (n 73.5), vec3 (n 3.0) 5.7 (n 78.5),
+      vec3 (n 3.0) 5.7 (n 84.5), vec3 (n 3.0) 6.3 (n 91.5) ]
 
 /// The two checkpoint platforms' centres (on their tops). A checkpoint is
 /// a trigger across the platform there; its post stands to one side.
@@ -343,12 +441,26 @@ def skyway_route : List Way :=
       way (n 3.0) 3.6 (n 44.3) act_dash,
       way (n 3.0) 3.6 (n 50.5) act_walk,
       way (n 3.0) 5.0 (n 56.5) act_walk,
-      way (n 3.0) 5.0 (n 62.5) act_walk ]
+      way (n 3.0) 5.0 (n 62.5) act_walk,
+      way (n 3.0) 5.0 (n 68.5) act_walk,
+      way (n 3.0) 5.0 (n 73.5) act_walk,
+      way (n 3.0) 5.0 (n 78.5) act_walk,
+      way (n 3.0) 5.0 (n 84.5) act_walk,
+      way (n 3.0) 5.6 (n 91.5) act_walk ]
+
+/// The Skyway's signs: jumping at the start, the air dash before its gap,
+/// crumbling ground before the last run.
+def skyway_signs : List Sign :=
+    [ sign 1.6 0.0 (n 1.0) "Jump" "Press JUMP (Space) to jump; hold it for a higher jump. Walk with the stick (WASD); tilt it further to run, or switch RUN on.",
+      sign (n 4.1) 3.6 (n 35.6) "Air dash" "This gap is too far to jump. Jump, then press DASH (Shift) in the air to fly further. One dash per jump.",
+      sign (n 1.2) 5.0 (n 63.6) "Crumbling ground" "Sandy platforms fall a moment after you land on them, and come back a few seconds later. Keep moving: jump on as soon as you touch down." ]
 
 /// The Skyway: Mo starts on the island facing -z.
 pub def skyway : Level :=
-    level_new "Skyway" skyway_plats skyway_sparks skyway_posts (vec3 (n 3.0) 5.0 (n 62.5)) (vec3 0.0 0.0 1.5)
-              (n 8.0) skyway_route
+    level_obstacles
+        (level_new "Skyway" skyway_plats skyway_sparks skyway_posts (vec3 (n 3.0) 5.6 (n 91.5)) (vec3 0.0 0.0 1.5)
+                   (n 8.0) skyway_route)
+        List.empty skyway_signs
 
 /// A three-platform level for quick tests: walk, jump a 1.5 gap, step up a
 /// 0.6 rise with a jump, reach the goal. One spark on the way.

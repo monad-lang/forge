@@ -9,24 +9,29 @@
 use std::derive {}
 use init::copy {Copy}
 use init::id {Id}
-use forge_core::ecs {World, Entity, Spawned, spawn, despawn, insert_component, remove_component, get_component_named}
+use forge_core::ecs {World, Entity, Spawned, spawn, despawn, insert_component, remove_component, get_component_named, entity_id}
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
-use forge_math {Vec3, vec3, v3_scale, f64_abs, f64_max}
+use forge_math {Vec3, vec3, v3_scale, v3_add, v3_sub, v3_length, f64_abs, f64_max, f64_sin}
+use forge_scene {Transform, transform_new, transform_name, entity_transform}
 use forge_schedule {world_time, time_delta}
 use forge_render {set_mesh}
 use forge_collide {
-    Scene, Pose, pose_at, collision_scene, overlap, layer_all, collider_name, shape_sphere
+    Scene, Pose, pose_at, collision_scene, overlap, layer_all, collider_name, shape_sphere, shape_box, collider, set_collider
 }
 use forge_animate {Easing, TweenEnd, set_tween, tween_scale, tween_then}
 use forge_app {hud_set}
-use lib::level {Level, Switch, Gate, switch_gate, gate_pos, gate_half, gate_id}
+use init::shared {Shared}
+use init::clone {Clone}
+use lib::sound {world_sound}
+use lib::level {Level, Switch, Gate, switch_gate, gate_pos, gate_half, gate_id, Sign, sign_at, sign_title, sign_body}
 use lib::look {
-    Post, post_name, spark_name, goal_name, box_name, switch_name, gate_name, box_half
+    Post, post_name, spark_name, goal_name, box_name, switch_name, gate_name, box_half,
+    hazard_name, Crumble, crumble_name, sign_name
 }
 use lib::mo {
     MoState, find_mo, mo_position, place_mo, set_mo, mo_rest_for, mo_shape, mo_facing, entity_mo,
-    mo_ability, mo_ability_age, mo_grounded, mo_hero, mo_with_ability
+    mo_ability, mo_ability_age, mo_grounded, mo_hero, mo_with_ability, mo_footing
 }
 use lib::hero {ability_none, ability_spin, ability_slam}
 use lib::tune {Tune, tune}
@@ -109,6 +114,17 @@ def tick (g : GameState) (dt : F64) : GameState :=
 
 pub def game_name : String := "mo.game"
 
+/// Once the goal has ended the level the play systems stop (so nothing would
+/// age the win message). Keep its age running: the autopilot's pause before
+/// the next level reads it, and the page shows the finish card meanwhile.
+pub def world_age_finished (world : World) : World :=
+    match world_game_opt world {
+        Option.some g0 =>
+            let g : GameState := g0 in
+            if game_won g then world_set_game world (tick g (time_delta (world_time world))) else world,
+        Option.none => world
+    }
+
 def as_game (v : Any) : GameState :=
     match v { Any.any x => let g : GameState := x in g }
 
@@ -154,7 +170,7 @@ def as_post (v : Any) : Post :=
 
 def reach_post (p : Play) (post : Post) : Play :=
     if post.index > p.game.checkpoint
-    then { world := set_mesh p.world post.flag post.lit,
+    then { world := world_sound (set_mesh p.world post.flag post.lit) "checkpoint",
            game := with_checkpoint p.game post.index post.respawn : Play }
     else p
 
@@ -173,9 +189,9 @@ def pop_spark (world : World) (e : Entity) : World :=
 
 def touch (p : Play) (e : Entity) : Play :=
     if has_named p.world e spark_name
-    then { world := pop_spark p.world e, game := with_sparks p.game (p.game.sparks + 1) : Play }
+    then { world := world_sound (pop_spark p.world e) "spark", game := with_sparks p.game (p.game.sparks + 1) : Play }
     else if has_named p.world e goal_name
-    then (if p.game.won then p else { world := p.world, game := with_won p.game : Play })
+    then (if p.game.won then p else { world := world_sound p.world "goal", game := with_won p.game : Play })
     else
         match get_component_named p.world e post_name {
             Option.some v => reach_post p (as_post v),
@@ -196,13 +212,13 @@ def gate_scale (g : Gate) : Vec3 := v3_scale (gate_half g) 2.0
 
 /// A broken box pops like a spark (it shrinks away and is despawned).
 def break_box (world : World) (e : Entity) : World :=
-    let w1 : World := remove_component (remove_component world e box_name) e collider_name in
+    let w1 : World := world_sound (remove_component (remove_component world e box_name) e collider_name) "crate_break" in
     set_tween w1 e (tween_then (tween_scale (v3_scale box_half 2.0) (vec3 0.05 0.05 0.05) 0.18 Easing.quad_out)
                                    TweenEnd.end_despawn)
 
 /// An opened gate sinks away the same way.
 def open_gate (world : World) (e : Entity) (g : Gate) : World :=
-    let w1 : World := remove_component (remove_component world e gate_name) e collider_name in
+    let w1 : World := world_sound (remove_component (remove_component world e gate_name) e collider_name) "gate_open" in
     set_tween w1 e (tween_then (tween_scale (gate_scale g) (vec3 0.02 0.02 0.02) 0.3 Easing.quad_in)
                                   TweenEnd.end_despawn)
 
@@ -253,7 +269,7 @@ def abilities (t : Tune) (sc : Scene) (world : World) (mo : Entity) (pos : Vec3)
     if a == ability_slam && mo_grounded s
     then
         let hits : List Entity := overlap sc (shape_sphere t.slam_radius) (pose_at pos) layer_all (Option.some mo) in
-        let w1 : World := break_boxes world hits in
+        let w1 : World := break_boxes (world_sound world "slam") hits in
         set_mo w1 mo (mo_with_ability (entity_mo w1 mo) ability_none 0.0)
     else if a == ability_spin && mo_ability_age s <= t.spin_time
     then
@@ -263,12 +279,22 @@ def abilities (t : Tune) (sc : Scene) (world : World) (mo : Entity) (pos : Vec3)
 
 /// Below the level: back to the respawn point, at rest, as the same hero.
 def fall_check (p : Play) (mo : Entity) (pos : Vec3) : Play :=
-    if pos.y < p.game.kill_y
-    then
-        let s : MoState := entity_mo p.world mo in
-        { world := set_mo (place_mo p.world mo p.game.respawn (mo_facing s)) mo (mo_rest_for (mo_hero s)),
-          game := with_fall p.game : Play }
-    else p
+    if pos.y < p.game.kill_y then respawn p mo "fall" else p
+
+/// Back to the respawn point, at rest, as the same hero; it counts as a
+/// fall. `why` is the sound ("fall" off the level, "zap" from a hazard).
+def respawn (p : Play) (mo : Entity) (why : String) : Play :=
+    let s : MoState := entity_mo p.world mo in
+    { world := world_sound (set_mo (place_mo p.world mo p.game.respawn (mo_facing s)) mo (mo_rest_for (mo_hero s))) why,
+      game := with_fall p.game : Play }
+
+/// Did the player touch a hazard bar this frame?
+#[terminating]
+def touched_hazard (world : World) (es : List Entity) : Bool :=
+    match es {
+        List.empty => false,
+        List.cons e rest => has_named world e hazard_name || touched_hazard world rest
+    }
 
 /// The level's kill height (the companion's leash reads it).
 pub def game_kill_y (g : GameState) : F64 := g.kill_y
@@ -301,6 +327,13 @@ pub def fmt2 (x : F64) : String :=
 def message_text (m : I64) : String :=
     if m == msg_goal then "Goal!" else if m == msg_checkpoint then "Checkpoint!" else ""
 
+/// The finish card's stars: one for reaching the goal, one for every spark,
+/// one for reaching it without a fall.
+pub def stars_for (sparks : I64) (total : I64) (falls : I64) : I64 :=
+    let all : Bool := total > 0 && sparks >= total in
+    let clean : Bool := falls == 0 in
+    1 + (if all then 1 else 0) + (if clean then 1 else 0)
+
 def show (world : World) (g : GameState) (pos : Vec3) : World :=
     let w1 : World := hud_set world "sparks" (String.concat (I64.to_string g.sparks) (String.concat "/" (I64.to_string g.total))) in
     let w2 : World := hud_set w1 "time" (fmt1 g.time) in
@@ -313,9 +346,12 @@ def show (world : World) (g : GameState) (pos : Vec3) : World :=
 def rules_for (sc : Scene) (world : World) (g0 : GameState) (mo : Entity) : World :=
     let pos : Vec3 := mo_position world mo in
     let touched : List Entity := overlap sc mo_shape (pose_at pos) layer_all (Option.some mo) in
-    let p1 : Play := touch_all { world := world, game := tick g0 (time_delta (world_time world)) : Play } touched in
+    let st : Shared (List Entity) := Shared.of touched in
+    let p0 : Play := touch_all { world := world, game := tick g0 (time_delta (world_time world)) : Play } (Clone.clone st) in
+    let zapped : Bool := touched_hazard p0.world (Clone.clone st) in
+    let p1 : Play := if zapped then respawn p0 mo "zap" else p0 in
     let w1 : World := abilities tune sc p1.world mo pos in
-    let p2 : Play := fall_check { world := w1, game := p1.game : Play } mo pos in
+    let p2 : Play := (if zapped then { world := w1, game := p1.game : Play } else fall_check { world := w1, game := p1.game : Play } mo pos) in
     show (world_set_game p2.world p2.game) p2.game (mo_position p2.world mo)
 
 /// One frame of rules for level `lv` (its state is created on first use).
@@ -335,3 +371,112 @@ pub def rules_step_in (lv : Level) (sc : Scene) (world : World) : World :=
     }
 
 pub def rules_system (lv : Level) : WorldM Id Unit := WorldM.modify (rules_step lv)
+
+// ── Crumbling platforms ─────────────────────────────────────────────
+
+/// How long the player may stand on a crumbling platform, and how long it
+/// stays gone.
+pub def crumble_after : F64 := 0.75
+
+pub def crumble_back : F64 := 3.0
+
+def as_crumble (v : Any) : Crumble :=
+    match v { Any.any x => let c : Crumble := x in c }
+
+def stands_on (world : World) (mo : Entity) (e : Entity) : Bool :=
+    match mo_footing world mo {
+        Option.some f => entity_id f == entity_id e,
+        Option.none => false
+    }
+
+def place_at (world : World) (e : Entity) (p : Vec3) : World :=
+    match entity_transform world e {
+        Option.some t0 =>
+            let t : Transform := t0 in
+            insert_component world e transform_name (Any.any (transform_new p t.rotation t.scale)),
+        Option.none => world
+    }
+
+/// One crumbling platform, one frame: count while the player stands (it
+/// trembles), drop it (no collider, far below) after `crumble_after`, bring
+/// it back after `crumble_back`.
+def crumble_one (world : World) (mo : Entity) (dt : F64) (e : Entity) : World :=
+    match get_component_named world e crumble_name {
+        Option.none => world,
+        Option.some v =>
+            let c : Crumble := as_crumble v in
+            if c.gone >= 0.0 then
+                let gone : F64 := c.gone + dt in
+                if gone >= crumble_back
+                then
+                    let w1 : World := set_collider (place_at world e c.home) e (collider (shape_box c.half)) in
+                    insert_component w1 e crumble_name (Any.any { c with stood := 0.0 - 1.0, gone := 0.0 - 1.0 })
+                else insert_component world e crumble_name (Any.any { c with gone := gone })
+            else if c.stood >= 0.0 || stands_on world mo e then
+                let stood : F64 := (if c.stood < 0.0 then 0.0 else c.stood + dt) in
+                if stood >= crumble_after
+                then
+                    let w1 : World := remove_component (place_at world e (v3_add c.home (vec3 0.0 (0.0 - 200.0) 0.0))) e collider_name in
+                    world_sound (insert_component w1 e crumble_name (Any.any { c with stood := stood, gone := 0.0 })) "crumble"
+                else
+                    let shake : F64 := 0.04 * f64_sin (stood * 70.0) in
+                    let w1 : World := place_at world e (v3_add c.home (vec3 shake 0.0 0.0)) in
+                    insert_component w1 e crumble_name (Any.any { c with stood := stood })
+            else world
+    }
+
+#[terminating]
+def crumble_go (world : World) (mo : Entity) (dt : F64) (es : List Entity) : World :=
+    match es {
+        List.empty => world,
+        List.cons e rest => crumble_go (crumble_one world mo dt e) mo dt rest
+    }
+
+/// Every crumbling platform, one frame (the controlled Mo is the one that
+/// sets them off).
+pub def crumble_step (world : World) : World :=
+    match find_mo world {
+        Option.some mo => crumble_go world mo (time_delta (world_time world)) (query_entities world [crumble_name] []),
+        Option.none => world
+    }
+
+// ── Tutorial signs ──────────────────────────────────────────────────
+
+/// How near the player must be for a sign's card to open.
+pub def sign_reach : F64 := 2.5
+
+def as_sign (v : Any) : Sign :=
+    match v { Any.any x => let s : Sign := x in s }
+
+#[terminating]
+def nearest_sign (world : World) (pos : Vec3) (es : List Entity) (best : Option Sign) (best_d : F64) : Option Sign :=
+    match es {
+        List.empty => best,
+        List.cons e rest =>
+            match get_component_named world e sign_name {
+                Option.none => nearest_sign world pos rest best best_d,
+                Option.some v =>
+                    let sg : Sign := as_sign v in
+                    let d : F64 := v3_length (v3_sub (sign_at sg) pos) in
+                    if d < best_d then nearest_sign world pos rest (Option.some sg) d
+                    else nearest_sign world pos rest best best_d
+            }
+    }
+
+/// The sign nearest `pos` within `sign_reach`, if any.
+pub def sign_near (world : World) (pos : Vec3) : Option Sign :=
+    nearest_sign world pos (query_entities world [sign_name] []) Option.none sign_reach
+
+/// The card the page shows: the nearest sign's title and text in the HUD
+/// (`sign-title`, `sign-body`), empty when none is near.
+pub def sign_step (world : World) : World :=
+    match find_mo world {
+        Option.none => world,
+        Option.some mo =>
+            match sign_near world (mo_position world mo) {
+                Option.some sg0 =>
+                    let sg : Sign := sg0 in
+                    hud_set (hud_set world "sign-title" (sign_title sg)) "sign-body" (sign_body sg),
+                Option.none => hud_set (hud_set world "sign-title" "") "sign-body" ""
+            }
+    }

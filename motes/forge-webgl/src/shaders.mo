@@ -71,3 +71,18 @@ pub def uv_offset_bytes : I64 := 12
 
 /// Byte offset of the normal within a vertex (after position and uv).
 pub def normal_offset_bytes : I64 := 20
+
+// ── The backdrop ────────────────────────────────────────────────────
+
+/// One full-screen triangle at the far plane; the fragment shader turns
+/// each pixel into a view ray.
+pub def sky_vertex_source : String :=
+    "attribute vec2 a_pos; varying vec2 v_ndc; void main() { v_ndc = a_pos; gl_Position = vec4(a_pos, 0.9999, 1.0); }"
+
+/// The space sky: a gradient from the horizon (`u_horizon`, the fog colour)
+/// to `u_zenith`, a soft two-tone nebula from value noise, hashed stars that
+/// twinkle with `u_time`, and a planet disc toward `u_planet_dir` with a
+/// halo. `u_inv_vp` (clip -> world) builds the ray.
+pub def sky_fragment_source : String :=
+    String.concat precision_source
+        "uniform mat4 u_inv_vp; uniform vec3 u_zenith; uniform vec3 u_horizon; uniform float u_stars; uniform vec3 u_planet_dir; uniform vec3 u_planet_color; uniform float u_planet_size; uniform float u_time; varying vec2 v_ndc; float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); } float vnoise(vec3 x) { vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y), mix(mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z); } void main() { vec4 a = u_inv_vp * vec4(v_ndc, -1.0, 1.0); vec4 b = u_inv_vp * vec4(v_ndc, 1.0, 1.0); vec3 d = normalize(b.xyz / b.w - a.xyz / a.w); float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0); vec3 col = mix(u_horizon, u_zenith, smoothstep(0.45, 0.95, h)); float n1 = vnoise(d * 3.0) * 0.6 + vnoise(d * 7.0) * 0.4; float n2 = vnoise(d * 4.0 + vec3(7.0)); float up = smoothstep(0.4, 0.7, h); col += (vec3(0.32, 0.1, 0.42) * smoothstep(0.55, 0.95, n1) + vec3(0.04, 0.22, 0.32) * smoothstep(0.6, 1.0, n2)) * 0.45 * u_stars * up; vec3 cell = floor(d * 160.0); float s = hash(cell); float star = step(0.9962, s); float tw = 0.55 + 0.45 * sin(u_time * 2.5 + s * 80.0); col += vec3(star * tw * u_stars) * up; if (u_planet_size > 0.0) { float pd = dot(d, u_planet_dir); float pr = cos(u_planet_size); if (pd > pr) { float k = clamp((pd - pr) / (1.0 - pr), 0.0, 1.0); col = mix(col, u_planet_color * (0.45 + 0.55 * sqrt(k)), smoothstep(0.0, 0.03, k)); } else { col += u_planet_color * 0.35 * smoothstep(pr - 0.03, pr, pd); } } gl_FragColor = vec4(col, 1.0); }"

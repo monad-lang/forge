@@ -343,7 +343,9 @@ pub struct CoopHooks {
     /// The current level as glTF text ("": the game cannot export).
     export_level : World -> String,
     /// Put a glTF level at campaign index `i`; the world and an error ("").
-    put_level : World -> I64 -> String -> Pair World String
+    put_level : World -> I64 -> String -> Pair World String,
+    /// The campaign index being played (0 when the game has no campaign).
+    level_index : World -> I64
 }
 
 pub instance Copy CoopHooks {
@@ -360,7 +362,13 @@ pub def coop_hooks
       set_guest_intent := set_guest_intent, clear_guest := clear_guest,
       intent_of_input := intent_of_input, level_names := (fn (_w : World) => List.empty),
       select_level := (fn (w : World) (_i : I64) => w), export_level := (fn (_w : World) => ""),
-      put_level := (fn (w : World) (_i : I64) (_t : String) => Pair.pair w "this game loads no levels") : CoopHooks }
+      put_level := (fn (w : World) (_i : I64) (_t : String) => Pair.pair w "this game loads no levels"),
+      level_index := (fn (_w : World) => 0) : CoopHooks }
+
+/// `h` with the campaign index getter (the menu's "Next level").
+pub def coop_hooks_with_index (h : CoopHooks) (index : World -> I64) : CoopHooks := { h with level_index := index }
+
+pub def coop_level_index (h : CoopHooks) (w : World) : I64 := h.level_index w
 
 /// `h` with the start screen's level list, how to start a level, and the
 /// level files' export and import.

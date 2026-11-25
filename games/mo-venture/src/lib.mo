@@ -19,9 +19,13 @@ pub use lib::level {
     Level, level_new, level_puzzles, level_name, level_plats, level_climbs, level_boxes, level_switches,
     level_gates, level_sparks, level_posts, level_goal, level_start, level_kill_y,
     level_route, level_spark_count, skyway, tiny_level,
-    LevelSky, level_sky_new, sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
-    sky_noon, level_sky, level_with_sky, level_bounds
+    LevelSky, level_sky_new, sky_space, sky_horizon, sky_zenith, sky_planet_dir, sky_planet_color, sky_planet_size, sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
+    sky_noon, level_sky, level_with_sky, level_bounds,
+    Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
+    kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles
 }
+
+pub use lib::sound {world_sound, world_sounds, world_clear_sounds, music_for}
 
 pub use lib::level_gltf {level_to_gltf, level_of_gltf}
 
@@ -36,7 +40,7 @@ pub use lib::mo {
     mo_velocity, mo_landed, mo_shape, MoStep, step_state, step_pos, mo_step, yaw_quat,
     mo_name, entity_mo, set_mo, find_mo, find_companion, has_marker, is_player, mo_swap,
     player_name, companion_name, follow_intent_name, world_follow_intent, world_set_follow_intent,
-    clear_footing, mo_position, place_mo, mo_move, mo_move_in, mo_system,
+    clear_footing, mo_position, place_mo, mo_move, mo_move_in, mo_system, mo_footing,
     layer_world, layer_climb, layer_mo, mo_move_mask, mo_move_config, mo_move_layers, climbing_wall,
     Carrier, carrier_name, carrier_at, carrier_delta, carriers_step, body_name
 }
@@ -45,20 +49,21 @@ pub use lib::look {
     Looks, Loaded, loaded_assets, loaded_looks, load, Spark, spark_name, Post, post_name,
     Goal, goal_name, Spin, spin_name, spawn_mo, level_world, spawn_level, clear_level, sun_name,
     dress_mo, redress_mo, spawn_mo_as, spawn_level_as,
-    box_name, switch_name, gate_name, box_half
+    box_name, switch_name, gate_name, box_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble
 }
 
 pub use lib::rules {
     msg_none, msg_checkpoint, msg_goal, GameState, game_new, game_sparks, game_total, game_falls,
     game_time, game_won, game_checkpoint, game_respawn, game_message_age, game_name, world_game_opt,
     world_set_game, world_clear_game, game_kill_y,
-    trunc_i64, fmt1, fmt2, rules_step, rules_step_in, rules_system
+    trunc_i64, fmt1, fmt2, stars_for, rules_step, rules_step_in, rules_system, world_age_finished,
+    crumble_step, crumble_after, crumble_back, sign_step, sign_near, sign_reach
 }
 
 pub use lib::bot {
     Bot, bot_off, bot_on, bot_is_on, bot_index, bot_toggle, arrive, Thought, thought_intent,
     thought_bot, bot_think, bot_resync, bot_restart, bot_done, bot_name, world_bot, world_set_bot,
-    toward, ground_ahead, ground_at, wall_ahead
+    toward, ground_ahead, ground_at, wall_ahead, hazard_distance, hazard_clear
 }
 
 pub use lib::companion {

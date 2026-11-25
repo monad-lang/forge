@@ -87,15 +87,17 @@ sun lights the scene and casts shadows (a shadow map; on WebGL1 without
 | right-drag, `Q` / `E`, `R` / `F` | turn the camera |
 | ☰ (on screen) | the menu: restart, autopilot, export the level, quit to the start screen |
 | mouse wheel | zoom |
-| `P` | autopilot: Mo plays the level by itself |
-| `Enter` | after the goal: the next level |
+| `P` | autopilot: Mo plays the level by itself (a developer tool: only on a page served from localhost / 127.0.0.1) |
+| `Enter` | after the goal: the next level (the finish card's **NEXT** does the same) |
 | `1` to `6` | play that level |
 | `Backspace` | restart the level |
 | `X` | the controlled hero's ability: Xiaozhu slams (in the air; breaks crates), Xiaomao spins (trips switches). Xiaomao also climbs a climbable wall automatically while running into it |
 | `C` | swap control between Xiaozhu and Xiaomao; the other follows |
 
 The page opens on a **start screen**: sign in (when the page is served by
-the game server, see below), pick a level, then **Play**, **Host this level**
+the game server, see below; with an atproto/Bluesky handle, the sign-in runs
+in the page against your own server and needs the page opened at
+`http://127.0.0.1:8080`, not `localhost`), pick a level, then **Play**, **Host this level**
 for a friend, or type a code and **Join**. *Load a level (.gltf)* takes a
 same-origin address or a pasted glTF document. The ☰ button in play opens
 the menu: resume, restart, autopilot, **Export level (.gltf)** (a download)
@@ -111,7 +113,26 @@ list:
   the second jump), **DASH** (in the air), and the ability (**SLAM** /
   **SPIN**, like `X`);
 - **drag the scene** with a finger to turn the camera;
-- **SWAP** (like `C`), **AUTO** (the autopilot) and ☰ at the top.
+- **SWAP** (like `C`) and ☰ at the top (**AUTO**, the autopilot, only on a
+  development server).
+
+Reaching the **goal ends the level**: Mo stops, and a **finish card** shows
+the run's **stars** (one for the goal, one for every spark, one for no
+falls), its sparks, time and falls, and **NEXT ▶** (when another level
+follows), **REPLAY** and **LEVELS**. The keyboard's `Enter` (next) and
+`Backspace` (replay) do the same.
+
+Each level teaches with **signs**: walk up to one and a card explains the
+move the next obstacle needs (double jump, air dash, moving platforms,
+climbing, slam, spin, crumbling ground, hazard bars). **Crumbling ground**
+(sandy platforms) falls a moment after you land and comes back; **hazard
+bars** (glowing red) shuttle across the path and send you back to the last
+checkpoint. The levels float in a starry space sky.
+
+**Sound**: the game plays synthesized effects and a music loop per level
+(`web/audio.js`; switch each off in the ☰ menu). The sound design and
+suggestions for recorded assets are in
+[`games/mo-venture/AUDIO.md`](games/mo-venture/AUDIO.md).
 
 The page is rendered by the game itself as an Oak view
 (`motes/forge-app/src/web.mo`); `web/index.html` is only the loader.

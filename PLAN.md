@@ -1152,6 +1152,50 @@ Each engine phase lands with the game features that need it.
     imports as platforms. The six levels ship as `web/levels/*.gltf`,
     generated and checked by `games/mo-venture-assets`.
 
+- **v6: sign-in fix, signs, obstacles, space sky, sound (2026-11-25).**
+  - **atproto sign-in (a v5 regression).** v5 sent every provider to
+    `/auth/<provider>/start`, which the broker never had. Now
+    `forge_app::signin` maps a provider to its real path:
+    - atproto runs in the page (`forge_app::online`): `atproto_web`'s login
+      machine, stepped once per frame. Back from the player's server, it
+      signs a DPoP proof for `POST /api/atproto/session` (`exchange_claims`:
+      `htm`, `htu`, `iat`, `jti`, `ath`) with the key in IndexedDB, and the
+      broker answers with a session;
+    - dev goes to `/auth/dev`;
+    - Discord and Steam are not offered (the broker does not implement them).
+  - **Obstacles.** Two new obstacles:
+    - crumbling platforms (`kind_crumble`): they fall 0.75 s after the player
+      lands and come back 3 s later (`rules.mo`: `crumble_step`);
+    - hazard bars (`Hazard`, on `layer_hazard`): they shuttle like movers, and
+      a touch sends the player to the checkpoint and counts a fall.
+
+    The autopilot learns `act_wait_hazard`: it waits while a bar is near or
+    closing (it remembers last frame's distance, `Bot.hz`). Every level is
+    longer, with new sections built on these obstacles.
+  - **Signs.** A `Sign` in level data stands before each new move. The
+    nearest sign within 2.5 units puts its title and text in the HUD, and the
+    page shows a card that can be closed.
+  - **Swap safety.** A swap now waits until the other hero stands on ground.
+    The longer Brick Yard showed the companion falling off the level near the
+    first crate wall (the leash fetches it back); swapping to it then counted
+    as the player's fall. The companion's fall itself is still to be found.
+  - **Space sky.** `LightEnv` gains a backdrop: a zenith colour, stars and a
+    planet; the horizon is the fog colour. `forge-webgl` builds a sky
+    program on the first frame that wants one and draws a full-screen
+    triangle first, with depth off.
+  - **Sound.** Each frame's events go into the HUD entry `sfx` (cleared first
+    every frame), and the music id into `music`. The page mirrors them on a
+    hidden `#forge-audio` element, and `web/audio.js` plays them: synthesized
+    effects and a step-sequencer loop per level. `AUDIO.md` is the sound
+    design.
+  - **Page.** The goal **ends the level**: `mo.banner` writes `won`,
+    `has-next` and `stars` to the HUD, and the play systems (`think`, `move`,
+    `signs`) stop, so Mo cannot run off the goal behind the card. The page
+    shows a finish card with the stars (goal, every spark, no falls; 1..3,
+    `rules.mo`'s `stars_for`), the run's sparks/time/falls, and NEXT / REPLAY
+    / LEVELS. Enter and Backspace still do the same from the keyboard. The
+    menu has *Next level*. AUTO and `P` work only on localhost / 127.0.0.1.
+
 ### Phase 12 (planned): advanced physics — planets, radial gravity, escape
 
 The requested shape: Mo can land on **spherical planets with inward
@@ -1404,6 +1448,7 @@ Recorded in full, with repros and the workarounds above, in
 | G24 | the `json` mote's reader silently truncates decimals: `Json.parse "[1.5, 2.25]"` then `Json.to_string` gives `[1,2]`, with no error (its `number_from_parts` builds an `int`; the `float` variant is never produced). Verified on the `aaf39e36` pin with a throwaway test in `motes/forge-online` | `forge-gltf` reads JSON itself (`lib::jv`): number lexemes go through std's `Parse.f64`; forge-online keeps its integer-only wire |
 | G25 | a name clash between a NEW type and an existing one in another mote (`forge_gltf.jv::Step` vs `forge_schedule.system::Step`) passes `monad check` and native tests, then breaks the wasm build's whole-program elaboration in an UNRELATED module: `forge_schedule.schedule::time_advance: cannot resolve { .. }`. Same family as G19; the error names neither clashing declaration. Verified with `scripts/web-build.sh mo-venture` on the `aaf39e36` pin | renamed to `JvStep` (and `forge-render`'s `Span` to `LightSpan`, which clashes with `fmt`'s) |
 | G26 | the wasm build accepts affine misuse the native check rejects: `web.mo` with a match-bound `r` used twice, a `msg : WebMsg` captured by two handlers, etc. built to a working `app.wasm`, while `monad test motes/forge-app` (which type-checks `web.mo`) reported "used 2 times but is affine". Verified on the `aaf39e36` pin | run the forge-app native tests (with the lock copies) after editing `web.mo`, not only the web build |
+| G27 | `web_wasm` has no audio API (no Web Audio, no `<audio>` control) | Mo Venture's game names its sound events in the HUD; the page mirrors them on a hidden element, and `web/audio.js` plays them with Web Audio |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge has not yet dropped those workarounds; that's the next cleanup. G4 now makes an unresolved `use` an error.
 

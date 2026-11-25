@@ -40,7 +40,7 @@ use forge_core::ecs {
 use forge_core::query {query_entities}
 use forge_math {Vec3, v3_zero, vec3, f64_abs, f64_sqrt, v3_add, v3_scale}
 use forge_app {
-    Input, CoopHooks, coop_hooks, coop_hooks_with_levels, orbit_forward, orbit_right,
+    Input, CoopHooks, coop_hooks, coop_hooks_with_levels, coop_hooks_with_index, orbit_forward, orbit_right,
     input_key_held, input_key_pressed, input_axis, world_input
 }
 use lib::controls {keys_intent}
@@ -204,7 +204,9 @@ pub def coop_input_intent (world : World) (i : Input) : WireIntent :=
 
 /// Mo Venture's hooks for a co-op page.
 pub def mo_coop_hooks : CoopHooks :=
-    coop_hooks_with_levels
-        (coop_hooks coop_state_text apply_state_text world_set_guest_intent
-            world_clear_guest_intent coop_input_intent)
-        world_level_names select_level export_level put_level
+    coop_hooks_with_index
+        (coop_hooks_with_levels
+            (coop_hooks coop_state_text apply_state_text world_set_guest_intent
+                world_clear_guest_intent coop_input_intent)
+            world_level_names select_level export_level put_level)
+        world_level_index

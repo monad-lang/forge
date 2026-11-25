@@ -18,7 +18,7 @@ use std::derive {}
 use std::list {List.filter}
 use init::copy {Copy}
 use init::clone {Clone}
-use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, mat4_translation, Vec3, v3_zero, Ray, screen_to_ray}
+use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, mat4_translation, Vec3, v3_zero, vec3, Ray, screen_to_ray, mat4_look_at, mat4_perspective, mat4_mul_vec4, Vec4, vec4, f64_abs}
 use lib::command {
     RenderCommand, Color, color_clear, Camera, camera_view, camera_projection,
     camera_view_projection, MeshHandle, MaterialHandle
@@ -126,6 +126,14 @@ pub def plan_eye (p : FramePlan) : Vec3 :=
         Option.none => v3_zero
     }
 
+/// Clip space -> world: what a backdrop pass turns a screen pixel into a
+/// view ray with (identity when the camera cannot be inverted).
+pub def plan_inverse_view_projection (p : FramePlan) : Mat4 :=
+    match mat4_inverse (mat4_mul p.projection p.view) {
+        Option.some inv => inv,
+        Option.none => mat4_identity
+    }
+
 /// World -> shadow-map clip space for this frame's light.
 pub def plan_light_view_projection (p : FramePlan) : Mat4 := light_view_projection p.light
 
@@ -191,3 +199,13 @@ pub def camera_screen_ray (camera : Camera) (width : F64) (height : F64) (x : F6
         Option.none => Option.none,
         Option.some inv => Option.some (screen_to_ray inv width height x y)
     }
+
+/// The inverse view-projection undoes the camera: a world point through
+/// projection * view and back lands where it started.
+#[test]
+def test_inverse_view_projection_round_trips : Bool :=
+    let view : Mat4 := mat4_look_at (vec3 3.0 4.0 5.0) (vec3 0.0 0.0 0.0) (vec3 0.0 1.0 0.0) in
+    let p : FramePlan := { plan_empty with view := view, projection := mat4_perspective 0.9 1.5 0.1 200.0 } in
+    let clip : Vec4 := mat4_mul_vec4 (plan_view_projection p) (vec4 1.0 2.0 (0.0 - 3.0) 1.0) in
+    let back : Vec4 := mat4_mul_vec4 (plan_inverse_view_projection p) clip in
+    f64_abs (back.x / back.w - 1.0) < 0.0001 && f64_abs (back.y / back.w - 2.0) < 0.0001 && f64_abs (back.z / back.w + 3.0) < 0.0001

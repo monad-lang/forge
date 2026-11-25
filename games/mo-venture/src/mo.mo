@@ -39,6 +39,7 @@ use forge_collide {
     layer_default, raycast, Hit, hit_entity, hit_normal, scene_entries, same_entity
 }
 use lib::tune {Tune, tune, mo_radius, mo_half_height, mo_stand}
+use lib::sound {world_sound}
 use lib::hero {hero_xiaozhu, hero_xiaomao, ability_none, ability_spin, ability_slam}
 
 // ── Intent ──────────────────────────────────────────────────────────
@@ -584,6 +585,15 @@ def carried (world : World) (e : Entity) : Vec3 :=
         Option.none => v3_zero
     }
 
+/// What Mo (`e`) stood on at its last step, if anything.
+pub def mo_footing (world : World) (e : Entity) : Option Entity :=
+    match get_component_named world e footing_name {
+        Option.some v =>
+            let f : Footing := as_footing v in
+            if f.on then Option.some f.e else Option.none,
+        Option.none => Option.none
+    }
+
 def set_footing (world : World) (e : Entity) (g : Option Entity) : World :=
     match g {
         Option.some x => insert_component world e footing_name (Any.any { on := true, e := x : Footing }),
@@ -607,6 +617,16 @@ def juice (world : World) (e : Entity) (before : MoState) (after : MoState) : Wo
     then squash world e (vec3 0.8 1.25 0.8) 0.25
     else if Bool.not before.grounded && after.grounded
     then squash world e (vec3 1.25 0.75 1.25) 0.2
+    else world
+
+/// The player's movement sounds (the companion stays quiet): take-off, the
+/// air jump, the dash and landing.
+def step_sounds (world : World) (e : Entity) (before : MoState) (after : MoState) : World :=
+    if Bool.not (is_player world e) then world
+    else if before.grounded && Bool.not after.grounded && after.vel.y > 0.0 then world_sound world "jump"
+    else if after.air_used > before.air_used then world_sound world "double_jump"
+    else if after.dashed && Bool.not before.dashed then world_sound world "dash"
+    else if Bool.not before.grounded && after.grounded then world_sound world "land"
     else world
 
 // ── The step ────────────────────────────────────────────────────────
@@ -664,7 +684,7 @@ def step_mo (sc : Scene) (world : World) (e : Entity) : World :=
                              (v3_add (mo_position world e) carry) (intent_for world e) dt in
     let s1 : MoState := keep_momentum s0 st.state carry dt in
     let w1 : World := set_footing (set_mo (place_mo world e st.pos s1.facing) e s1) e (slide_ground st.slide) in
-    juice w1 e s0 s1
+    step_sounds (juice w1 e s0 s1) e s0 s1
 
 #[terminating]
 def step_all (sc : Scene) (world : World) (es : List Entity) : World :=

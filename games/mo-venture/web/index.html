@@ -2,17 +2,19 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Mo Venture</title>
   <style>
     /* Only the page shell: the canvas, the HUD and the touch controls are
        rendered by the wasm app as an Oak view (forge_app::web). */
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #8ec5f0; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1030; }
     #app { height: 100%; }
   </style>
 </head>
 <body>
   <div id="app"></div>
+  <!-- Sound: the game describes what to play on #forge-audio; this plays it. -->
+  <script type="module" src="./audio.js"></script>
   <script type="module">
     import { start } from './web.js';
     start('./app.wasm', '#app').catch((err) => {

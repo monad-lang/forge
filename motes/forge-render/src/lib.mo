@@ -61,7 +61,7 @@ pub use lib::plan {
     draw_call_model, draw_call_unlit, draw_call_specular, draw_call_shininess,
     FramePlan, plan_empty, plan_clears, plan_clear_color, plan_view, plan_projection,
     plan_view_projection, plan_draws, plan_draw_count, plan_skipped, plan_presents,
-    plan_light, plan_shadows, plan_light_view_projection, plan_casters, plan_eye,
+    plan_light, plan_shadows, plan_light_view_projection, plan_casters, plan_eye, plan_inverse_view_projection,
     resolve_draw, frame_plan, camera_screen_ray
 }
 
@@ -71,7 +71,8 @@ pub use lib::light {
     light_map_size, light_diffuse, light_texel, light_snapped_focus, light_view, light_projection,
     light_view_projection, light_name, world_light_opt, world_light, world_set_light,
     LightEnv, env_plain, env_new, env_sky, env_ground, env_fog, env_fog_near, env_fog_far,
-    env_has_fog, light_with_env, light_env, light_fit_bounds, light_cap_map, box_corners
+    env_has_fog, light_with_env, light_env, env_with_sky, env_sky_on, env_zenith, env_stars,
+    env_planet_dir, env_planet_color, env_planet_size, light_fit_bounds, light_cap_map, box_corners
 }
 
 pub use lib::pick {

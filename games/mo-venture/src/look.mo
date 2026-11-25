@@ -29,7 +29,8 @@ use forge_collide {
     collider, collider_trigger, collider_with_layers, layer_all, shape_box, shape_sphere, set_collider
 }
 use lib::level {
-    Level, Plat, Switch, Gate, plat_top, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
+    Level, Plat, Switch, Gate, Hazard, Sign, hazard_at, hazard_half, hazard_to, sign_at,
+    plat_top, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb, kind_crumble,
     mover_dwell, mover_travel, level_plats, level_climbs, level_boxes, level_switches, level_gates,
     switch_pos, switch_gate, gate_pos, gate_half, gate_id
 }
@@ -62,7 +63,10 @@ pub struct Looks {
     flag_off : MaterialHandle,
     flag_on : MaterialHandle,
     beacon : MaterialHandle,
-    sun : MaterialHandle
+    sun : MaterialHandle,
+    crumble : MaterialHandle,
+    hazard : MaterialHandle,
+    board : MaterialHandle
 }
 
 pub instance Copy Looks {
@@ -111,13 +115,17 @@ pub def load : Loaded :=
     let flag_on : MaterialAdded := mat flag_off.assets 0.25 0.9 0.4 in
     let beacon : MaterialAdded := assets_add_material flag_on.assets (material_unlit (color_rgb 0.45 0.95 1.0)) in
     let sun : MaterialAdded := assets_add_material beacon.assets (material_unlit (color_rgb 1.0 0.96 0.78)) in
-    { assets := sun.assets,
+    let crumble : MaterialAdded := mat sun.assets 0.78 0.66 0.48 in
+    let hazard : MaterialAdded := assets_add_material crumble.assets (material_unlit (color_rgb 1.0 0.32 0.22)) in
+    let board : MaterialAdded := mat hazard.assets 0.93 0.88 0.72 in
+    { assets := board.assets,
       looks := { cube := cube.handle, sphere := sphere.handle, cylinder := cyl.handle,
                  grass := grass.handle, stone := stone.handle, wood := wood.handle, gold := gold.handle,
                  pink := pink.handle, snout := snout.handle, ginger := ginger.handle,
                  ginger_dark := ginger_dark.handle, green := green.handle, white := white.handle, dark := dark.handle,
                  spark := spark.handle, flag_off := flag_off.handle, flag_on := flag_on.handle,
-                 beacon := beacon.handle, sun := sun.handle : Looks }
+                 beacon := beacon.handle, sun := sun.handle, crumble := crumble.handle, hazard := hazard.handle,
+                 board := board.handle : Looks }
       : Loaded }
 
 // ── Tags ────────────────────────────────────────────────────────────
@@ -187,16 +195,41 @@ def plat_material (lk : Looks) (k : I64) : MaterialHandle :=
     else if k == kind_wood then lk.wood
     else if k == kind_gold then lk.gold
     else if k == kind_climb then lk.green
+    else if k == kind_crumble then lk.crumble
     else lk.grass
 
 /// Rest at the centre, travel to `to`, rest there; played ping-pong, so
 /// each end rests `2 * mover_dwell` s.
-def mover_clip (p : Plat) : Clip :=
+def mover_clip (p : Plat) : Clip := shuttle_clip p.center p.to
+
+def shuttle_clip (a : Vec3) (b : Vec3) : Clip :=
     clip_timed (mover_dwell + mover_travel + mover_dwell)
         [channel "" (track Property.prop_translation
-            [key_vec3 0.0 p.center Easing.linear, key_vec3 mover_dwell p.center Easing.linear,
-             key_vec3 (mover_dwell + mover_travel) p.to Easing.sine_in_out])]
+            [key_vec3 0.0 a Easing.linear, key_vec3 mover_dwell a Easing.linear,
+             key_vec3 (mover_dwell + mover_travel) b Easing.sine_in_out])]
         []
+
+/// A crumbling platform's state: its home (to come back to), its size, how
+/// long the player has stood on it (-1: not yet), and how long it has been
+/// gone (-1: it is there). `rules.mo`'s `crumble_step` runs it. `Copy`.
+#[derive Copy Clone]
+pub struct Crumble {
+    home : Vec3,
+    half : Vec3,
+    stood : F64,
+    gone : F64
+}
+
+pub def crumble_name : String := "mo.crumble"
+
+/// A hazard bar (touching it sends the player back). Carries the `Hazard`.
+pub def hazard_name : String := "mo.hazard"
+
+/// The collision layer hazards sit on (the bot's probes look for it).
+pub def layer_hazard : I64 := 8
+
+/// A tutorial sign. Carries the `Sign`.
+pub def sign_name : String := "mo.sign"
 
 def spawn_plat (lk : Looks) (w : World) (p : Plat) : World :=
     let e : Spawned := shown w p.center quat_identity (v3_scale p.half 2.0) lk.cube (plat_material lk p.kind) in
@@ -208,6 +241,8 @@ def spawn_plat (lk : Looks) (w : World) (p : Plat) : World :=
     if p.moves
     then insert_component (set_animator w1 e.entity (animator (mover_clip p) LoopMode.loop_ping_pong))
              e.entity carrier_name (Any.any (carrier_at p.center))
+    else if p.kind == kind_crumble
+    then insert_component w1 e.entity crumble_name (Any.any { home := p.center, half := p.half, stood := 0.0 - 1.0, gone := 0.0 - 1.0 : Crumble })
     else w1
 
 #[terminating]
@@ -407,6 +442,39 @@ def spawn_gates (lk : Looks) (w : World) (gs : List Gate) : World :=
         List.cons g rest => spawn_gates lk (spawn_gate lk w g) rest
     }
 
+/// A hazard bar: glowing (unlit), shuttling like a mover, a trigger on
+/// `layer_hazard`.
+def spawn_hazard (lk : Looks) (w : World) (h : Hazard) : World :=
+    let e : Spawned := shown w (hazard_at h) quat_identity (v3_scale (hazard_half h) 2.0) lk.cube lk.hazard in
+    let w1 : World := set_collider e.world e.entity
+                          (collider_with_layers (collider_trigger (shape_box (hazard_half h))) layer_hazard layer_all) in
+    let w2 : World := set_animator w1 e.entity (animator (shuttle_clip (hazard_at h) (hazard_to h)) LoopMode.loop_ping_pong) in
+    insert_component w2 e.entity hazard_name (Any.any h)
+
+#[terminating]
+def spawn_hazards (lk : Looks) (w : World) (hs : List Hazard) : World :=
+    match hs {
+        List.empty => w,
+        List.cons h rest => spawn_hazards lk (spawn_hazard lk w h) rest
+    }
+
+/// A tutorial sign: a post, a board facing the path (+z, toward the
+/// player arriving from the start) and a small glowing marker above.
+def spawn_sign (lk : Looks) (w : World) (sg : Sign) : World :=
+    let p : Vec3 := sign_at sg in
+    let pole : Spawned := shown w (v3_add p (vec3 0.0 0.6 0.0)) quat_identity (vec3 0.1 1.2 0.1) lk.cube lk.wood in
+    let board : Spawned := shown pole.world (v3_add p (vec3 0.0 1.25 0.0)) quat_identity (vec3 1.1 0.7 0.08) lk.cube lk.board in
+    let mark : Spawned := shown board.world (v3_add p (vec3 0.0 1.95 0.0)) spark_tilt (vec3 0.22 0.22 0.22) lk.cube lk.beacon in
+    let w1 : World := insert_component mark.world mark.entity spin_name (Any.any { speed := 1.5, tilt := spark_tilt : Spin }) in
+    insert_component w1 board.entity sign_name (Any.any sg)
+
+#[terminating]
+def spawn_signs (lk : Looks) (w : World) (ss : List Sign) : World :=
+    match ss {
+        List.empty => w,
+        List.cons sg rest => spawn_signs lk (spawn_sign lk w sg) rest
+    }
+
 /// The sun's disc, tagged so `game.mo` can keep it out along the light.
 pub def sun_name : String := "mo.sun"
 
@@ -424,7 +492,9 @@ pub def spawn_level_as (lk : Looks) (h : I64) (w : World) (lv : Level) : World :
     let w6 : World := spawn_sparks lk w5 lv.sparks in
     let w7 : World := spawn_posts lk w6 lv.posts 1 in
     let w8 : World := spawn_goal lk w7 lv.goal in
-    let w9 : World := spawn_sun lk w8 in
+    let w8h : World := spawn_hazards lk w8 lv.hazards in
+    let w8s : World := spawn_signs lk w8h lv.signs in
+    let w9 : World := spawn_sun lk w8s in
     let player : Spawned := spawn_mo_as lk h w9 lv.start in
     let wp : World := insert_component player.world player.entity player_name (Any.any true) in
     let beside : Vec3 := v3_add lv.start (vec3 0.0 0.0 1.2) in

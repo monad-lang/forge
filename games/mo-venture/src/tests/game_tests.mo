@@ -10,7 +10,7 @@ use lib::{
     mo_air_used, mo_with_air_used,
     mo_step, MoStep, step_state, step_pos, find_mo, mo_position,
     GameState, game_new, world_game_opt, game_sparks, game_total, game_falls, game_won, game_checkpoint,
-    fmt1, fmt2, trunc_i64, mo_venture_on, mo_venture_autopilot, mo_venture_levels, world_hero, hero_xiaozhu,
+    fmt1, fmt2, trunc_i64, stars_for, mo_venture_on, mo_venture_autopilot, mo_venture_levels, world_hero, hero_xiaozhu,
     hero_xiaomao, hero_name, hero_next, ability_none, ability_slam, ability_spin,
     intent_ext, mo_hero, mo_ability, mo_with_ability, mo_rest_for, mo_airborne_for,
     find_companion, level_world, level_puzzles, box_name, gate_name, switch_at, gate_box,
@@ -288,7 +288,8 @@ def needs_more_than (lv : Level) (i : I64) (act : I64) : Bool :=
 
 #[test]
 def test_every_cloud_steps_gap_is_reachable : Bool :=
-    gaps_acts (level_plats cloud_steps) [act_double, act_double, act_walk, act_double, act_double_dash, act_walk]
+    gaps_acts (level_plats cloud_steps)
+        [act_double, act_double, act_walk, act_double, act_double_dash, act_walk, act_walk, act_walk, act_double, act_walk]
 
 #[test]
 def test_cloud_steps_needs_the_air_jump_and_the_dash : Bool :=
@@ -297,11 +298,12 @@ def test_cloud_steps_needs_the_air_jump_and_the_dash : Bool :=
 
 #[test]
 def test_every_drift_docks_gap_is_reachable : Bool :=
-    gaps_acts (level_plats drift_docks) [act_walk, act_walk, act_walk, act_walk, act_walk, act_walk]
+    gaps_acts (level_plats drift_docks) [act_walk, act_walk, act_walk, act_walk, act_walk, act_walk, act_walk, act_walk]
 
 #[test]
 def test_every_sun_spire_gap_is_reachable : Bool :=
-    gaps_acts (level_plats sun_spire) [act_walk, act_double, act_walk, act_walk, act_walk, act_dash, act_double]
+    gaps_acts (level_plats sun_spire)
+        [act_walk, act_double, act_walk, act_walk, act_walk, act_dash, act_double, act_walk, act_walk, act_walk, act_walk]
 
 #[test]
 def test_air_jump_reaches_further : Bool :=
@@ -380,6 +382,66 @@ def test_idle_mo_stays_put : Bool :=
         Option.some e => let p : Vec3 := mo_position r.world e in near 0.02 p.z 1.0 && near 0.02 p.y (mo_stand + 0.01),
         Option.none => false
     }
+
+// ── The end of a level ──────────────────────────────────────────────
+
+def mo_of (w : World) : Vec3 :=
+    match find_mo w {
+        Option.some e => mo_position w e,
+        Option.none => v3_zero
+    }
+
+/// `n` frames with `code` held down every frame.
+#[terminating]
+def hold (a : App) (w : World) (code : String) (n : I64) : World :=
+    if n <= 0 then w
+    else hold a
+             (frame_world (app_frame_dt a (world_set_input w (input_apply input_empty (input_key_down code))) dt))
+             code (n - 1)
+
+/// The stars are the goal, every spark and no fall.
+#[test]
+def test_stars_for_a_run : Bool :=
+    stars_for 5 5 0 == 3 && stars_for 4 5 0 == 2 && stars_for 5 5 2 == 2
+        && stars_for 4 5 1 == 1 && stars_for 0 0 0 == 2
+
+/// Reaching the goal ends the level: the banner says so (with its stars) and
+/// the play systems stop, so holding W no longer moves Mo.
+#[test]
+def test_the_goal_ends_the_level : Bool :=
+    let a : App := mo_venture_levels_autopilot [tiny_level] in
+    let r : Run := play a (app_initial_world a) 0 900 in
+    let p0 : Vec3 := mo_of r.world in
+    let w1 : World := hold a r.world "KeyW" 30 in
+    let p1 : Vec3 := mo_of w1 in
+    is_text (hud_get r.world "won") "1"
+        && is_text (hud_get r.world "has-next") "0"
+        && is_text (hud_get r.world "stars") "3"
+        && near 0.0001 p0.x p1.x && near 0.0001 p0.z p1.z
+        && near 0.0001 p0.y p1.y
+        && is_text (hud_get w1 "won") "1"
+
+/// With a level after this one the card offers NEXT, and Enter moves on.
+#[test]
+def test_enter_moves_to_the_next_level : Bool :=
+    let a : App := mo_venture_levels_autopilot [tiny_level, tiny_level] in
+    let r : Run := play a (app_initial_world a) 0 900 in
+    let w1 : World := press_key a r.world "Enter" in
+    is_text (hud_get r.world "has-next") "1"
+        && world_level_index r.world == 0
+        && world_level_index w1 == 1
+        && is_text (hud_get w1 "won") "0"
+
+/// Backspace still restarts the ended level (the card's REPLAY taps it).
+#[test]
+def test_backspace_restarts_the_ended_level : Bool :=
+    let a : App := mo_venture_levels_autopilot [tiny_level] in
+    let r : Run := play a (app_initial_world a) 0 900 in
+    let w1 : World := press_key a r.world "Backspace" in
+    let p : Vec3 := mo_of w1 in
+    is_text (hud_get r.world "won") "1"
+        && is_text (hud_get w1 "won") "0"
+        && near 0.2 p.z 1.0
 
 // ── New levels, movers, the campaign ────────────────────────────────
 

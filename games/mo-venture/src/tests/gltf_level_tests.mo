@@ -28,7 +28,7 @@ def test_counts_survive : Bool :=
         Result.ok back =>
             let b : Level := back in
             List.length (level_plats b) == List.length (level_plats skyway)
-                && List.length (level_sparks b) == 20
+                && List.length (level_sparks b) == List.length (level_sparks skyway)
                 && List.length (level_route b) == List.length (level_route skyway)
                 && level_name b == "Skyway"
     }

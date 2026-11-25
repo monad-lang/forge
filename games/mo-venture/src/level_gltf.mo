@@ -30,7 +30,9 @@ use forge_gltf {
 }
 use lib::level {
     Level, Plat, plat, mover, Way, way, Switch, switch_at, Gate, gate_box, LevelSky, level_sky_new,
-    level_new, level_puzzles, level_with_sky, sky_noon, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb
+    level_new, level_puzzles, level_with_sky, sky_noon, sky_space, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
+    kind_crumble, Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
+    level_obstacles
 }
 
 // ── Export ──────────────────────────────────────────────────────────
@@ -40,7 +42,7 @@ use lib::level {
 def palette : List (List F64) :=
     [ [0.36, 0.74, 0.32], [0.62, 0.63, 0.68], [0.72, 0.52, 0.32], [0.95, 0.78, 0.26], [0.35, 0.85, 0.35],
       [1.0, 0.92, 0.35], [0.97, 0.97, 0.97], [0.45, 0.95, 1.0], [0.62, 0.63, 0.68], [0.45, 0.95, 1.0],
-      [0.72, 0.52, 0.32] ]
+      [0.72, 0.52, 0.32], [0.78, 0.66, 0.48], [1.0, 0.32, 0.22], [0.93, 0.88, 0.72] ]
 
 def mat_spark : I64 := 5
 def mat_post : I64 := 6
@@ -48,6 +50,9 @@ def mat_goal : I64 := 7
 def mat_gate : I64 := 8
 def mat_switch : I64 := 9
 def mat_box : I64 := 10
+def mat_crumble : I64 := 11
+def mat_hazard : I64 := 12
+def mat_board : I64 := 13
 
 #[terminating]
 def add_palette (g : GltfOut) (cs : List (List F64)) (i : I64) : GltfOut :=
@@ -58,7 +63,7 @@ def add_palette (g : GltfOut) (cs : List (List F64)) (i : I64) : GltfOut :=
             let r : F64 := nth0 sc 0 in
             let gr : F64 := nth0 sc 1 in
             let b : F64 := nth0 sc 2 in
-            let a : Added := gltf_add_material g (String.concat "mo " (I64.to_string i)) r gr b 1.0 (i == mat_goal || i == mat_switch) 0.85 in
+            let a : Added := gltf_add_material g (String.concat "mo " (I64.to_string i)) r gr b 1.0 (i == mat_goal || i == mat_switch || i == mat_hazard) 0.85 in
             add_palette a.g rest (i + 1)
     }
 
@@ -78,13 +83,19 @@ def add_cubes (g : GltfOut) (i : I64) : GltfOut :=
 def mesh_post : I64 := 11
 def mesh_goal : I64 := 12
 def mesh_switch : I64 := 13
+def mesh_crumble : I64 := 14
+def mesh_hazard : I64 := 15
+def mesh_board : I64 := 16
 
 def base_doc : GltfOut :=
     let g0 : GltfOut := add_cubes (add_palette gltf_empty palette 0) 0 in
     let a1 : Added := gltf_add_mesh g0 "post" (mesh_cylinder 0.5 1.0 16) mat_post in
     let a2 : Added := gltf_add_mesh a1.g "goal" (mesh_cylinder 0.5 1.0 16) mat_goal in
     let a3 : Added := gltf_add_mesh a2.g "switch" (mesh_sphere 0.5 10 16) mat_switch in
-    a3.g
+    let a4 : Added := gltf_add_mesh a3.g "crumble" (mesh_cube 0.5) mat_crumble in
+    let a5 : Added := gltf_add_mesh a4.g "hazard" (mesh_cube 0.5) mat_hazard in
+    let a6 : Added := gltf_add_mesh a5.g "board" (mesh_cube 0.5) mat_board in
+    a6.g
 
 def v3j (v : Vec3) : Jv := jv_nums [v.x, v.y, v.z]
 
@@ -95,7 +106,7 @@ def put (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (scale : Vec3) (e
     let a : Added := gltf_add_node g (gltf_node name mesh at quat_identity scale List.empty extras) in
     a.g
 
-def kind_mesh (k : I64) : I64 := if k >= 0 && k <= 4 then k else 0
+def kind_mesh (k : I64) : I64 := if k == kind_crumble then mesh_crumble else if k >= 0 && k <= 4 then k else 0
 
 #[terminating]
 def put_plats (g : GltfOut) (ps : List Plat) (tag : String) (i : I64) : GltfOut :=
@@ -135,9 +146,29 @@ def put_gates (g : GltfOut) (gs : List Gate) (i : I64) : GltfOut :=
 #[terminating]
 def range_from (i : I64) (n : I64) : List I64 := if i >= n then List.empty else List.cons i (range_from (i + 1) n)
 
+#[terminating]
+def put_hazards (g : GltfOut) (hs : List Hazard) (i : I64) : GltfOut :=
+    match hs {
+        List.empty => g,
+        List.cons h rest =>
+            put_hazards (put g (String.concat "hazard" (I64.to_string i)) mesh_hazard (hazard_at h) (v3_scale (hazard_half h) 2.0)
+                             (jv_obj [kv "mo" (jv_str "hazard"), kv "to" (v3j (hazard_to h))])) rest (i + 1)
+    }
+
+#[terminating]
+def put_signs (g : GltfOut) (ss : List Sign) (i : I64) : GltfOut :=
+    match ss {
+        List.empty => g,
+        List.cons sg rest =>
+            put_signs (put g (String.concat "sign" (I64.to_string i)) mesh_board (sign_at sg) (vec3 1.1 0.7 0.08)
+                           (jv_obj [kv "mo" (jv_str "sign"), kv "title" (jv_str (sign_title sg)), kv "body" (jv_str (sign_body sg))])) rest (i + 1)
+    }
+
 def sky_jv (s : LevelSky) : Jv :=
     jv_obj [kv "sun" (v3j s.sun), kv "tint" (v3j s.tint), kv "sky" (v3j s.sky), kv "ground" (v3j s.ground),
-            kv "fog" (jv_nums [s.fog_near, s.fog_far])]
+            kv "fog" (jv_nums [s.fog_near, s.fog_far]),
+            kv "horizon" (v3j s.horizon), kv "zenith" (v3j s.zenith), kv "planet_dir" (v3j s.planet_dir),
+            kv "planet_color" (v3j s.planet_color), kv "planet_size" (jv_num s.planet_size)]
 
 def route_jv (r : List Way) : Jv :=
     jv_arr (List.map (fn (w : Way) => jv_nums [w.at.x, w.at.y, w.at.z, I64.to_f64 w.act]) r)
@@ -152,7 +183,9 @@ pub def level_to_gltf (lv : Level) : String :=
     let g6 : GltfOut := put_points g5 lv.sparks "spark" mat_spark (vec3 0.32 0.32 0.32) 0 in
     let g7 : GltfOut := put_points g6 lv.posts "post" mesh_post (vec3 0.12 2.0 0.12) 0 in
     let g8 : GltfOut := put g7 "goal" mesh_goal lv.goal (vec3 2.2 0.1 2.2) (jv_obj [kv "mo" (jv_str "goal")]) in
-    let g9 : GltfOut := put g8 "start" (0 - 1) lv.start one (jv_obj [kv "mo" (jv_str "start")]) in
+    let g8h : GltfOut := put_hazards g8 lv.hazards 0 in
+    let g8s : GltfOut := put_signs g8h lv.signs 0 in
+    let g9 : GltfOut := put g8s "start" (0 - 1) lv.start one (jv_obj [kv "mo" (jv_str "start")]) in
     let extras : Jv := jv_obj [kv "mo_level" (jv_int 1), kv "name" (jv_str lv.name), kv "kill_y" (jv_num lv.kill_y),
                                kv "route" (route_jv lv.route), kv "sky" (sky_jv lv.sky)] in
     gltf_text g9 (range_from 0 (gltf_node_count g9)) extras
@@ -169,7 +202,9 @@ struct Parts {
     sparks : List Vec3,
     posts : List Vec3,
     goal : Option Vec3,
-    start : Option Vec3
+    start : Option Vec3,
+    hazards : List Hazard,
+    signs : List Sign
 }
 
 instance Copy Parts {
@@ -178,7 +213,8 @@ instance Copy Parts {
 
 def parts_empty : Parts :=
     { plats := List.empty, climbs := List.empty, boxes := List.empty, switches := List.empty, gates := List.empty,
-      sparks := List.empty, posts := List.empty, goal := Option.none, start := Option.none : Parts }
+      sparks := List.empty, posts := List.empty, goal := Option.none, start := Option.none,
+      hazards := List.empty, signs := List.empty : Parts }
 
 def col_len (c : Vec4) : F64 := v3_length (vec3 c.x c.y c.z)
 
@@ -207,6 +243,11 @@ def take_tagged (p : Parts) (tag : String) (ex : Jv) (at : Vec3) (half : Vec3) :
     else if tag == "post" then { p with posts := List.cons at p.posts }
     else if tag == "goal" then { p with goal := Option.some at }
     else if tag == "start" then { p with start := Option.some at }
+    else if tag == "hazard" then
+        let to : Vec3 := v3_of (jv_nums_of ex "to") at in
+        { p with hazards := List.cons (hazard at.x at.y at.z half.x half.y half.z to.x to.y to.z) p.hazards }
+    else if tag == "sign" then
+        { p with signs := List.cons (sign at.x at.y at.z (jv_str_or ex "title" "") (jv_str_or ex "body" "")) p.signs }
     else p
 
 /// A plain mesh node: a static platform the size of its world bounds.
@@ -311,10 +352,14 @@ def sky_of (j : Jv) : LevelSky :=
             let s : Jv := s0 in
             let d : LevelSky := sky_noon in
             let fog : Shared (List F64) := Shared.of (jv_nums_of s "fog") in
-            level_sky_new (v3_of (jv_nums_of s "sun") d.sun) (v3_of (jv_nums_of s "tint") d.tint)
-                (v3_of (jv_nums_of s "sky") d.sky) (v3_of (jv_nums_of s "ground") d.ground)
-                (if List.length (Shared.get fog) >= 2 then nth0 fog 0 else 45.0)
-                (if List.length (Shared.get fog) >= 2 then nth0 fog 1 else 140.0)
+            sky_space
+                (level_sky_new (v3_of (jv_nums_of s "sun") d.sun) (v3_of (jv_nums_of s "tint") d.tint)
+                    (v3_of (jv_nums_of s "sky") d.sky) (v3_of (jv_nums_of s "ground") d.ground)
+                    (if List.length (Shared.get fog) >= 2 then nth0 fog 0 else 45.0)
+                    (if List.length (Shared.get fog) >= 2 then nth0 fog 1 else 140.0))
+                (v3_of (jv_nums_of s "horizon") d.horizon) (v3_of (jv_nums_of s "zenith") d.zenith)
+                (v3_of (jv_nums_of s "planet_dir") d.planet_dir) (v3_of (jv_nums_of s "planet_color") d.planet_color)
+                (jv_num_or s "planet_size" d.planet_size)
     }
 
 #[terminating]
@@ -377,6 +422,6 @@ pub def level_of_gltf (text : String) : Result String Level :=
                             (List.reverse p.posts) goal start kill (route_of (jv_list_of ex "route")) in
                     let full : Level :=
                         level_puzzles base (List.reverse p.climbs) (List.reverse p.boxes) (List.reverse p.switches) (List.reverse p.gates) in
-                    Result.ok (level_with_sky full (sky_of ex))
+                    Result.ok (level_obstacles (level_with_sky full (sky_of ex)) (List.reverse p.hazards) (List.reverse p.signs))
             }
     }

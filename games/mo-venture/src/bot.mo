@@ -20,11 +20,12 @@ use init::copy {Copy}
 use forge_core::ecs {World, Spawned, spawn, insert_component, get_component_named}
 use forge_core::query {query_entities}
 use forge_math {Vec3, vec3, v3_add, v3_sub, v3_dot, v3_length, v3_scale, ray, f64_sqrt, f64_max, f64_min, f64_abs}
-use forge_collide {Scene, Hit, raycast, hit_normal, layer_all}
+use forge_collide {Scene, Hit, Entry, raycast, hit_normal, layer_all, scene_entries, entry_collider, entry_pose, collider_layer, pose_pos}
+use lib::look {layer_hazard}
 use lib::tune {Tune, tune, mo_stand}
 use lib::level {
     Level, Way, act_walk, act_dash, act_double, act_double_dash, act_wait, act_ride,
-    act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy
+    act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy, act_wait_hazard
 }
 use lib::mo {Intent, intent, intent_ext, intent_none, MoState, mo_hero, mo_move_mask}
 use lib::hero {hero_xiaozhu, hero_xiaomao}
@@ -35,22 +36,25 @@ pub struct Bot {
     on : Bool,
     index : I64,
     dash_pending : Bool,
-    falls : I64
+    falls : I64,
+    /// The nearest hazard bar's distance from the path last frame (to tell
+    /// a closing bar from a receding one).
+    hz : F64
 }
 
-pub def bot_off : Bot := { on := false, index := 0, dash_pending := false, falls := 0 : Bot }
+pub def bot_off : Bot := { on := false, index := 0, dash_pending := false, falls := 0, hz := 1000.0 : Bot }
 
-pub def bot_on : Bot := { on := true, index := 0, dash_pending := false, falls := 0 : Bot }
+pub def bot_on : Bot := { on := true, index := 0, dash_pending := false, falls := 0, hz := 1000.0 : Bot }
 
 pub def bot_is_on (b : Bot) : Bool := b.on
 
 pub def bot_index (b : Bot) : I64 := b.index
 
 pub def bot_toggle (b : Bot) : Bot :=
-    { on := Bool.not b.on, index := b.index, dash_pending := false, falls := b.falls : Bot }
+    { on := Bool.not b.on, index := b.index, dash_pending := false, falls := b.falls, hz := b.hz : Bot }
 
 /// The same bot (on or off) at the start of a new level's route.
-pub def bot_restart (b : Bot) : Bot := { on := b.on, index := 0, dash_pending := false, falls := 0 : Bot }
+pub def bot_restart (b : Bot) : Bot := { on := b.on, index := 0, dash_pending := false, falls := 0, hz := 1000.0 : Bot }
 
 /// How near (on the ground plane) a landing spot counts as reached.
 pub def arrive : F64 := 1.0
@@ -124,6 +128,34 @@ def aim (t : Tune) (vy : F64) (above : F64) (gap : F64) : F64 :=
     let speed : F64 := gap / f64_max fall 0.05 in
     f64_min 1.0 (speed / t.run_speed)
 
+/// How far a hazard bar must be from the path before the bot crosses.
+pub def hazard_clear : F64 := 3.2
+
+/// The flat distance from `p` to the segment `a`..`b`.
+def seg_distance (p : Vec3) (a : Vec3) (b : Vec3) : F64 :=
+    let ab : Vec3 := flat (v3_sub b a) in
+    let ap : Vec3 := flat (v3_sub p a) in
+    let len2 : F64 := v3_dot ab ab in
+    let t0 : F64 := if len2 > 0.000001 then v3_dot ap ab / len2 else 0.0 in
+    let t : F64 := if t0 < 0.0 then 0.0 else if t0 > 1.0 then 1.0 else t0 in
+    v3_length (v3_sub ap (v3_scale ab t))
+
+/// The nearest hazard bar (a collider on `layer_hazard`) to the path from
+/// `a` to `b`; 1000 when there is none.
+#[terminating]
+def hazard_go (es : List Entry) (a : Vec3) (b : Vec3) (best : F64) : F64 :=
+    match es {
+        List.empty => best,
+        List.cons e rest =>
+            if collider_layer (entry_collider e) == layer_hazard
+            then
+                let d : F64 := seg_distance (pose_pos (entry_pose e)) a b in
+                hazard_go rest a b (if d < best then d else best)
+            else hazard_go rest a b best
+    }
+
+pub def hazard_distance (sc : Scene) (a : Vec3) (b : Vec3) : F64 := hazard_go (scene_entries sc) a b 1000.0
+
 def think_at (lv : Level) (sc : Scene) (b : Bot) (s : MoState) (pos : Vec3) (w : Way) : Thought :=
     let feet : F64 := pos.y - mo_stand in
     let hero : I64 := mo_hero s in
@@ -156,8 +188,13 @@ def think_at (lv : Level) (sc : Scene) (b : Bot) (s : MoState) (pos : Vec3) (w :
         Option.none => act_walk
     } in
     // Movers: stand while the platform is away (wait) or carrying Mo (ride).
+    // Hazards: before a spot marked `act_wait_hazard`, stand while a bar is
+    // near the path or closing on it; go once it is clear and resting or
+    // receding (a bar rests 2 s at each end, so that is time to cross).
+    let hz_now : F64 := hazard_distance sc pos target in
+    let hz_wait : Bool := act == act_wait_hazard && s.grounded && (hz_now < hazard_clear || hz_now < b.hz - 0.001) in
     let hold : Bool := (act == act_ride || (act == act_wait && s.grounded && Bool.not (ground_at sc target)))
-                       || swap in
+                       || swap || hz_wait in
     // The slam action: jump into the wall ahead, then slam down on the way.
     let blocked : Bool := moving && wall_ahead sc pos dir feet in
     let slam_spot : Bool := w.act == act_slam in
@@ -181,7 +218,7 @@ def think_at (lv : Level) (sc : Scene) (b : Bot) (s : MoState) (pos : Vec3) (w :
         || (slam_spot && Bool.not s.grounded && s.vel.y <= 0.5 && blocked) in
     let m : Vec3 := if done || hold then vec3 0.0 0.0 0.0 else v3_scale dir mag in
     { intent := intent_ext (intent m.x m.z (jump || air_jump) true dash false) ability swap,
-      bot := { on := true, index := next, dash_pending := false, falls := b.falls : Bot }
+      bot := { on := true, index := next, dash_pending := false, falls := b.falls, hz := hz_now : Bot }
       : Thought }
 
 /// One frame of autopilot for Mo at `pos` in state `s`, looking at the
@@ -206,7 +243,7 @@ def nearest_go (ws : List Way) (pos : Vec3) (i : I64) (best : I64) (best_d : F64
 /// on from the landing spot nearest Mo (the respawn point).
 pub def bot_resync (lv : Level) (b : Bot) (pos : Vec3) (falls : I64) : Bot :=
     if falls > b.falls
-    then { on := b.on, index := nearest_go lv.route pos 0 0 1000000000.0, dash_pending := false, falls := falls : Bot }
+    then { on := b.on, index := nearest_go lv.route pos 0 0 1000000000.0, dash_pending := false, falls := falls, hz := 1000.0 : Bot }
     else b
 
 /// Has the bot run out of route?

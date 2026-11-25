@@ -58,7 +58,12 @@ levels_check() {
 only="${1:-all}"
 if [ "$only" = all ] || [ "$only" = mo-venture ] || [ "$only" = levels ]; then levels_check; fi
 if [ "$only" = all ] || [ "$only" = demo ]; then smoke demo forge_webgl_smoke.mjs; fi
-if [ "$only" = all ] || [ "$only" = mo-venture ]; then smoke mo-venture mo_venture_smoke.mjs webgl1-nodepth; fi
+if [ "$only" = all ] || [ "$only" = mo-venture ]; then
+    smoke mo-venture mo_venture_smoke.mjs webgl1-nodepth
+    # On a real host the developer's autopilot (AUTO, P) is not offered.
+    ORIGIN=https://mo-venture.example node "$root/target/web/mo-venture/smoke/mo_venture_smoke.mjs" \
+        "$root/target/web/mo-venture/app.wasm" webgl2
+fi
 # The co-op smoke drives a scripted broker (`fake WebSocket` + a ticket fetch),
 # so it runs once per app, not once per GL mode: the socket does not care which
 # context the canvas got. It is `all`'s last step so the GL modes are reported
