@@ -1,0 +1,382 @@
+// Mo Venture: a level as a glTF 2.0 scene, and back.
+//
+// EXPORT writes every piece of the level as a node with a real mesh, so the
+// file opens in Blender or any glTF viewer looking like the level:
+// platforms and walls are scaled cubes, sparks small cubes, posts and the
+// goal cylinders, switches spheres. What the game needs and a mesh cannot
+// say goes in each node's `extras` (`{"mo": "plat", "kind": 2, ...}`) and in
+// the scene's (`name`, `kill_y`, the autopilot's `route`, the `sky`).
+//
+// IMPORT reads those extras back (a node's TRANSLATION and SCALE are the
+// truth for its position and size, so moving a platform in Blender moves it
+// in the game). A glTF that never came from here still imports: every mesh
+// node becomes a static platform the size of its world-space bounds, the
+// start is on top of the first one and the goal on the farthest one, so any
+// scene of boxes is a playable level.
+
+use std::derive {}
+
+use init::copy {Copy}
+use init::shared {Shared}
+use init::clone {Clone}
+use forge_math {Vec3, vec3, v3_add, v3_sub, v3_scale, v3_length, quat_identity, Mat4, mat4_transform_point, mat4_translation, mat4_col_x, mat4_col_y, mat4_col_z, Vec4}
+use forge_render {mesh_cube, mesh_sphere, mesh_cylinder}
+use forge_gltf {
+    Jv, jv_num, jv_int, jv_str, jv_bool, jv_arr, jv_obj, jv_nums, kv, jv_get, jv_items, jv_as_num,
+    jv_num_or, jv_int_or, jv_str_or, jv_bool_or, jv_nums_of, jv_list_of,
+    GltfOut, gltf_empty, Added, gltf_node_count, gltf_add_mesh, gltf_add_material, gltf_node, gltf_add_node, gltf_text,
+    GltfIn, gltf_read, gltf_doc, gltf_nodes, NodeIn, node_mesh, node_extras, node_local, gltf_scene_extras,
+    gltf_world_matrices, gltf_material_color, gltf_mesh
+}
+use lib::level {
+    Level, Plat, plat, mover, Way, way, Switch, switch_at, Gate, gate_box, LevelSky, level_sky_new,
+    level_new, level_puzzles, level_with_sky, sky_noon, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb
+}
+
+// ── Export ──────────────────────────────────────────────────────────
+
+/// The palette (the same colours as `look.mo`), in material order:
+/// grass, stone, wood, gold, climb, spark, post, goal, gate, switch, box.
+def palette : List (List F64) :=
+    [ [0.36, 0.74, 0.32], [0.62, 0.63, 0.68], [0.72, 0.52, 0.32], [0.95, 0.78, 0.26], [0.35, 0.85, 0.35],
+      [1.0, 0.92, 0.35], [0.97, 0.97, 0.97], [0.45, 0.95, 1.0], [0.62, 0.63, 0.68], [0.45, 0.95, 1.0],
+      [0.72, 0.52, 0.32] ]
+
+def mat_spark : I64 := 5
+def mat_post : I64 := 6
+def mat_goal : I64 := 7
+def mat_gate : I64 := 8
+def mat_switch : I64 := 9
+def mat_box : I64 := 10
+
+#[terminating]
+def add_palette (g : GltfOut) (cs : List (List F64)) (i : I64) : GltfOut :=
+    match cs {
+        List.empty => g,
+        List.cons c rest =>
+            let sc : Shared (List F64) := Shared.of c in
+            let r : F64 := nth0 sc 0 in
+            let gr : F64 := nth0 sc 1 in
+            let b : F64 := nth0 sc 2 in
+            let a : Added := gltf_add_material g (String.concat "mo " (I64.to_string i)) r gr b 1.0 (i == mat_goal || i == mat_switch) 0.85 in
+            add_palette a.g rest (i + 1)
+    }
+
+def nth0 (s : Shared (List F64)) (i : I64) : F64 :=
+    match List.get i (Shared.get s) { Option.some v => v, Option.none => 0.0 }
+
+/// Meshes, one per (shape, material): cubes in materials 0..10 (indices
+/// 0..10), then a cylinder for posts (11), one for the goal (12) and a
+/// sphere for switches (13).
+#[terminating]
+def add_cubes (g : GltfOut) (i : I64) : GltfOut :=
+    if i > 10 then g
+    else
+        let a : Added := gltf_add_mesh g (String.concat "cube " (I64.to_string i)) (mesh_cube 0.5) i in
+        add_cubes a.g (i + 1)
+
+def mesh_post : I64 := 11
+def mesh_goal : I64 := 12
+def mesh_switch : I64 := 13
+
+def base_doc : GltfOut :=
+    let g0 : GltfOut := add_cubes (add_palette gltf_empty palette 0) 0 in
+    let a1 : Added := gltf_add_mesh g0 "post" (mesh_cylinder 0.5 1.0 16) mat_post in
+    let a2 : Added := gltf_add_mesh a1.g "goal" (mesh_cylinder 0.5 1.0 16) mat_goal in
+    let a3 : Added := gltf_add_mesh a2.g "switch" (mesh_sphere 0.5 10 16) mat_switch in
+    a3.g
+
+def v3j (v : Vec3) : Jv := jv_nums [v.x, v.y, v.z]
+
+def one : Vec3 := vec3 1.0 1.0 1.0
+
+/// Add one node; the builder threads through.
+def put (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (scale : Vec3) (extras : Jv) : GltfOut :=
+    let a : Added := gltf_add_node g (gltf_node name mesh at quat_identity scale List.empty extras) in
+    a.g
+
+def kind_mesh (k : I64) : I64 := if k >= 0 && k <= 4 then k else 0
+
+#[terminating]
+def put_plats (g : GltfOut) (ps : List Plat) (tag : String) (i : I64) : GltfOut :=
+    match ps {
+        List.empty => g,
+        List.cons p rest =>
+            let ex : Jv := jv_obj [kv "mo" (jv_str tag), kv "kind" (jv_int p.kind), kv "moves" (jv_bool p.moves), kv "to" (v3j p.to)] in
+            put_plats (put g (String.concat tag (I64.to_string i)) (kind_mesh p.kind) p.center (v3_scale p.half 2.0) ex) rest tag (i + 1)
+    }
+
+#[terminating]
+def put_points (g : GltfOut) (ps : List Vec3) (tag : String) (mesh : I64) (scale : Vec3) (i : I64) : GltfOut :=
+    match ps {
+        List.empty => g,
+        List.cons p rest =>
+            put_points (put g (String.concat tag (I64.to_string i)) mesh p scale (jv_obj [kv "mo" (jv_str tag)])) rest tag mesh scale (i + 1)
+    }
+
+#[terminating]
+def put_switches (g : GltfOut) (ss : List Switch) (i : I64) : GltfOut :=
+    match ss {
+        List.empty => g,
+        List.cons s rest =>
+            put_switches (put g (String.concat "switch" (I64.to_string i)) mesh_switch s.at (vec3 0.9 0.9 0.9)
+                              (jv_obj [kv "mo" (jv_str "switch"), kv "gate" (jv_int s.gate)])) rest (i + 1)
+    }
+
+#[terminating]
+def put_gates (g : GltfOut) (gs : List Gate) (i : I64) : GltfOut :=
+    match gs {
+        List.empty => g,
+        List.cons gt rest =>
+            put_gates (put g (String.concat "gate" (I64.to_string i)) mat_gate gt.at (v3_scale gt.half 2.0)
+                           (jv_obj [kv "mo" (jv_str "gate"), kv "gate" (jv_int gt.gate)])) rest (i + 1)
+    }
+
+#[terminating]
+def range_from (i : I64) (n : I64) : List I64 := if i >= n then List.empty else List.cons i (range_from (i + 1) n)
+
+def sky_jv (s : LevelSky) : Jv :=
+    jv_obj [kv "sun" (v3j s.sun), kv "tint" (v3j s.tint), kv "sky" (v3j s.sky), kv "ground" (v3j s.ground),
+            kv "fog" (jv_nums [s.fog_near, s.fog_far])]
+
+def route_jv (r : List Way) : Jv :=
+    jv_arr (List.map (fn (w : Way) => jv_nums [w.at.x, w.at.y, w.at.z, I64.to_f64 w.act]) r)
+
+/// `lv` as a `.gltf` document's text.
+pub def level_to_gltf (lv : Level) : String :=
+    let g1 : GltfOut := put_plats base_doc lv.plats "plat" 0 in
+    let g2 : GltfOut := put_plats g1 lv.climbs "climb" 0 in
+    let g3 : GltfOut := put_points g2 lv.boxes "box" mat_box (vec3 1.4 2.4 1.2) 0 in
+    let g4 : GltfOut := put_switches g3 lv.switches 0 in
+    let g5 : GltfOut := put_gates g4 lv.gates 0 in
+    let g6 : GltfOut := put_points g5 lv.sparks "spark" mat_spark (vec3 0.32 0.32 0.32) 0 in
+    let g7 : GltfOut := put_points g6 lv.posts "post" mesh_post (vec3 0.12 2.0 0.12) 0 in
+    let g8 : GltfOut := put g7 "goal" mesh_goal lv.goal (vec3 2.2 0.1 2.2) (jv_obj [kv "mo" (jv_str "goal")]) in
+    let g9 : GltfOut := put g8 "start" (0 - 1) lv.start one (jv_obj [kv "mo" (jv_str "start")]) in
+    let extras : Jv := jv_obj [kv "mo_level" (jv_int 1), kv "name" (jv_str lv.name), kv "kill_y" (jv_num lv.kill_y),
+                               kv "route" (route_jv lv.route), kv "sky" (sky_jv lv.sky)] in
+    gltf_text g9 (range_from 0 (gltf_node_count g9)) extras
+
+// ── Import ──────────────────────────────────────────────────────────
+
+/// The pieces as they are read, collected in reverse.
+struct Parts {
+    plats : List Plat,
+    climbs : List Plat,
+    boxes : List Vec3,
+    switches : List Switch,
+    gates : List Gate,
+    sparks : List Vec3,
+    posts : List Vec3,
+    goal : Option Vec3,
+    start : Option Vec3
+}
+
+instance Copy Parts {
+    def copy (p : Parts) : Pair Parts Parts := Pair.pair p p
+}
+
+def parts_empty : Parts :=
+    { plats := List.empty, climbs := List.empty, boxes := List.empty, switches := List.empty, gates := List.empty,
+      sparks := List.empty, posts := List.empty, goal := Option.none, start := Option.none : Parts }
+
+def col_len (c : Vec4) : F64 := v3_length (vec3 c.x c.y c.z)
+
+/// A node's world position and per-axis scale (rotation is ignored: level
+/// pieces are axis-aligned boxes).
+def scale_of (m : Mat4) : Vec3 :=
+    vec3 (col_len (mat4_col_x m)) (col_len (mat4_col_y m)) (col_len (mat4_col_z m))
+
+def v3_of (xs : List F64) (d : Vec3) : Vec3 :=
+    let s : Shared (List F64) := Shared.of xs in
+    if List.length (Shared.get s) >= 3 then vec3 (nth0 s 0) (nth0 s 1) (nth0 s 2) else d
+
+/// One node with `mo` extras into the parts.
+def take_tagged (p : Parts) (tag : String) (ex : Jv) (at : Vec3) (half : Vec3) : Parts :=
+    if tag == "plat" || tag == "climb" then
+        let k : I64 := jv_int_or ex "kind" (if tag == "climb" then kind_climb else kind_grass) in
+        let moves : Bool := jv_bool_or ex "moves" false in
+        let to : Vec3 := if moves then v3_of (jv_nums_of ex "to") at else at in
+        let pl : Plat := (if moves then mover at.x at.y at.z half.x half.y half.z k to.x to.y to.z
+                          else plat at.x at.y at.z half.x half.y half.z k) in
+        if tag == "plat" then { p with plats := List.cons pl p.plats } else { p with climbs := List.cons pl p.climbs }
+    else if tag == "box" then { p with boxes := List.cons at p.boxes }
+    else if tag == "switch" then { p with switches := List.cons (switch_at at.x at.y at.z (jv_int_or ex "gate" 0)) p.switches }
+    else if tag == "gate" then { p with gates := List.cons (gate_box at.x at.y at.z half.x half.y half.z (jv_int_or ex "gate" 0)) p.gates }
+    else if tag == "spark" then { p with sparks := List.cons at p.sparks }
+    else if tag == "post" then { p with posts := List.cons at p.posts }
+    else if tag == "goal" then { p with goal := Option.some at }
+    else if tag == "start" then { p with start := Option.some at }
+    else p
+
+/// A plain mesh node: a static platform the size of its world bounds.
+def take_mesh (g : GltfIn) (p : Parts) (mesh : I64) (m : Mat4) : Parts :=
+    match mesh_bounds_of g mesh {
+        Option.none => p,
+        Option.some b =>
+            match b {
+                Pair.pair lo hi =>
+                    let corners : Pair Vec3 Vec3 := world_box m lo hi in
+                    match corners {
+                        Pair.pair wlo0 whi0 =>
+                            let wlo : Vec3 := wlo0 in
+                            let whi : Vec3 := whi0 in
+                            let c : Vec3 := v3_scale (v3_add wlo whi) 0.5 in
+                            let h : Vec3 := v3_scale (v3_sub whi wlo) 0.5 in
+                            { p with plats := List.cons (plat c.x c.y c.z h.x h.y h.z (mesh_kind g mesh)) p.plats }
+                    }
+            }
+    }
+
+/// Green-ish meshes are grass, the rest stone.
+def mesh_kind (g : GltfIn) (mesh : I64) : I64 :=
+    match gltf_mesh g mesh {
+        Result.err _ => kind_stone,
+        Result.ok mp =>
+            match mp {
+                Pair.pair _ mat =>
+                    let sc : Shared (List F64) := Shared.of (gltf_material_color g mat) in
+                    if nth0 sc 1 > nth0 sc 0 && nth0 sc 1 > nth0 sc 2 then kind_grass else kind_stone
+            }
+    }
+
+/// POSITION's min/max for a mesh's first primitive.
+def mesh_bounds_of (g : GltfIn) (mesh : I64) : Option (Pair Vec3 Vec3) :=
+    match List.get mesh (jv_list_of (gltf_doc g) "meshes") {
+        Option.none => Option.none,
+        Option.some m =>
+            match List.first (jv_list_of m "primitives") {
+                Option.none => Option.none,
+                Option.some prim =>
+                    match jv_get prim "attributes" {
+                        Option.none => Option.none,
+                        Option.some attrs =>
+                            let ai : I64 := jv_int_or attrs "POSITION" (0 - 1) in
+                            match List.get ai (jv_list_of (gltf_doc g) "accessors") {
+                                Option.none => Option.none,
+                                Option.some acc0 =>
+                                    let acc : Jv := acc0 in
+                                    let lo : Vec3 := v3_of (jv_nums_of acc "min") (vec3 (0.0 - 0.5) (0.0 - 0.5) (0.0 - 0.5)) in
+                                    let hi : Vec3 := v3_of (jv_nums_of acc "max") (vec3 0.5 0.5 0.5) in
+                                    Option.some (Pair.pair lo hi)
+                            }
+                    }
+            }
+    }
+
+def mn (a : F64) (b : F64) : F64 := if a < b then a else b
+
+def mx (a : F64) (b : F64) : F64 := if a > b then a else b
+
+/// The world-space box around the 8 transformed corners of `lo..hi`.
+def world_box (m : Mat4) (lo : Vec3) (hi : Vec3) : Pair Vec3 Vec3 :=
+    world_box_go m lo hi 0 (vec3 1000000000.0 1000000000.0 1000000000.0) (vec3 (0.0 - 1000000000.0) (0.0 - 1000000000.0) (0.0 - 1000000000.0))
+
+#[terminating]
+def world_box_go (m : Mat4) (lo : Vec3) (hi : Vec3) (i : I64) (a : Vec3) (b : Vec3) : Pair Vec3 Vec3 :=
+    if i >= 8 then Pair.pair a b
+    else
+        let c : Vec3 := vec3 (if I64.rem i 2 == 0 then lo.x else hi.x)
+                             (if I64.rem (I64.div i 2) 2 == 0 then lo.y else hi.y)
+                             (if I64.rem (I64.div i 4) 2 == 0 then lo.z else hi.z) in
+        let w : Vec3 := mat4_transform_point m c in
+        world_box_go m lo hi (i + 1) (vec3 (mn a.x w.x) (mn a.y w.y) (mn a.z w.z)) (vec3 (mx b.x w.x) (mx b.y w.y) (mx b.z w.z))
+
+#[terminating]
+def gather (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I64 Mat4)) (p : Parts) : Parts :=
+    match ws {
+        List.empty => p,
+        List.cons pr rest =>
+            match pr {
+                Pair.pair i m0 =>
+                    let m : Mat4 := m0 in
+                    match List.get i (Shared.get nodes) {
+                        Option.none => gather g nodes rest p,
+                        Option.some n0 =>
+                            let n : NodeIn := n0 in
+                            let tag : String := jv_str_or (node_extras n) "mo" "" in
+                            let p1 : Parts :=
+                                if String.is_empty tag
+                                then (if node_mesh n >= 0 then take_mesh g p (node_mesh n) m else p)
+                                else take_tagged p tag (node_extras n) (mat4_translation m) (v3_scale (scale_of m) 0.5) in
+                            gather g nodes rest p1
+                    }
+            }
+    }
+
+def sky_of (j : Jv) : LevelSky :=
+    match jv_get j "sky" {
+        Option.none => sky_noon,
+        Option.some s0 =>
+            let s : Jv := s0 in
+            let d : LevelSky := sky_noon in
+            let fog : Shared (List F64) := Shared.of (jv_nums_of s "fog") in
+            level_sky_new (v3_of (jv_nums_of s "sun") d.sun) (v3_of (jv_nums_of s "tint") d.tint)
+                (v3_of (jv_nums_of s "sky") d.sky) (v3_of (jv_nums_of s "ground") d.ground)
+                (if List.length (Shared.get fog) >= 2 then nth0 fog 0 else 45.0)
+                (if List.length (Shared.get fog) >= 2 then nth0 fog 1 else 140.0)
+    }
+
+#[terminating]
+def route_of (xs : List Jv) : List Way :=
+    match xs {
+        List.empty => List.empty,
+        List.cons w rest =>
+            let s : Shared (List F64) := Shared.of (nums_of_items (jv_items w)) in
+            if List.length (Shared.get s) >= 4
+            then List.cons (way (nth0 s 0) (nth0 s 1) (nth0 s 2) (F64.to_i64 (nth0 s 3))) (route_of rest)
+            else route_of rest
+    }
+
+#[terminating]
+def nums_of_items (xs : List Jv) : List F64 :=
+    match xs {
+        List.empty => List.empty,
+        List.cons x rest => match jv_as_num x { Option.some n => List.cons n (nums_of_items rest), Option.none => nums_of_items rest }
+    }
+
+def plat_top_at (p : Plat) : Vec3 := vec3 p.center.x (p.center.y + p.half.y) p.center.z
+
+/// The platform top farthest from `s` (the default goal).
+#[terminating]
+def farthest (ps : List Plat) (s : Vec3) (best : Vec3) (d : F64) : Vec3 :=
+    match ps {
+        List.empty => best,
+        List.cons p rest =>
+            let t : Vec3 := plat_top_at p in
+            let dd : F64 := v3_length (v3_sub t s) in
+            if dd > d then farthest rest s t dd else farthest rest s best d
+    }
+
+#[terminating]
+def lowest (ps : List Plat) (y : F64) : F64 :=
+    match ps {
+        List.empty => y,
+        List.cons p rest => lowest rest (mn y (p.center.y - p.half.y))
+    }
+
+/// A `.gltf` document's text as a level (see the header for what a foreign
+/// file becomes).
+pub def level_of_gltf (text : String) : Result String Level :=
+    match gltf_read text {
+        Result.err e => Result.err e,
+        Result.ok g0 =>
+            let g : GltfIn := g0 in
+            let p : Parts := gather g (Shared.of (gltf_nodes g)) (List.reverse (gltf_world_matrices g)) parts_empty in
+            let plats : Shared (List Plat) := Shared.of (List.reverse p.plats) in
+            match List.first (Shared.get plats) {
+                Option.none => Result.err "the scene has no platforms (no mesh nodes)",
+                Option.some first0 =>
+                    let first : Plat := first0 in
+                    let ex : Jv := gltf_scene_extras g in
+                    let start : Vec3 := (match p.start { Option.some s => s, Option.none => plat_top_at first }) in
+                    let goal : Vec3 := (match p.goal { Option.some s => s, Option.none => farthest (Shared.get plats) start start 0.0 }) in
+                    let kill : F64 := jv_num_or ex "kill_y" (lowest (Shared.get plats) 0.0 - 8.0) in
+                    let base : Level :=
+                        level_new (jv_str_or ex "name" "Imported level") (Clone.clone plats) (List.reverse p.sparks)
+                            (List.reverse p.posts) goal start kill (route_of (jv_list_of ex "route")) in
+                    let full : Level :=
+                        level_puzzles base (List.reverse p.climbs) (List.reverse p.boxes) (List.reverse p.switches) (List.reverse p.gates) in
+                    Result.ok (level_with_sky full (sky_of ex))
+            }
+    }

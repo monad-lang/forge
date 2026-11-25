@@ -104,25 +104,42 @@ pub def texture_repeats (t : TextureDesc) : Bool :=
 /// (for `shader_textured`) the texture sampled, and whether the light
 /// applies. An `unlit` material shows its tint as is (a sun disc, a glow)
 /// and casts no shadow.
+///
+/// `specular` (0 = matte) and `shininess` (the Blinn-Phong exponent) shape
+/// the sun's highlight. The constructors below make matte materials, which
+/// is how every material looked before highlights existed.
 #[derive Copy Clone Debug]
 pub struct Material {
     shader : ShaderKind,
     tint : Color,
     texture : TextureHandle,
-    unlit : Bool
+    unlit : Bool,
+    specular : F64,
+    shininess : F64
 }
 
 /// A single flat colour.
 pub def material_flat (tint : Color) : Material :=
-    { shader := shader_flat, tint := tint, texture := texture_none, unlit := false : Material }
+    { shader := shader_flat, tint := tint, texture := texture_none, unlit := false,
+      specular := 0.0, shininess := 16.0 : Material }
 
 /// A flat colour the light does not touch, casting no shadow.
 pub def material_unlit (tint : Color) : Material :=
-    { shader := shader_flat, tint := tint, texture := texture_none, unlit := true : Material }
+    { shader := shader_flat, tint := tint, texture := texture_none, unlit := true,
+      specular := 0.0, shininess := 16.0 : Material }
 
 /// A texture multiplied by `tint` (white leaves the texture as authored).
 pub def material_textured (texture : TextureHandle) (tint : Color) : Material :=
-    { shader := shader_textured, tint := tint, texture := texture, unlit := false : Material }
+    { shader := shader_textured, tint := tint, texture := texture, unlit := false,
+      specular := 0.0, shininess := 16.0 : Material }
+
+/// `m` with a highlight: `specular` strength (0..1) and `shininess`.
+pub def material_with_specular (m : Material) (specular : F64) (shininess : F64) : Material :=
+    { m with specular := specular, shininess := shininess }
+
+pub def material_specular (m : Material) : F64 := m.specular
+
+pub def material_shininess (m : Material) : F64 := m.shininess
 
 /// What a draw falls back to when its material id is unknown: flat white, so
 /// the mesh is still visible and the mistake is obvious.

@@ -22,6 +22,8 @@
 //     (PLAN.md gap G13, closed) this ran out of the 4 GB heap by frame ~360.
 
 import { readFile } from 'node:fs/promises';
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { imports } from '../web.js';
 import { host } from '../web_runtime.js';
 import { installDocument, body, fail, stub } from './stub_dom.mjs';
@@ -35,6 +37,32 @@ if (!path) {
 }
 
 installDocument();
+// The page asks who is signed in (`/api/me`) and loads the shipped levels
+// (`/levels/<n>.gltf`) at start. There is no broker here: `/api/me` is a
+// 404 (the start screen says "offline"), and the level files are served
+// from the build directory, so the shipped files are what the game plays.
+const ORIGIN = 'http://127.0.0.1:8080';
+globalThis.location.origin = ORIGIN;
+const fetched = [];
+const encoder = new TextEncoder();
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  fetched.push(u);
+  let status = 404;
+  let text = '{"error":"not_found","message":"no broker"}';
+  const m = u.match(/\/levels\/(\d+)\.gltf$/);
+  if (m) {
+    const file = join(dirname(path), 'levels', `${m[1]}.gltf`);
+    if (existsSync(file)) { status = 200; text = readFileSync(file, 'utf8'); }
+  }
+  const body = encoder.encode(text);
+  return {
+    ok: status === 200,
+    status,
+    headers: { forEach: () => {} },
+    arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
+  };
+};
 // The page is a touch page on a phone; the checks below include the stick.
 // (The stub's matchMedia reads this map at call time.) `TOUCH=0` runs the
 // desktop (help-panel) page instead.
@@ -107,6 +135,7 @@ if (!gl) fail('setup did not create a WebGL context');
 if (count(gl.calls, 'linkProgram') !== 2) fail(`setup linked ${count(gl.calls, 'linkProgram')} programs`);
 if (count(gl.calls, 'bufferData') !== 6) fail(`setup made ${count(gl.calls, 'bufferData')} bufferData calls, want 6 (3 meshes)`);
 
+function text(n) { return n ? n.textContent : ''; }
 const hud = (k) => {
   const n = byId('hud-' + k);
   return n ? n.textContent.trim() : undefined;
@@ -116,6 +145,30 @@ const hud = (k) => {
 function settle(n) { frames(n); }
 const pos = () => (hud('pos') || '').split(' ').map(Number);
 
+// ── start screen ──
+// The page boots on the start screen: the level list, Play, the co-op
+// block (offline here) and nothing drawn (the game is paused behind it).
+frames(6);
+await new Promise((r) => setTimeout(r, 20));
+frames(6);
+if (!byId('start')) fail('the page did not boot on the start screen');
+for (let i = 0; i < 6; i++) if (!byId('level-' + i)) fail(`the start screen lists no level ${i + 1}`);
+if (!byId('start-play')) fail('the start screen has no Play button');
+const account = byId('account');
+if (!account || !/Offline/.test(text(account))) fail(`with no broker the account line says ${JSON.stringify(account && text(account))}`);
+// Only the picked level's file is fetched (level 1 at start; another one
+// when the player picks it), so a phone parses one file at a time.
+const levelFetches = fetched.filter((u) => /\/levels\/\d+\.gltf$/.test(u));
+if (levelFetches.length !== 1 || !levelFetches[0].endsWith('/levels/1.gltf')) fail(`the page fetched level files ${JSON.stringify(levelFetches)}, want just 1.gltf`);
+byId('level-2').fire('click', { button: 0 });
+frames(2);
+await new Promise((r) => setTimeout(r, 20));
+frames(2);
+if (!fetched.some((u) => u.endsWith('/levels/3.gltf'))) fail('picking level 3 did not fetch its file');
+byId('level-0').fire('click', { button: 0 });
+frames(1);
+byId('start-play').fire('click', { button: 0 });
+
 // ── mount ──
 // The first frame that draws is frame 1 for every check below.
 let f1 = null;
@@ -123,7 +176,8 @@ for (let i = 0; i < 5; i++) {
   const f = frame();
   if (count(f, 'drawElements') > 0) { f1 = f; break; }
 }
-if (!f1) fail('the game never drew after setup');
+if (!f1) fail('the game never drew after Play');
+if (byId('start')) fail('Play did not leave the start screen');
 if (count(f1, 'drawElements') < 40) fail(`frame 1 drew ${count(f1, 'drawElements')} meshes, want the whole level`);
 settle(4);
 if (hud('sparks') !== '0/20') fail(`HUD sparks ${JSON.stringify(hud('sparks'))}, want "0/20"`);

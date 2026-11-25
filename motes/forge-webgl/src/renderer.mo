@@ -56,7 +56,7 @@ use web_wasm::gl {
     GlTextureTarget, GlFilter, GlWrap, GlClear, GlCap, GlBlendFactor, GlCompare,
     Gl.context, Gl.is_lost, Gl.version, Gl.drawing_buffer_size, Gl.has_uint_indices,
     Gl.program, Gl.use_program, Gl.attrib_location, Gl.uniform_location,
-    Gl.uniform4f, Gl.uniform3f, Gl.uniform1f, Gl.uniform1i,
+    Gl.uniform4f, Gl.uniform3f, Gl.uniform2f, Gl.uniform1f, Gl.uniform1i,
     Gl.create_buffer, Gl.bind_buffer, Gl.delete_buffer,
     Gl.vertex_attrib_pointer, Gl.enable_vertex_attrib,
     Gl.viewport, Gl.clear_color, Gl.clear, Gl.enable, Gl.blend_func, Gl.depth_func,
@@ -76,10 +76,11 @@ use forge_render::{
     TextureDesc, texture_url, texture_is_linear, texture_repeats,
     Assets, assets_mesh, assets_texture, assets_mesh_ids, assets_texture_ids,
     DrawCall, draw_call_mesh, draw_call_shader, draw_call_tint, draw_call_texture,
-    draw_call_model, draw_call_unlit,
+    draw_call_model, draw_call_unlit, draw_call_specular, draw_call_shininess,
     FramePlan, plan_clears, plan_clear_color, plan_view, plan_projection, plan_draws, plan_light,
-    plan_shadows, plan_light_view_projection, plan_casters,
-    Light, light_toward, light_diffuse, light_ambient, light_map_size
+    plan_shadows, plan_light_view_projection, plan_casters, plan_eye,
+    Light, light_toward, light_diffuse, light_ambient, light_map_size,
+    LightEnv, light_env, env_sky, env_ground, env_fog, env_fog_near, env_fog_far
 }
 use lib::shaders {
     vertex_source, flat_fragment_source, textured_fragment_source,
@@ -135,6 +136,12 @@ def set_float (ctx : GlContext) (s : Slot) (x : F64) : IO Unit :=
         Slot.slot_none => IO.pure unit
     }
 
+def set_vec2 (ctx : GlContext) (s : Slot) (x : F64) (y : F64) : IO Unit :=
+    match s {
+        Slot.slot_some u => Gl.uniform2f ctx u x y,
+        Slot.slot_none => IO.pure unit
+    }
+
 def set_vec3 (ctx : GlContext) (s : Slot) (v : Vec3) : IO Unit :=
     match s {
         Slot.slot_some u => Gl.uniform3f ctx u v.x v.y v.z,
@@ -167,7 +174,42 @@ struct ProgramInfo {
     u_light_vp : Slot,
     u_shadow : Slot,
     u_shadows : Slot,
-    u_shadow_texel : Slot
+    u_shadow_texel : Slot,
+    env : EnvSlots
+}
+
+/// The sky, eye, fog and highlight uniforms (`shaders.mo`'s `lit`): a struct
+/// of their own so `program_info_new`'s argument list stays as it was.
+struct EnvSlots {
+    u_sky : Slot,
+    u_ground : Slot,
+    u_eye : Slot,
+    u_fog_color : Slot,
+    u_fog : Slot,
+    u_spec : Slot,
+    u_shine : Slot
+}
+
+instance Copy EnvSlots {
+    def copy (p : EnvSlots) : Pair EnvSlots EnvSlots := Pair.pair p p
+}
+
+def env_slots_none : EnvSlots :=
+    { u_sky := Slot.slot_none, u_ground := Slot.slot_none, u_eye := Slot.slot_none,
+      u_fog_color := Slot.slot_none, u_fog := Slot.slot_none, u_spec := Slot.slot_none,
+      u_shine := Slot.slot_none : EnvSlots }
+
+def env_slots (ctx : GlContext) (p : GlProgram) : IO EnvSlots := do {
+    let sky <- Gl.uniform_location ctx p "u_sky";
+    let ground <- Gl.uniform_location ctx p "u_ground";
+    let eye <- Gl.uniform_location ctx p "u_eye";
+    let fog_color <- Gl.uniform_location ctx p "u_fog_color";
+    let fog <- Gl.uniform_location ctx p "u_fog";
+    let spec <- Gl.uniform_location ctx p "u_spec";
+    let shine <- Gl.uniform_location ctx p "u_shine";
+    IO.pure { u_sky := slot_of sky, u_ground := slot_of ground, u_eye := slot_of eye,
+              u_fog_color := slot_of fog_color, u_fog := slot_of fog, u_spec := slot_of spec,
+              u_shine := slot_of shine : EnvSlots }
 }
 
 instance Copy ProgramInfo {
@@ -183,7 +225,8 @@ def program_info_new (program : GlProgram) (a_position : I64) (a_uv : I64) (a_no
       u_model := u_model, u_view := u_view, u_proj := u_proj, u_tint := u_tint,
       u_tex := u_tex, u_light_dir := u_light_dir, u_light_color := u_light_color,
       u_ambient := u_ambient, u_unlit := u_unlit, u_light_vp := u_light_vp,
-      u_shadow := u_shadow, u_shadows := u_shadows, u_shadow_texel := u_shadow_texel
+      u_shadow := u_shadow, u_shadows := u_shadows, u_shadow_texel := u_shadow_texel,
+      env := env_slots_none
       : ProgramInfo }
 
 /// Resolve every location once, at link time (`getUniformLocation` is a
@@ -214,8 +257,11 @@ def program_info (ctx : GlContext) (p : GlProgram) : IO ProgramInfo := do {
 
 def program_linked (ctx : GlContext) (p : GlProgram) : IO (Result String ProgramInfo) := do {
     let info <- program_info ctx p;
-    IO.pure (Result.ok info)
+    let env <- env_slots ctx p;
+    IO.pure (Result.ok (with_env info env))
 }
+
+def with_env (info : ProgramInfo) (env : EnvSlots) : ProgramInfo := { info with env := env }
 
 /// Compile + link one program; the error is the driver's info log.
 def build_program (ctx : GlContext) (fragment : String) : IO (Result String ProgramInfo) :=
@@ -337,7 +383,10 @@ pub struct WebGlRenderer {
     textures : Ref (HashMap I64 GpuTexture),
     assets : Ref Assets,
     lost : Ref Bool,
-    shadow : Ref ShadowState
+    shadow : Ref ShadowState,
+    /// The largest shadow map this page allows (`webgl_set_shadow_cap`): a
+    /// phone gets 1024^2 rather than the light's 2048^2.
+    shadow_cap : Ref I64
 }
 
 pub instance Copy WebGlRenderer {
@@ -346,9 +395,9 @@ pub instance Copy WebGlRenderer {
 
 def renderer_new (canvas : Node) (ctx : GlContext) (programs : Ref Programs)
     (meshes : Ref (HashMap I64 GpuMesh)) (textures : Ref (HashMap I64 GpuTexture))
-    (assets : Ref Assets) (lost : Ref Bool) (shadow : Ref ShadowState) : WebGlRenderer :=
+    (assets : Ref Assets) (lost : Ref Bool) (shadow : Ref ShadowState) (cap : Ref I64) : WebGlRenderer :=
     { canvas := canvas, ctx := ctx, programs := programs, meshes := meshes,
-      textures := textures, assets := assets, lost := lost, shadow := shadow
+      textures := textures, assets := assets, lost := lost, shadow := shadow, shadow_cap := cap
       : WebGlRenderer }
 
 // ── Uploads ─────────────────────────────────────────────────────────
@@ -550,7 +599,8 @@ def finish_setup (canvas : Node) (ctx : GlContext) (assets : Assets) (ps : Progr
     let held <- Ref.new assets;
     let lost <- Ref.new false;
     let shadow <- Ref.new ShadowState.shadow_untried;
-    let r : WebGlRenderer := renderer_new canvas ctx programs meshes textures held lost shadow;
+    let cap <- Ref.new 4096;
+    let r : WebGlRenderer := renderer_new canvas ctx programs meshes textures held lost shadow cap;
     let _ <- init_state ctx;
     let _ <- upload_all r assets;
     IO.pure (Result.ok r)
@@ -726,6 +776,8 @@ def issue (r : WebGlRenderer) (info : ProgramInfo) (d : DrawCall) (g : GpuMesh) 
     let _ <- set_matrix ctx info.u_model (draw_call_model d);
     let _ <- set_color ctx info.u_tint (draw_call_tint d);
     let _ <- set_float ctx info.u_unlit (if draw_call_unlit d then 1.0 else 0.0);
+    let _ <- set_float ctx info.env.u_spec (draw_call_specular d);
+    let _ <- set_float ctx info.env.u_shine (draw_call_shininess d);
     let _ <- Gl.bind_buffer ctx GlBufferTarget.array g.vbo;
     let _ <- Gl.bind_buffer ctx GlBufferTarget.element_array g.ibo;
     let _ <- attribute ctx info.a_position 3 0;
@@ -785,13 +837,22 @@ def clear_to (ctx : GlContext) (c : Color) : IO Unit := do {
 
 /// The camera and the light are per FRAME, so each program gets them once,
 /// not once per draw.
-def prime (ctx : GlContext) (info : ProgramInfo) (view : Mat4) (projection : Mat4) (light : Light) : IO Unit := do {
+def prime (ctx : GlContext) (info : ProgramInfo) (view : Mat4) (projection : Mat4) (light : Light) (eye : Vec3) : IO Unit := do {
     let _ <- Gl.use_program ctx info.program;
     let _ <- set_matrix ctx info.u_view view;
     let _ <- set_matrix ctx info.u_proj projection;
     let _ <- set_vec3 ctx info.u_light_dir (light_toward light);
     let _ <- set_vec3 ctx info.u_light_color (light_diffuse light);
-    set_float ctx info.u_ambient (light_ambient light)
+    let _ <- set_float ctx info.u_ambient (light_ambient light);
+    prime_env ctx info.env (light_env light) eye
+}
+
+def prime_env (ctx : GlContext) (s : EnvSlots) (e : LightEnv) (eye : Vec3) : IO Unit := do {
+    let _ <- set_vec3 ctx s.u_sky (env_sky e);
+    let _ <- set_vec3 ctx s.u_ground (env_ground e);
+    let _ <- set_vec3 ctx s.u_eye eye;
+    let _ <- set_vec3 ctx s.u_fog_color (env_fog e);
+    set_vec2 ctx s.u_fog (env_fog_near e) (env_fog_far e)
 }
 
 def live_frame (r : WebGlRenderer) (plan : FramePlan) : IO I64 := do {
@@ -813,8 +874,9 @@ def live_frame_lit (r : WebGlRenderer) (ps : Programs) (plan : FramePlan) (shado
     let size <- Gl.drawing_buffer_size ctx;
     let _ <- viewport_to ctx size;
     let _ <- if plan_clears plan then clear_to ctx (plan_clear_color plan) else IO.pure unit;
-    let _ <- prime ctx ps.flat (plan_view plan) (plan_projection plan) (plan_light plan);
-    let _ <- prime ctx ps.textured (plan_view plan) (plan_projection plan) (plan_light plan);
+    let eye : Vec3 := plan_eye plan;
+    let _ <- prime ctx ps.flat (plan_view plan) (plan_projection plan) (plan_light plan) eye;
+    let _ <- prime ctx ps.textured (plan_view plan) (plan_projection plan) (plan_light plan) eye;
     draw_go r ps (plan_draws plan) 0
 }
 
@@ -880,12 +942,28 @@ def shadow_create (r : WebGlRenderer) (size : I64) : IO ShadowState := do {
     shadow_store r made
 }
 
+/// The map this frame draws into: made on first use, and REMADE when the
+/// size asked for changes (a new light, or a cap set after the first frame).
 def shadow_settle (r : WebGlRenderer) (size : I64) (s : ShadowState) : IO ShadowState :=
     match s {
         ShadowState.shadow_untried => shadow_create r size,
         ShadowState.shadow_failed => IO.pure ShadowState.shadow_failed,
-        ShadowState.shadow_ready m => IO.pure (ShadowState.shadow_ready m)
+        ShadowState.shadow_ready m =>
+            if m.size == size then IO.pure (ShadowState.shadow_ready m) else shadow_resize r m size
     }
+
+def shadow_resize (r : WebGlRenderer) (m : ShadowMap) (size : I64) : IO ShadowState := do {
+    let ctx : GlContext := r.ctx;
+    let _ <- Gl.delete_framebuffer ctx m.framebuffer;
+    let _ <- Gl.delete_texture ctx m.texture;
+    shadow_create r size
+}
+
+/// `want`, at most `cap` (a typed parameter: a `<-`-bound value is affine, G3).
+def capped (want : I64) (cap : I64) : I64 := if want > cap then cap else want
+
+/// Cap the shadow map at `size`^2 texels (call before or between frames).
+pub def webgl_set_shadow_cap (r : WebGlRenderer) (size : I64) : IO Unit := Ref.set r.shadow_cap size
 
 /// This frame's shadow map: created on the first frame that asks. A frame
 /// that does not ask gets `shadow_untried` (nothing to draw), whatever the
@@ -894,7 +972,8 @@ def shadow_for (r : WebGlRenderer) (plan : FramePlan) : IO ShadowState :=
     if plan_shadows plan
     then do {
         let s <- Ref.get r.shadow;
-        shadow_settle r (light_map_size (plan_light plan)) s
+        let cap <- Ref.get r.shadow_cap;
+        shadow_settle r (capped (light_map_size (plan_light plan)) cap) s
     }
     else IO.pure ShadowState.shadow_untried
 
@@ -929,7 +1008,7 @@ def depth_go (r : WebGlRenderer) (info : ProgramInfo) (draws : List DrawCall) (i
 /// Render the casters' depth from the light into the map: colour writes
 /// off, polygon offset on (against acne), then everything back for the
 /// main pass.
-def depth_pass (r : WebGlRenderer) (m : ShadowMap) (plan : FramePlan) : IO Unit := do {
+def depth_pass (r : WebGlRenderer) (m : ShadowMap) (plan : FramePlan) (light_vp : Mat4) : IO Unit := do {
     let ctx : GlContext := r.ctx;
     let info : ProgramInfo := m.depth;
     let _ <- Gl.bind_framebuffer ctx m.framebuffer;
@@ -940,7 +1019,7 @@ def depth_pass (r : WebGlRenderer) (m : ShadowMap) (plan : FramePlan) : IO Unit 
     let _ <- Gl.enable ctx GlCap.polygon_offset_fill;
     let _ <- Gl.polygon_offset ctx 2.0 4.0;
     let _ <- Gl.use_program ctx info.program;
-    let _ <- set_matrix ctx info.u_light_vp (plan_light_view_projection plan);
+    let _ <- set_matrix ctx info.u_light_vp light_vp;
     let _ <- depth_go r info (plan_casters plan) 0;
     let _ <- Gl.disable ctx GlCap.polygon_offset_fill;
     let _ <- Gl.color_mask ctx true true true true;
@@ -965,12 +1044,13 @@ def prime_unshadowed (ctx : GlContext) (info : ProgramInfo) : IO Unit := do {
 /// material textures).
 def shadowed (r : WebGlRenderer) (ps : Programs) (plan : FramePlan) (m : ShadowMap) : IO Unit := do {
     let ctx : GlContext := r.ctx;
-    let _ <- depth_pass r m plan;
+    let light_vp : Mat4 := plan_light_view_projection plan;
+    let _ <- depth_pass r m plan light_vp;
     let _ <- Gl.active_texture ctx 1;
     let _ <- Gl.bind_texture ctx GlTextureTarget.texture_2d m.texture;
     let _ <- Gl.active_texture ctx 0;
-    let _ <- prime_shadow ctx ps.flat m (plan_light_view_projection plan);
-    prime_shadow ctx ps.textured m (plan_light_view_projection plan)
+    let _ <- prime_shadow ctx ps.flat m light_vp;
+    prime_shadow ctx ps.textured m light_vp
 }
 
 def unshadowed (r : WebGlRenderer) (ps : Programs) : IO Unit := do {

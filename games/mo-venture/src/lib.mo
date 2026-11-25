@@ -18,8 +18,12 @@ pub use lib::level {
     Switch, switch_at, switch_pos, switch_gate, Gate, gate_box, gate_pos, gate_half, gate_id,
     Level, level_new, level_puzzles, level_name, level_plats, level_climbs, level_boxes, level_switches,
     level_gates, level_sparks, level_posts, level_goal, level_start, level_kill_y,
-    level_route, level_spark_count, skyway, tiny_level
+    level_route, level_spark_count, skyway, tiny_level,
+    LevelSky, level_sky_new, sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
+    sky_noon, level_sky, level_with_sky, level_bounds
 }
+
+pub use lib::level_gltf {level_to_gltf, level_of_gltf}
 
 pub use lib::levels {cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard, all_levels}
 
@@ -32,7 +36,7 @@ pub use lib::mo {
     mo_velocity, mo_landed, mo_shape, MoStep, step_state, step_pos, mo_step, yaw_quat,
     mo_name, entity_mo, set_mo, find_mo, find_companion, has_marker, is_player, mo_swap,
     player_name, companion_name, follow_intent_name, world_follow_intent, world_set_follow_intent,
-    clear_footing, mo_position, place_mo, mo_move, mo_system,
+    clear_footing, mo_position, place_mo, mo_move, mo_move_in, mo_system,
     layer_world, layer_climb, layer_mo, mo_move_mask, mo_move_config, mo_move_layers, climbing_wall,
     Carrier, carrier_name, carrier_at, carrier_delta, carriers_step, body_name
 }
@@ -48,7 +52,7 @@ pub use lib::rules {
     msg_none, msg_checkpoint, msg_goal, GameState, game_new, game_sparks, game_total, game_falls,
     game_time, game_won, game_checkpoint, game_respawn, game_message_age, game_name, world_game_opt,
     world_set_game, world_clear_game, game_kill_y,
-    trunc_i64, fmt1, fmt2, rules_step, rules_system
+    trunc_i64, fmt1, fmt2, rules_step, rules_step_in, rules_system
 }
 
 pub use lib::bot {
@@ -66,7 +70,7 @@ pub use lib::controls {keys_intent, autopilot_pressed}
 
 pub use lib::game {
     Campaign, campaign_name, world_campaign_opt, campaign_index, campaign_count, campaign_hero, world_hero, world_level,
-    world_level_index, campaign_step, banner_step, mo_rig, mo_sun, intent_step, animate_level, spin_step,
+    world_level_index, campaign_step, banner_step, mo_rig, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, animate_level, spin_step,
     control_step, companion_now,
     mo_venture_levels, mo_venture_on, mo_venture, mo_venture_levels_autopilot, mo_venture_autopilot
 }

@@ -147,6 +147,43 @@ pub def gate_half (g : Gate) : Vec3 := g.half
 
 pub def gate_id (g : Gate) : I64 := g.gate
 
+/// A level's light and sky: where the sun is (`sun`, toward it), its colour,
+/// the hemisphere ambient's `sky`/`ground` tints and where fog starts and
+/// is complete (world units from the camera). `Copy`.
+pub struct LevelSky {
+    sun : Vec3,
+    tint : Vec3,
+    sky : Vec3,
+    ground : Vec3,
+    fog_near : F64,
+    fog_far : F64
+}
+
+pub instance Copy LevelSky {
+    def copy (s : LevelSky) : Pair LevelSky LevelSky := Pair.pair s s
+}
+
+pub def level_sky_new (sun : Vec3) (tint : Vec3) (sky : Vec3) (ground : Vec3) (fog_near : F64) (fog_far : F64) : LevelSky :=
+    { sun := sun, tint := tint, sky := sky, ground := ground, fog_near := fog_near, fog_far := fog_far : LevelSky }
+
+pub def sky_sun (s : LevelSky) : Vec3 := s.sun
+
+pub def sky_tint (s : LevelSky) : Vec3 := s.tint
+
+pub def sky_sky (s : LevelSky) : Vec3 := s.sky
+
+pub def sky_ground (s : LevelSky) : Vec3 := s.ground
+
+pub def sky_fog_near (s : LevelSky) : F64 := s.fog_near
+
+pub def sky_fog_far (s : LevelSky) : F64 := s.fog_far
+
+/// Noon: the sun every level had before skies (high, warm, ahead of the
+/// course), a cool sky above and a warm bounce from below.
+pub def sky_noon : LevelSky :=
+    level_sky_new (vec3 (0.0 - 0.35) 0.95 (0.0 - 0.55)) (vec3 1.0 0.96 0.88)
+        (vec3 1.06 1.08 1.18) (vec3 0.78 0.72 0.62) 45.0 140.0
+
 /// A whole level. `Copy` (identity: persistent lists). `climbs` are walls
 /// (kept out of `plats` so the jump reachability tests never see them);
 /// `boxes`, `switches` and `gates` are the puzzle props.
@@ -162,7 +199,8 @@ pub struct Level {
     goal : Vec3,
     start : Vec3,
     kill_y : F64,
-    route : List Way
+    route : List Way,
+    sky : LevelSky
 }
 
 pub instance Copy Level {
@@ -195,11 +233,49 @@ pub def level_route (l : Level) : List Way := l.route
 
 pub def level_spark_count (l : Level) : I64 := List.length l.sparks
 
+pub def level_sky (l : Level) : LevelSky := l.sky
+
+/// `lv` under another sky.
+pub def level_with_sky (lv : Level) (s : LevelSky) : Level := { lv with sky := s }
+
+/// The box every platform (at both ends of a mover's path), wall, goal and
+/// the start fit in, as `(lo, hi)`. The level's shadow box is fitted to it.
+pub def level_bounds (l : Level) : Pair Vec3 Vec3 :=
+    let b0 : Pair Vec3 Vec3 := Pair.pair (l.start) (l.start) in
+    let b1 : Pair Vec3 Vec3 := grow_point b0 l.goal in
+    grow_plats (grow_plats b1 l.plats) l.climbs
+
+def grow_point (b : Pair Vec3 Vec3) (p : Vec3) : Pair Vec3 Vec3 :=
+    match b {
+        Pair.pair lo0 hi0 =>
+            let lo : Vec3 := lo0 in
+            let hi : Vec3 := hi0 in
+            Pair.pair (vec3 (min2 lo.x p.x) (min2 lo.y p.y) (min2 lo.z p.z))
+                      (vec3 (max2 hi.x p.x) (max2 hi.y p.y) (max2 hi.z p.z))
+    }
+
+def min2 (a : F64) (b : F64) : F64 := if a < b then a else b
+
+def max2 (a : F64) (b : F64) : F64 := if a > b then a else b
+
+def grow_box (b : Pair Vec3 Vec3) (c : Vec3) (h : Vec3) : Pair Vec3 Vec3 :=
+    grow_point (grow_point b (vec3 (c.x - h.x) (c.y - h.y) (c.z - h.z))) (vec3 (c.x + h.x) (c.y + h.y) (c.z + h.z))
+
+#[terminating]
+def grow_plats (b : Pair Vec3 Vec3) (ps : List Plat) : Pair Vec3 Vec3 :=
+    match ps {
+        List.empty => b,
+        List.cons p rest =>
+            let b1 : Pair Vec3 Vec3 := grow_box b p.center p.half in
+            let b2 : Pair Vec3 Vec3 := if p.moves then grow_box b1 p.to p.half else b1 in
+            grow_plats b2 rest
+    }
+
 pub def level_new (name : String) (plats : List Plat) (sparks : List Vec3) (posts : List Vec3) (goal : Vec3)
     (start : Vec3) (kill_y : F64) (route : List Way) : Level :=
     { name := name, plats := plats, climbs := List.empty, boxes := List.empty,
       switches := List.empty, gates := List.empty, sparks := sparks, posts := posts, goal := goal,
-      start := start, kill_y := kill_y, route := route
+      start := start, kill_y := kill_y, route := route, sky := sky_noon
       : Level }
 
 /// `lv` with puzzle props: climb walls, breakable boxes, switches and the
@@ -208,7 +284,7 @@ pub def level_puzzles (lv : Level) (climbs : List Plat) (boxes : List Vec3)
     (switches : List Switch) (gates : List Gate) : Level :=
     { name := lv.name, plats := lv.plats, climbs := climbs, boxes := boxes,
       switches := switches, gates := gates, sparks := lv.sparks, posts := lv.posts,
-      goal := lv.goal, start := lv.start, kill_y := lv.kill_y, route := lv.route
+      goal := lv.goal, start := lv.start, kill_y := lv.kill_y, route := lv.route, sky := lv.sky
       : Level }
 
 pub def way (x : F64) (y : F64) (z : F64) (act : I64) : Way := { at := vec3 x y z, act := act : Way }

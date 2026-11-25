@@ -30,7 +30,7 @@ use forge_schedule {update_s, world_time, time_delta}
 use lib::app {App, CameraRig, camera_rig, app_add_system}
 use lib::input {
     Input, input_empty, input_apply, input_apply_all, input_end_frame, world_input, world_set_input,
-    input_axis, input_button_held, input_delta_x, input_delta_y, input_wheel_delta,
+    input_axis, input_button_held, input_delta_x, input_delta_y, input_wheel_delta, input_look_dx, input_look_dy,
     input_key_down, input_pointer_move, input_pointer_down, input_wheel,
     button_secondary, button_middle, button_primary
 }
@@ -100,11 +100,16 @@ pub def orbit_right (o : Orbit) : Vec3 :=
 
 pub def orbit_rig (o : Orbit) : CameraRig := camera_rig (orbit_eye o) o.target o.fovy
 
+/// How much more a touch drag turns the camera than a mouse drag.
+pub def orbit_touch_gain : F64 := 1.4
+
 /// One frame of control: drag/keys rotate, the wheel zooms.
 pub def orbit_update (o : Orbit) (i : Input) (dt : F64) : Orbit :=
     let dragging : Bool := input_button_held i button_secondary || input_button_held i button_middle in
-    let drag_x : F64 := if dragging then input_delta_x i else 0.0 in
-    let drag_y : F64 := if dragging then input_delta_y i else 0.0 in
+    // A touch drag on the canvas (`input_look`) turns the camera like a
+    // secondary-button drag; a thumb moves less than a mouse, hence the gain.
+    let drag_x : F64 := (if dragging then input_delta_x i else 0.0) + input_look_dx i * orbit_touch_gain in
+    let drag_y : F64 := (if dragging then input_delta_y i else 0.0) + input_look_dy i * orbit_touch_gain in
     let yaw : F64 :=
         o.yaw - drag_x * orbit_drag_speed + input_axis i "KeyQ" "KeyE" * orbit_key_speed * dt in
     let pitch : F64 :=

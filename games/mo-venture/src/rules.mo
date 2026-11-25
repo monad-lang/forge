@@ -310,9 +310,8 @@ def show (world : World) (g : GameState) (pos : Vec3) : World :=
 
 // ── The system ──────────────────────────────────────────────────────
 
-def rules_for (world : World) (g0 : GameState) (mo : Entity) : World :=
+def rules_for (sc : Scene) (world : World) (g0 : GameState) (mo : Entity) : World :=
     let pos : Vec3 := mo_position world mo in
-    let sc : Scene := collision_scene world in
     let touched : List Entity := overlap sc mo_shape (pose_at pos) layer_all (Option.some mo) in
     let p1 : Play := touch_all { world := world, game := tick g0 (time_delta (world_time world)) : Play } touched in
     let w1 : World := abilities tune sc p1.world mo pos in
@@ -320,13 +319,18 @@ def rules_for (world : World) (g0 : GameState) (mo : Entity) : World :=
     show (world_set_game p2.world p2.game) p2.game (mo_position p2.world mo)
 
 /// One frame of rules for level `lv` (its state is created on first use).
-pub def rules_step (lv : Level) (world : World) : World :=
+pub def rules_step (lv : Level) (world : World) : World := rules_step_in lv (collision_scene world) world
+
+/// `rules_step` against a scene the caller already built (triggers, crates
+/// and switches do not move during a frame's moves, so the scene built for
+/// the moves serves).
+pub def rules_step_in (lv : Level) (sc : Scene) (world : World) : World :=
     let g0 : GameState := match world_game_opt world {
         Option.some g => g,
         Option.none => game_new lv
     } in
     match find_mo world {
-        Option.some mo => rules_for world g0 mo,
+        Option.some mo => rules_for sc world g0 mo,
         Option.none => world
     }
 

@@ -39,11 +39,14 @@
 // -> `pick_entity` against the last stepped world (what is on screen).
 
 use std::derive {}
+
+use forge_gltf {b64_encode}
+use std::parse {Parse.i64}
 use init::copy {Copy}
 use web_wasm::types {Node}
 use web_wasm::dom {Dom.query}
-use web_wasm::window {Window.origin}
-use web_wasm::fetch {Fetch.begin, Fetch.poll, Fetch.status, Fetch.read}
+use web_wasm::window {Window.origin, Window.navigate}
+use web_wasm::fetch {Fetch.begin, Fetch.begin_with, Fetch.poll, Fetch.status, Fetch.read}
 use web_wasm::types {WebSocket, RequestId}
 use web_wasm::websocket {WebSocket.connect, WebSocket.next, WebSocket.send}
 use web_wasm::media {Media.matches}
@@ -52,7 +55,8 @@ use oak {WebEvent, ListenerFlags, HandlerResult, Subscription}
 use oak::typed {Oak.Node}
 use oak::elements {
     Html.attr, Html.button, Html.canvas, Html.class_, Html.div, Html.id_, Html.input, Html.kbd,
-    Html.placeholder, Html.span, Html.style, Html.style_attr, Html.text, Html.type_, Html.value_
+    Html.placeholder, Html.span, Html.style, Html.style_attr, Html.text, Html.type_, Html.value_,
+    Html.h1, Html.h2, Html.strong, Html.a, Html.textarea, Html.details, Html.summary
 }
 use oak::events {
     Html.on, Html.on_click, Html.on_click_with, Html.on_input, Html.on_pointerdown,
@@ -68,13 +72,17 @@ use forge_core::ecs {World, Entity, entity_id, empty_world}
 use forge_math {v3_zero}
 use forge_render {Camera, FramePlan, Picked, camera_screen_ray, pick_entity}
 use forge_render {Assets}
-use forge_online::api {path_ws_ticket}
+use forge_online::api {path_ws_ticket, path_me, path_providers, path_logout, provider_start_path}
+use forge_online::identity {
+    Provider, provider_name, provider_of, provider_label, Whoami, whoami_decode, whoami_identity, whoami_csrf,
+    identity_display, providers_info_decode, providers_list
+}
 use forge_online::net {NetMsg, WireIntent, net_encode, wire_neutral, wire_intent, coop_protocol, role_host, role_guest}
 use web_event::websocket {WsEvent, WsData, WsData.text_of}
 use json::json {Json, Json.parse, Json.get_object, Json.object_get, Json.get_str}
 use forge_webgl {
     WebGlRenderer, webgl_attach, webgl_submit, webgl_resize, webgl_client_size, Size2,
-    size_width, size_height
+    size_width, size_height, webgl_set_shadow_cap
 }
 use lib::app {
     App, CameraRig, Frame, frame_world, app_initial_world, app_assets, app_frame_viewed, app_plan,
@@ -82,7 +90,8 @@ use lib::app {
 }
 use lib::orbit {world_camera_rig}
 use lib::hud {Hud, world_hud, hud_lookup}
-use lib::stick {stick_radius, stick_dirs, knob_of}
+use lib::stick {stick_radius, knob_of, StickOut, stick_value, stick_out_x, stick_out_y, stick_out_engaged}
+use lib::pace {Pace, pace, pace_step, pace_dt, pace_acc}
 use lib::pick {world_pick}
 use lib::coop {
     CoopRole, Coop, coop_new, coop_role, coop_url, coop_notice, coop_state, coop_guest_intent,
@@ -90,12 +99,12 @@ use lib::coop {
     received, with_code, with_url, with_notice, failed, hello, create_msg, join_msg,
     bad_code_notice, end_session, coop_protocol_name, socket_url, state_line,
     CoopHooks, coop_hooks_none, coop_state_text_of, coop_apply_state_text,
-    coop_set_guest_intent, coop_clear_guest, coop_intent_of_input
+    coop_set_guest_intent, coop_clear_guest, coop_intent_of_input, coop_level_names, coop_select_level, coop_export_level, coop_put_level
 }
 use lib::input {
     Input, InputEvent, input_empty, input_apply, input_end_frame,
     input_key_down, input_key_up, input_pointer_move, input_pointer_down, input_pointer_up,
-    input_pointer_leave, input_wheel, input_focus_lost, input_wheel_pixels
+    input_pointer_leave, input_wheel, input_focus_lost, input_wheel_pixels, input_stick, input_look
 }
 
 // `RequestId` names an entry in the browser's fetch table. A poll reads it
@@ -116,6 +125,8 @@ pub struct WebModel {
     world : World,
     input : Input,
     last_ms : F64,
+    /// Time accumulated since the last simulation step (`lib::pace`).
+    acc : F64,
     renderer : Option WebGlRenderer,
     status : String,
     picked : I64,
@@ -147,8 +158,65 @@ pub struct WebModel {
     /// Did the player ask to HOST? Both intents open the same socket, and the
     /// relay needs `create` for one and `join <code>` for the other, so the
     /// choice has to survive the ticket round trip.
-    wants_host : Bool
+    wants_host : Bool,
+    /// The touch stick's centre (where the thumb landed, stick-zone pixels)
+    /// and its dead-zone hysteresis state (`lib::stick`).
+    stick_ox : F64,
+    stick_oy : F64,
+    stick_on : Bool,
+    /// The touch RUN toggle.
+    run_on : Bool,
+    /// The touch camera drag: the pointer that owns it (-1 none) and where
+    /// it last was.
+    look_id : I64,
+    look_x : F64,
+    look_y : F64,
+    /// Is a text field focused? Keys then type, they do not play.
+    typing : Bool,
+    /// `screen_start`, `screen_play` or `screen_menu`.
+    screen : I64,
+    /// The start screen's chosen level (0-based).
+    level_pick : I64,
+    /// The account: `me_checking`, `me_signed_in`, `me_signed_out` or
+    /// `me_offline` (no broker), the display name and the CSRF token a
+    /// sign-out must present.
+    me_state : I64,
+    me_name : String,
+    csrf : String,
+    /// The sign-in providers the broker offers (by `provider_name`).
+    providers : List String,
+    /// In-flight requests by kind ("me", "providers", "logout"), polled one
+    /// step per frame like the ticket.
+    pending : List (Pair String RequestId),
+    /// Level files: the URL and pasted text the start screen's "Load level"
+    /// takes, its last message, and the menu's prepared download (a data
+    /// URI, built only when asked for: it is the whole level).
+    import_url : String,
+    import_text : String,
+    import_note : String,
+    export_href : String,
+    /// Shipped level files already asked for (by campaign index). One file
+    /// is fetched and parsed when its level is picked, not all at mount: six
+    /// parses in one tick grew the wasm heap past 240 MiB before the
+    /// collector could run.
+    level_asked : List I64
 }
+
+/// The page's screens.
+pub def screen_start : I64 := 0
+
+pub def screen_play : I64 := 1
+
+pub def screen_menu : I64 := 2
+
+/// The account states.
+pub def me_checking : I64 := 0
+
+pub def me_signed_in : I64 := 1
+
+pub def me_signed_out : I64 := 2
+
+pub def me_offline : I64 := 3
 
 pub instance Copy WebModel {
     def copy (m : WebModel) : Pair WebModel WebModel := Pair.pair m m
@@ -156,11 +224,18 @@ pub instance Copy WebModel {
 
 def model_new_with (a : App) (rig : CameraRig) (css : String) (hooks : CoopHooks) : WebModel :=
     { app := a, rig := rig, world := app_initial_world a, input := input_empty,
-      last_ms := 0.0 - 1.0, renderer := Option.none, status := "", picked := 0 - 1,
+      last_ms := 0.0 - 1.0, acc := 0.0, renderer := Option.none, status := "", picked := 0 - 1,
       vw := 1.0, vh := 1.0, touch := false, setting_up := false, knob_x := 0.0, knob_y := 0.0,
       held := List.empty, stick_id := 0 - 1, css := css, coop := coop_new,
       hooks := hooks, ticket_req := Option.none, socket := Option.none,
-      wants_host := false : WebModel }
+      wants_host := false, stick_ox := 0.0, stick_oy := 0.0, stick_on := false, run_on := false,
+      look_id := 0 - 1, look_x := 0.0, look_y := 0.0, typing := false,
+      // A page whose game names no levels (the engine demo) has nothing to
+      // choose: it starts playing, with no sign-in request.
+      screen := (if List.length (coop_level_names hooks (app_initial_world a)) > 0 then screen_start else screen_play),
+      level_pick := 0, me_state := me_checking, me_name := "", csrf := "",
+      providers := List.empty, pending := List.empty,
+      import_url := "", import_text := "", import_note := "", export_href := "", level_asked := [0] : WebModel }
 
 /// The mounted model. The stylesheet is static (two fixed themes), so it is
 /// built here, once, rather than in `view` on every render.
@@ -216,6 +291,42 @@ pub type WebMsg {
     coop_join,
     /// The player left deliberately.
     coop_leave,
+    /// The RUN toggle.
+    run_toggle,
+    /// A one-frame key tap (menu buttons: restart, next).
+    tap (code : String),
+    /// A touch camera drag on the canvas: press, move, release (by pointer).
+    look_start (id : I64) (x : F64) (y : F64),
+    look_move (id : I64) (x : F64) (y : F64),
+    look_end (id : I64),
+    /// A text field gained or lost focus.
+    typing (on : Bool),
+    /// The page went to the background (or came back): let go of everything.
+    page_hidden,
+    /// The start screen and the menu.
+    pick_level (i : I64),
+    play,
+    /// Menu actions: close the menu and tap a key the game reads next step.
+    menu_restart,
+    menu_pilot,
+    open_menu,
+    close_menu,
+    quit_to_start,
+    host_from_start,
+    join_from_start,
+    sign_in (provider : String),
+    sign_out,
+    /// Level files: the menu's export, and the start screen's load by URL or
+    /// from pasted text.
+    export_level,
+    import_url_typed (url : String),
+    import_text_typed (text : String),
+    import_from_url,
+    import_from_text,
+    /// A request of `kind` started, or finished with `status` and `body`
+    /// (status 0: the request failed outright).
+    fetch_started (kind : String) (req : RequestId),
+    fetched (kind : String) (status : I64) (body : String),
     noop
 }
 
@@ -236,7 +347,14 @@ pub type WebFx {
     /// Take one queued frame off `w`.
     pump (w : WebSocket),
     /// One poll of the ticket request `r`.
-    poll_ticket (r : RequestId)
+    poll_ticket (r : RequestId),
+    /// Start a same-origin request of `kind` for `path` (`method` 0 GET,
+    /// 1 POST), with the CSRF header when `csrf` is not empty.
+    fetch_begin (kind : String) (path : String) (method : I64) (csrf : String),
+    /// One poll of request `r` of `kind`.
+    fetch_poll (kind : String) (r : RequestId),
+    /// Leave the page for `path` on this origin (a sign-in redirect).
+    navigate (path : String)
 }
 
 // ── Touch stick ─────────────────────────────────────────────────────
@@ -265,6 +383,23 @@ def stick_move_msg ({ offset_x, offset_y, pointer_id, .. } : WebEvent) : WebMsg 
 
 def stick_release_msg ({ pointer_id, .. } : WebEvent) : WebMsg :=
     WebMsg.stick_release pointer_id
+
+/// A touch on the canvas turns the camera; a mouse keeps its old meaning
+/// (pointer events into `Input`: right-drag, picking).
+def canvas_down_msg ({ offset_x, offset_y, button, pointer_id, pointer_type, .. } : WebEvent) : WebMsg :=
+    if pointer_type == "touch" then WebMsg.look_start pointer_id offset_x offset_y
+    else WebMsg.pointer "down" offset_x offset_y button
+
+def canvas_move_msg ({ offset_x, offset_y, button, pointer_id, pointer_type, .. } : WebEvent) : WebMsg :=
+    if pointer_type == "touch" then WebMsg.look_move pointer_id offset_x offset_y
+    else WebMsg.pointer "move" offset_x offset_y button
+
+def canvas_up_msg ({ offset_x, offset_y, button, pointer_id, pointer_type, .. } : WebEvent) : WebMsg :=
+    if pointer_type == "touch" then WebMsg.look_end pointer_id
+    else WebMsg.pointer "up" offset_x offset_y button
+
+def canvas_cancel_hr ({ pointer_id, .. } : WebEvent) : HandlerResult WebMsg :=
+    HandlerResult.msg (WebMsg.look_end pointer_id)
 
 /// `Html.on_pointerleave`/`on_pointercancel` take a CONSTANT message, so they
 /// cannot see the pointer id; this is the generic-attribute form instead.
@@ -317,46 +452,31 @@ def touch_model (m : WebModel) (code : String) (down : Bool) : WebModel :=
     if down then { m1 with held := held_add m1.held code }
     else { m1 with held := held_del m1.held code }
 
-/// Set the four direction keys to exactly `dirs` (touch or release).
-def apply_dirs (m : WebModel) (dirs : List Bool) : WebModel :=
-    let codes : List String := ["KeyW", "KeyS", "KeyA", "KeyD"] in
-    apply_dirs_go m codes dirs
-
-#[terminating]
-def apply_dirs_go (m : WebModel) (codes : List String) (dirs : List Bool) : WebModel :=
-    match codes {
-        List.empty => m,
-        List.cons c rest =>
-            match dirs {
-                List.empty => apply_dirs_go m rest List.empty,
-                List.cons want more =>
-                    let has : Bool := held_has m.held c in
-                    let m1 : WebModel := (if want == has then m else touch_model m c want) in
-                    apply_dirs_go m1 rest more
-            }
-    }
-
+/// The stick's reading for the thumb at `(x, y)`: the offset from where it
+/// landed, through the analog curve and hysteresis (`lib::stick`).
 def stick_model (m : WebModel) (x : F64) (y : F64) : WebModel :=
-    let cx : F64 := x - stick_radius in
-    let cy : F64 := y - stick_radius in
-    let p : Pair F64 F64 := knob_of cx cy in
+    let dx : F64 := x - m.stick_ox in
+    let dy : F64 := y - m.stick_oy in
+    let out : StickOut := stick_value dx dy m.stick_on in
+    let p : Pair F64 F64 := knob_of dx dy in
     match p {
         Pair.pair kx ky =>
-            let m1 : WebModel := apply_dirs m (stick_dirs cx cy) in
-            { m1 with knob_x := kx, knob_y := ky }
+            let m1 : WebModel := with_input m (input_stick (stick_out_x out) (stick_out_y out)) in
+            { m1 with knob_x := kx, knob_y := ky, stick_on := stick_out_engaged out }
     }
 
 /// A press takes ownership: the stick follows only this pointer id from now
-/// on (a second finger or a mouse hover must not steer).
+/// on (a second finger or a mouse hover must not steer), and it is centred
+/// where the thumb landed.
 def stick_start_model (m : WebModel) (id : I64) (x : F64) (y : F64) : WebModel :=
-    stick_model ({ m with stick_id := id }) x y
+    stick_model ({ m with stick_id := id, stick_ox := x, stick_oy := y, stick_on := false }) x y
 
 def stick_move_model (m : WebModel) (id : I64) (x : F64) (y : F64) : WebModel :=
     if id == m.stick_id then stick_model m x y else m
 
 def stick_release_model (m : WebModel) : WebModel :=
-    let m1 : WebModel := apply_dirs m [false, false, false, false] in
-    { m1 with knob_x := 0.0, knob_y := 0.0 }
+    let m1 : WebModel := with_input m (input_stick 0.0 0.0) in
+    { m1 with knob_x := 0.0, knob_y := 0.0, stick_on := false }
 
 /// Release only the pointer that owns the stick (another finger's up is a
 /// no-op).
@@ -371,11 +491,34 @@ def stick_clear (m : WebModel) : WebModel :=
     let m1 : WebModel := stick_release_model m in
     { m1 with stick_id := 0 - 1 }
 
+/// The RUN toggle: a latched key the game reads as sprint.
+def run_toggle_model (m : WebModel) : WebModel :=
+    let on : Bool := Bool.not m.run_on in
+    let m1 : WebModel := key_model m "TouchRun" on in
+    { m1 with run_on := on }
+
+/// A camera drag on the canvas, owned by one touch.
+def look_start_model (m : WebModel) (id : I64) (x : F64) (y : F64) : WebModel :=
+    if m.look_id < 0 then { m with look_id := id, look_x := x, look_y := y } else m
+
+def look_move_model (m : WebModel) (id : I64) (x : F64) (y : F64) : WebModel :=
+    if id == m.look_id
+    then
+        let m1 : WebModel := with_input m (input_look (x - m.look_x) (y - m.look_y)) in
+        { m1 with look_x := x, look_y := y }
+    else m
+
+def look_end_model (m : WebModel) (id : I64) : WebModel :=
+    if id == m.look_id then { m with look_id := 0 - 1 } else m
+
 /// Every held on-screen key released (window blur).
 #[terminating]
 def release_all (m : WebModel) (held : List String) : WebModel :=
     match held {
-        List.empty => stick_clear m,
+        List.empty =>
+            let m1 : WebModel := stick_clear m in
+            let m2 : WebModel := if m1.run_on then run_toggle_model m1 else m1 in
+            { m2 with look_id := 0 - 1 },
         List.cons c rest => release_all (touch_model m c false) rest
     }
 
@@ -640,20 +783,38 @@ def pump_cmds (socket : Option WebSocket) : List (Command WebFx WebMsg) :=
         Option.some w => [ Command.after_render (WebFx.pump w) ]
     }
 
+/// One poll per frame for every request in flight.
+#[terminating]
+def fetch_poll_cmds (ps : List (Pair String RequestId)) : List (Command WebFx WebMsg) :=
+    match ps {
+        List.empty => List.empty,
+        List.cons p rest =>
+            match p {
+                Pair.pair kind req => List.cons (Command.after_render (WebFx.fetch_poll kind req)) (fetch_poll_cmds rest)
+            }
+    }
+
 def on_frame (m : WebModel) (t : F64) : Pair WebModel (Command WebFx WebMsg) :=
-    let net : List (Command WebFx WebMsg) := frame_net_cmds m in
+    let net : List (Command WebFx WebMsg) := List.append (frame_net_cmds m) (fetch_poll_cmds m.pending) in
     match m.renderer {
         Option.none =>
             if m.setting_up
             then Pair.pair ({ m with last_ms := t }) (Command.batch net)
             else
                 Pair.pair { m with setting_up := true, last_ms := t }
-                    (Command.batch (List.append net [ Command.after_render (WebFx.setup m.app) ])),
+                    (Command.batch (List.append net
+                        (List.cons (Command.after_render (WebFx.setup m.app)) (game_page_cmds m)))),
         Option.some r =>
-            let dt : F64 := dt_between m.last_ms t in
-            Pair.pair { m with last_ms := t }
-                (Command.batch (List.append net
-                    [ Command.after_render (WebFx.step r m.app m.rig m.world m.input dt) ]))
+            let p : Pace := pace m.acc (dt_between m.last_ms t) (m.last_ms < 0.0) in
+            // The start screen and the menu pause the game: no step, no draw
+            // (the canvas keeps its last frame), no GPU work.
+            if Bool.not (m.screen == screen_play) then Pair.pair { m with last_ms := t, acc := 0.0 } (Command.batch net)
+            else if pace_step p
+            then
+                Pair.pair { m with last_ms := t, acc := pace_acc p }
+                    (Command.batch (List.append net
+                        [ Command.after_render (WebFx.step r m.app m.rig m.world m.input (pace_dt p)) ]))
+            else Pair.pair { m with last_ms := t, acc := pace_acc p } (Command.batch net)
     }
 
 def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) :=
@@ -662,7 +823,7 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
         WebMsg.ready r touch => settled (with_renderer m r touch),
         WebMsg.failed e => settled (with_status m e),
         WebMsg.stepped world vw vh => stepped_pair m world vw vh,
-        WebMsg.key code down => settled (key_model m code down),
+        WebMsg.key code down => settled (if m.typing then m else key_model m code down),
         WebMsg.pointer kind x y button => settled (pointer_model m kind x y button),
         WebMsg.wheel dy mode => settled (with_input m (input_wheel (input_wheel_pixels dy mode))),
         WebMsg.stick_start id x y => settled (stick_start_model m id x y),
@@ -683,7 +844,184 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
         WebMsg.coop_code code => settled (with_code_typed m code),
         WebMsg.coop_join => coop_join m,
         WebMsg.coop_leave => coop_leave m,
+        WebMsg.run_toggle => settled (run_toggle_model m),
+        WebMsg.tap code => settled (key_tap m code),
+        WebMsg.look_start id x y => settled (look_start_model m id x y),
+        WebMsg.look_move id x y => settled (look_move_model m id x y),
+        WebMsg.look_end id => settled (look_end_model m id),
+        WebMsg.typing on => settled { m with typing := on },
+        WebMsg.page_hidden => settled (with_input (release_all m m.held) input_focus_lost),
+        WebMsg.pick_level i => pick_level m i,
+        WebMsg.play => settled (start_playing m),
+        WebMsg.open_menu => settled (open_menu m),
+        WebMsg.close_menu => settled { m with screen := screen_play },
+        WebMsg.menu_restart => settled (tap_and_play m "Backspace"),
+        WebMsg.menu_pilot => settled (tap_and_play m "KeyP"),
+        WebMsg.quit_to_start => quit_to_start m,
+        WebMsg.host_from_start => coop_host (start_playing m),
+        WebMsg.join_from_start => join_from_start m,
+        WebMsg.sign_in p => Pair.pair m (Command.perform (WebFx.navigate (sign_in_path p))),
+        WebMsg.sign_out => Pair.pair m (Command.perform (WebFx.fetch_begin "logout" path_logout 1 m.csrf)),
+        WebMsg.fetch_started kind req => settled { m with pending := List.cons (Pair.pair kind req) m.pending },
+        WebMsg.fetched kind status body => on_fetched (drop_pending m kind) kind status body,
+        WebMsg.export_level => settled { m with export_href := export_href_of (coop_export_level m.hooks m.world) },
+        WebMsg.import_url_typed u => settled { m with import_url := u },
+        WebMsg.import_text_typed t => settled { m with import_text := t },
+        WebMsg.import_from_url =>
+            if String.is_empty m.import_url then settled { m with import_note := "Type the level's address first." }
+            else Pair.pair { m with import_note := "Loading…" } (Command.perform (WebFx.fetch_begin "import" m.import_url 0 "")),
+        WebMsg.import_from_text => settled (imported m m.import_text),
         WebMsg.noop => settled m
+    }
+
+// ── Level files ─────────────────────────────────────────────────────
+
+/// What a game page asks for at mount: who is signed in, and the shipped
+/// level files. A page without levels (the demo) asks for nothing.
+def game_page_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
+    let n : I64 := List.length (coop_level_names m.hooks m.world) in
+    if n == 0 then List.empty
+    else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""), level_fetch_cmd 0 ]
+
+/// The shipped level `i`: `levels/<i+1>.gltf`.
+def level_fetch_cmd (i : I64) : Command WebFx WebMsg :=
+    Command.after_render (WebFx.fetch_begin (String.concat "level:" (I64.to_string i))
+                                            (String.concat_list ["/levels/", I64.to_string (i + 1), ".gltf"]) 0 "")
+
+#[terminating]
+def asked (xs : List I64) (i : I64) : Bool :=
+    match xs {
+        List.empty => false,
+        List.cons x rest => if x == i then true else asked rest i
+    }
+
+/// Pick level `i` on the start screen; its shipped file is fetched the
+/// first time.
+def pick_level (m : WebModel) (i : I64) : Pair WebModel (Command WebFx WebMsg) :=
+    if asked m.level_asked i then settled { m with level_pick := i }
+    else Pair.pair { m with level_pick := i, level_asked := List.cons i m.level_asked } (level_fetch_cmd i)
+
+/// A shipped level arrived: it replaces the built-in one at its index (a
+/// missing or broken file keeps the built-in level; the page never breaks
+/// over a level file).
+def shipped_level (m : WebModel) (kind : String) (status : I64) (body : String) : WebModel :=
+    if Bool.not (status == 200) then m
+    else
+        match Parse.i64 (String.drop 6 kind) {
+            Option.none => m,
+            Option.some i =>
+                match coop_put_level m.hooks m.world i body {
+                    Pair.pair w _err => { m with world := w }
+                }
+        }
+
+/// A level the player loaded: appended to the campaign and picked.
+def imported (m : WebModel) (text : String) : WebModel :=
+    let n : I64 := List.length (coop_level_names m.hooks m.world) in
+    match coop_put_level m.hooks m.world n text {
+        Pair.pair w err0 =>
+            let err : String := err0 in
+            if String.is_empty err
+            then { m with world := w, level_pick := n, import_note := "Loaded — it is the last level in the list.", import_text := "" }
+            else { m with import_note := String.concat "Could not load that level: " err }
+    }
+
+def export_href_of (text : String) : String :=
+    if String.is_empty text then ""
+    else String.concat "data:model/gltf+json;base64," (b64_encode (String.to_list text))
+
+// ── Screens ─────────────────────────────────────────────────────────
+
+/// A key pressed and released at once: the next step sees the press.
+def key_tap (m : WebModel) (code : String) : WebModel := key_model (key_model m code true) code false
+
+def tap_and_play (m : WebModel) (code : String) : WebModel :=
+    let m1 : WebModel := key_tap m code in
+    { m1 with screen := screen_play }
+
+def open_menu (m : WebModel) : WebModel :=
+    let m1 : WebModel := release_all m m.held in
+    { m1 with screen := screen_menu, export_href := "" }
+
+/// Play: the chosen level, from its start.
+def start_playing (m : WebModel) : WebModel :=
+    { m with world := coop_select_level m.hooks m.world m.level_pick, screen := screen_play, typing := false }
+
+/// Join from the start screen: the host's world will arrive; play shows it.
+def join_from_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+    let joined : Pair WebModel (Command WebFx WebMsg) := coop_join m in
+    match joined {
+        Pair.pair m10 cmd =>
+            let m1 : WebModel := m10 in
+            if coop_code_ok m1.coop then Pair.pair { m1 with screen := screen_play, typing := false } cmd
+            else Pair.pair m1 cmd
+    }
+
+/// Back to the start screen; a co-op session ends.
+def quit_to_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+    let left : Pair WebModel (Command WebFx WebMsg) :=
+        if is_solo (coop_role m.coop) then settled m else coop_leave m in
+    match left {
+        Pair.pair m10 cmd =>
+            let m1 : WebModel := m10 in
+            let m2 : WebModel := release_all m1 m1.held in
+            Pair.pair { m2 with screen := screen_start } cmd
+    }
+
+// ── The account ─────────────────────────────────────────────────────
+
+def sign_in_path (provider : String) : String :=
+    match provider_of provider {
+        Result.ok p => provider_start_path p,
+        Result.err _ => "/"
+    }
+
+#[terminating]
+def drop_kind (ps : List (Pair String RequestId)) (kind : String) : List (Pair String RequestId) :=
+    match ps {
+        List.empty => List.empty,
+        List.cons p rest =>
+            match p {
+                Pair.pair k0 r =>
+                    let k : String := k0 in
+                    if k == kind then drop_kind rest kind else List.cons (Pair.pair k r) (drop_kind rest kind)
+            }
+    }
+
+def drop_pending (m : WebModel) (kind : String) : WebModel := { m with pending := drop_kind m.pending kind }
+
+/// A finished request. `/api/me`: 200 is a session, 401 is signed out (then
+/// the providers are fetched for the sign-in buttons), anything else means
+/// no broker answers here (a plain static server): offline, solo only.
+def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : Pair WebModel (Command WebFx WebMsg) :=
+    if kind == "me" then
+        (if status == 200 then settled (signed_in m body)
+         else if status == 401 then
+             Pair.pair { m with me_state := me_signed_out, me_name := "", csrf := "" }
+                 (Command.perform (WebFx.fetch_begin "providers" path_providers 0 ""))
+         else settled { m with me_state := me_offline })
+    else if kind == "providers" then settled { m with providers := provider_names body }
+    else if String.starts_with "level:" kind then settled (shipped_level m kind status body)
+    else if kind == "import" then
+        (if status == 200 then settled (imported m body)
+         else settled { m with import_note := String.concat "Could not fetch that address (status " (String.concat (I64.to_string status) ")") })
+    else if kind == "logout" then
+        Pair.pair { m with me_state := me_signed_out, me_name := "", csrf := "" }
+            (Command.perform (WebFx.fetch_begin "providers" path_providers 0 ""))
+    else settled m
+
+def signed_in (m : WebModel) (body : String) : WebModel :=
+    match whoami_decode body {
+        Result.ok w =>
+            let who : Whoami := w in
+            { m with me_state := me_signed_in, me_name := identity_display (whoami_identity who), csrf := whoami_csrf who },
+        Result.err _ => { m with me_state := me_offline }
+    }
+
+def provider_names (body : String) : List String :=
+    match providers_info_decode body {
+        Result.ok info => List.map (fn (p : Provider) => provider_name p) (providers_list info),
+        Result.err _ => List.empty
     }
 
 // ── Subscriptions ───────────────────────────────────────────────────
@@ -695,7 +1033,11 @@ def subscriptions (_m : WebModel) : List (Subscription WebMsg) :=
     [ Subscription.animation_frame (fn (e : WebEvent) => WebMsg.frame e.time_stamp),
       Subscription.window "keydown" (fn (e : WebEvent) => WebMsg.key e.code true),
       Subscription.window "keyup" (fn (e : WebEvent) => WebMsg.key e.code false),
-      Subscription.window "blur" (fn (_e : WebEvent) => WebMsg.window_blur) ]
+      Subscription.window "blur" (fn (_e : WebEvent) => WebMsg.window_blur),
+      // A phone backgrounds a tab without always blurring it: let go of
+      // every key and the stick there too, or one stays held on return.
+      Subscription.document "visibilitychange" (fn (_e : WebEvent) => WebMsg.page_hidden),
+      Subscription.window "pagehide" (fn (_e : WebEvent) => WebMsg.page_hidden) ]
 
 // ── View ────────────────────────────────────────────────────────────
 
@@ -781,20 +1123,41 @@ def tbutton (id : String) (cls : List String) (label : String) (code : String) :
               (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.touch_key code false)) ]
         [Html.text label]
 
-def knob_style (m : WebModel) : String :=
-    String.concat "transform: translate("
-        (String.concat (F64.to_string m.knob_x) (String.concat "px, " (String.concat (F64.to_string m.knob_y) "px)")))
+def px (x : F64) : String := String.concat (F64.to_string x) "px"
 
+/// The knob's offset inside the ring.
+def knob_style (m : WebModel) : String :=
+    String.concat_list ["transform: translate(", px m.knob_x, ", ", px m.knob_y, ")"]
+
+/// The ring: centred where the thumb landed while held, at rest otherwise
+/// (the CSS's `.stick-rest` places it).
+def base_style (m : WebModel) : String :=
+    if m.stick_id < 0 then ""
+    else String.concat_list ["left: ", px (m.stick_ox - stick_radius), "; top: ", px (m.stick_oy - stick_radius)]
+
+/// The stick ZONE: the lower left of the screen. A thumb anywhere in it
+/// centres the stick there (`stick_start_model`); the ring and knob are
+/// drawn inside and never take the pointer.
 def stick_node (m : WebModel) : Oak.Node WebMsg :=
     Html.div
-        [ Html.id_ "stick", Html.class_ ["stick"],
+        [ Html.id_ "stick", Html.class_ ["stick-zone"],
           Html.on "pointerdown" ({ prevent_default := true })
               (fn (e : WebEvent) => HandlerResult.prevent (stick_start_msg e)),
           Html.on_pointermove stick_move_msg,
           Html.on_pointerup stick_release_msg,
           Html.on "pointerleave" ListenerFlags.none stick_release_hr,
           Html.on "pointercancel" ListenerFlags.none stick_release_hr ]
-        [Html.div [Html.id_ "knob", Html.class_ ["knob"], Html.style_attr (knob_style m)] List.empty]
+        [Html.div [Html.id_ "stick-base", Html.class_ (if m.stick_id < 0 then ["stick", "stick-rest"] else ["stick", "stick-held"]),
+                   Html.style_attr (base_style m)]
+            [Html.div [Html.id_ "knob", Html.class_ ["knob"], Html.style_attr (knob_style m)] List.empty]]
+
+/// A button that sends `msg` on a tap (not a held key).
+def tap_button (id : String) (cls : List String) (label : String) (msg : WebMsg) : Oak.Node WebMsg :=
+    Html.button
+        [ Html.id_ id, Html.class_ cls, Html.attr "type" "button",
+          Html.on "pointerdown" ({ prevent_default := true })
+              (fn (_e : WebEvent) => HandlerResult.prevent msg) ]
+        [Html.text label]
 
 def touch_ui (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
     Html.div [Html.id_ "touch", Html.class_ ["forge-touch"],
@@ -803,13 +1166,138 @@ def touch_ui (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
         [ stick_node m,
           tbutton "t-jump" ["tbtn", "tbtn-jump"] "JUMP" "Space",
           tbutton "t-dash" ["tbtn", "tbtn-dash"] "DASH" "ShiftLeft",
-          tbutton "t-camleft" ["tbtn", "tbtn-camleft"] "◀" "KeyQ",
-          tbutton "t-camright" ["tbtn", "tbtn-camright"] "▶" "KeyE",
           tbutton "t-ability" ["tbtn", "tbtn-ability"] (ability_label h) "KeyX",
-          tbutton "t-hero" ["tbtn", "tbtn-small", "tbtn-right-1"] "SWAP" "KeyC",
-          tbutton "t-pilot" ["tbtn", "tbtn-small", "tbtn-right-2"] "P" "KeyP",
-          tbutton "t-restart" ["tbtn", "tbtn-small", "tbtn-right-3"] "↺" "Backspace",
-          tbutton "t-next" ["tbtn", "tbtn-small", "tbtn-right-4"] "▶▶" "Enter" ]
+          Html.button
+              [ Html.id_ "t-run", Html.class_ (if m.run_on then ["tbtn", "tbtn-run", "tbtn-on"] else ["tbtn", "tbtn-run"]),
+                Html.attr "type" "button", Html.attr "aria-pressed" (if m.run_on then "true" else "false"),
+                Html.on "pointerdown" ({ prevent_default := true })
+                    (fn (_e : WebEvent) => HandlerResult.prevent WebMsg.run_toggle) ]
+              [Html.text "RUN"],
+          tbutton "t-hero" ["tbtn", "tbtn-small", "tbtn-top-2"] "SWAP" "KeyC",
+          tbutton "t-pilot" ["tbtn", "tbtn-small", "tbtn-top-3"] "AUTO" "KeyP" ]
+
+/// The ☰ button (every device): opens the menu.
+def menu_button : Oak.Node WebMsg :=
+    tap_button "t-menu" ["tbtn", "tbtn-small", "tbtn-top-1"] "☰" WebMsg.open_menu
+
+def menu_tap (code : String) : WebMsg := WebMsg.tap code
+
+/// The pause menu. Restart and autopilot are key taps the game reads on the
+/// next step, which happens as soon as the menu closes.
+def menu_screen (m : WebModel) : Oak.Node WebMsg :=
+    Html.div [Html.id_ "menu", Html.class_ ["forge-sheet"]]
+        [ Html.h2 [Html.class_ ["forge-sheet-title"]] [Html.text "Paused"],
+          coop_button "menu-resume" "Resume" WebMsg.close_menu,
+          coop_button "menu-restart" "Restart level" WebMsg.menu_restart,
+          coop_button "menu-pilot" "Autopilot on/off" WebMsg.menu_pilot,
+          (if String.is_empty m.export_href
+           then coop_button "menu-export" "Export level (.gltf)" WebMsg.export_level
+           else Html.a [Html.id_ "export-link", Html.class_ ["forge-cbtn"], Html.attr "href" m.export_href,
+                        Html.attr "download" "mo-venture-level.gltf"]
+                    [Html.text "Download level.gltf"]),
+          coop_button "menu-quit" "Quit to start" WebMsg.quit_to_start ]
+
+/// The start screen's "Load a level": a same-origin address, or a pasted
+/// `.gltf` document (any glTF scene of boxes plays; see `level_gltf.mo`).
+def import_panel (m : WebModel) : Oak.Node WebMsg :=
+    Html.details [Html.id_ "import", Html.class_ ["forge-import"]]
+        [ Html.summary List.empty [Html.text "Load a level (.gltf)"],
+          Html.div [Html.class_ ["forge-row"]]
+              [ Html.input [ Html.id_ "import-url", Html.class_ ["forge-cinput", "forge-wide"], Html.attr "type" "text",
+                             Html.placeholder "/levels/my-level.gltf", Html.on_input (fn (u : String) => WebMsg.import_url_typed u),
+                             Html.on "focus" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing true)),
+                             Html.on "blur" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing false)) ],
+                coop_button "import-url-go" "Load" WebMsg.import_from_url ],
+          Html.textarea [ Html.id_ "import-text", Html.class_ ["forge-textarea"], Html.placeholder "…or paste a .gltf document here",
+                          Html.on_input (fn (t : String) => WebMsg.import_text_typed t),
+                          Html.on "focus" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing true)),
+                          Html.on "blur" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing false)) ] List.empty,
+          coop_button "import-text-go" "Load pasted level" WebMsg.import_from_text,
+          (if String.is_empty m.import_note then Html.span [Html.class_ ["forge-hidden"]] List.empty
+           else Html.div [Html.id_ "import-note", Html.class_ ["forge-notice"]] [Html.text m.import_note]) ]
+
+// ── The start screen ────────────────────────────────────────────────
+
+def account_node (m : WebModel) : Oak.Node WebMsg :=
+    if m.me_state == me_signed_in then
+        Html.div [Html.id_ "account", Html.class_ ["forge-account"]]
+            [ Html.span List.empty [Html.text "Signed in as "],
+              Html.strong [Html.id_ "account-name"] [Html.text m.me_name],
+              coop_button "sign-out" "Sign out" WebMsg.sign_out ]
+    else if m.me_state == me_signed_out then
+        Html.div [Html.id_ "account", Html.class_ ["forge-account"]]
+            (List.cons (Html.span List.empty [Html.text "Sign in to play together: "])
+                (List.map (fn (p : String) => provider_button p) m.providers))
+    else if m.me_state == me_offline then
+        Html.div [Html.id_ "account", Html.class_ ["forge-account", "forge-label"]]
+            [Html.text "Offline — sign-in and co-op need the game server. Solo play works."]
+    else Html.div [Html.id_ "account", Html.class_ ["forge-account", "forge-label"]] [Html.text "Checking sign-in…"]
+
+def provider_button (p : String) : Oak.Node WebMsg :=
+    coop_button (String.concat "sign-in-" p) (provider_title p) (WebMsg.sign_in p)
+
+def provider_title (p : String) : String :=
+    match provider_of p {
+        Result.ok pr => provider_label pr,
+        Result.err _ => p
+    }
+
+#[terminating]
+def level_cards (names : List String) (pick : I64) (i : I64) : List (Oak.Node WebMsg) :=
+    match names {
+        List.empty => List.empty,
+        List.cons n rest =>
+            List.cons
+                (Html.button
+                    [ Html.id_ (String.concat "level-" (I64.to_string i)),
+                      Html.class_ (if i == pick then ["forge-level", "forge-level-on"] else ["forge-level"]),
+                      Html.attr "type" "button", Html.on_click (WebMsg.pick_level i) ]
+                    [ Html.span [Html.class_ ["forge-level-n"]] [Html.text (I64.to_string (i + 1))],
+                      Html.span List.empty [Html.text n] ])
+                (level_cards rest pick (i + 1))
+    }
+
+/// The start screen's co-op block: Host (the chosen level), or a code to
+/// join. Both need a session at the broker, so they are disabled (with the
+/// reason) when nobody is signed in.
+def start_coop (m : WebModel) : Oak.Node WebMsg :=
+    let can : Bool := m.me_state == me_signed_in in
+    let notice : String := coop_notice m.coop in
+    Html.div [Html.id_ "coop", Html.class_ ["forge-start-coop"]]
+        [ Html.div [Html.class_ ["forge-coop-title"]] [Html.text "Play together"],
+          Html.div [Html.class_ ["forge-row"]]
+              [ Html.button [Html.id_ "coop-host", Html.class_ ["forge-cbtn"], Html.attr "type" "button",
+                             Html.on_click WebMsg.host_from_start]
+                    [Html.text "Host this level"],
+                coop_join_field,
+                Html.button [Html.id_ "coop-join", Html.class_ ["forge-cbtn"], Html.attr "type" "button",
+                             Html.on_click WebMsg.join_from_start]
+                    [Html.text "Join"] ],
+          (if can then Html.span [Html.class_ ["forge-hidden"]] List.empty
+           else Html.div [Html.class_ ["forge-label"]] [Html.text "Sign in first to host or join."]),
+          (if String.is_empty notice
+           then Html.span [Html.id_ "coop-notice", Html.class_ ["forge-hidden"]] List.empty
+           else Html.div [Html.id_ "coop-notice", Html.class_ ["forge-notice"]] [Html.text notice]) ]
+
+def start_help (touch : Bool) : Oak.Node WebMsg :=
+    if touch
+    then Html.div [Html.class_ ["forge-label", "forge-start-help"]]
+             [Html.text "Left thumb: walk (tilt further to go faster) · RUN toggles running · JUMP twice for a double jump · DASH in the air · drag the scene to turn the camera · SWAP changes hero"]
+    else Html.div [Html.class_ ["forge-label", "forge-start-help"]]
+             [Html.text "WASD/arrows: move · Space: jump · Shift: sprint / air dash · X: ability · C: swap · right-drag, Q/E: camera · ☰: menu"]
+
+def start_screen (m : WebModel) : Oak.Node WebMsg :=
+    Html.div [Html.id_ "start", Html.class_ ["forge-sheet", "forge-start"]]
+        [ Html.h1 [Html.class_ ["forge-start-title"]] [Html.text "Mo Venture"],
+          account_node m,
+          Html.div [Html.id_ "levels", Html.class_ ["forge-levels"]]
+              (level_cards (coop_level_names m.hooks m.world) m.level_pick 0),
+          Html.button [Html.id_ "start-play", Html.class_ ["forge-play"], Html.attr "type" "button",
+                       Html.on_click WebMsg.play]
+              [Html.text "Play"],
+          start_coop m,
+          import_panel m,
+          start_help m.touch ]
 
 // ── The co-op panel ─────────────────────────────────────────────────
 //
@@ -829,7 +1317,9 @@ def coop_join_field : Oak.Node WebMsg :=
         [ Html.id_ "coop-input", Html.class_ ["forge-cinput"], Html.attr "type" "text",
           Html.attr "maxlength" "4", Html.attr "autocomplete" "off",
           Html.attr "autocapitalize" "off", Html.attr "spellcheck" "false",
-          Html.placeholder "code", Html.on_input (fn (code : String) => WebMsg.coop_code code) ]
+          Html.placeholder "code", Html.on_input (fn (code : String) => WebMsg.coop_code code),
+          Html.on "focus" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing true)),
+          Html.on "blur" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (WebMsg.typing false)) ]
 
 def coop_panel (m : WebModel) : Oak.Node WebMsg :=
     let code : String := display_code m.coop in
@@ -861,10 +1351,11 @@ def canvas_node : Oak.Node WebMsg :=
     Html.canvas
         [ Html.id_ "forge", Html.class_ ["forge-canvas"],
           Html.attr "tabindex" "0",
-          Html.on_pointerdown (pointer_msg "down"),
-          Html.on_pointerup (pointer_msg "up"),
-          Html.on_pointermove (pointer_msg "move"),
+          Html.on_pointerdown canvas_down_msg,
+          Html.on_pointerup canvas_up_msg,
+          Html.on_pointermove canvas_move_msg,
           Html.on_pointerleave (WebMsg.pointer "leave" 0.0 0.0 0),
+          Html.on "pointercancel" ListenerFlags.none canvas_cancel_hr,
           Html.on_click_with click_msg,
           Html.on "contextmenu" ({ prevent_default := true })
               (fn (_e : WebEvent) => HandlerResult.prevent WebMsg.noop),
@@ -883,9 +1374,20 @@ def view (m : WebModel) : Oak.Node WebMsg :=
           panel_stats h,
           panel_message h,
           status_node m,
-          coop_panel m,
           Html.span [Html.id_ "picked", Html.class_ ["forge-hidden"]]
               [Html.text (I64.to_string m.picked)],
+          (if m.screen == screen_start then start_screen m
+           else if m.screen == screen_menu then menu_screen m
+           else play_overlay m h) ]
+
+/// What is over the game while playing: the menu button, the co-op panel
+/// in a session, and the touch controls (or the key help).
+def play_overlay (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
+    Html.div [Html.id_ "play", Html.class_ ["forge-play-layer"]]
+        [ menu_button,
+          // In a session, or just after one (its notice says why it ended).
+          (if is_solo (coop_role m.coop) && String.is_empty (coop_notice m.coop)
+           then Html.span [Html.class_ ["forge-hidden"]] List.empty else coop_panel m),
           (if m.touch then touch_ui m h else help_panel) ]
 
 /// forge's own layout: the canvas fills the viewport, the HUD sits over it,
@@ -895,33 +1397,69 @@ def view (m : WebModel) : Oak.Node WebMsg :=
 def forge_css : String :=
     String.concat_list
         [
-          "html, body { height: 100%; margin: 0; overflow: hidden; background: #8ec5f0; }\n",
+          "html, body { height: 100%; margin: 0; overflow: hidden; background: #8ec5f0; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }\n",
           "#app { height: 100%; }\n",
-          ".forge-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; outline: none; }\n",
+          // dvh: a phone's toolbar does not cut the scene off (100vh is the
+          // height WITHOUT the toolbar).
+          ".forge-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; outline: none; -webkit-tap-highlight-color: transparent; }\n",
           ".forge-panel { position: fixed; background: rgba(12, 24, 48, .55); color: #fff; border-radius: 10px; padding: .45rem .7rem; font-size: 14px; line-height: 1.6; pointer-events: none; z-index: 1; }\n",
-          "#hud-title { top: .8rem; left: .8rem; font-weight: 700; letter-spacing: .04em; }\n",
-          "#hud-stats { top: .8rem; right: .8rem; gap: 1rem; }\n",
+          "#hud-title { top: calc(.6rem + env(safe-area-inset-top)); left: calc(4.2rem + env(safe-area-inset-left)); font-weight: 700; letter-spacing: .04em; max-width: calc(50vw - 4rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n",
+          "#hud-stats { top: calc(.6rem + env(safe-area-inset-top)); right: calc(.6rem + env(safe-area-inset-right)); gap: 1rem; }\n",
           ".forge-stat { display: flex; gap: .35rem; align-items: baseline; }\n",
-          ".forge-label { opacity: .7; }\n",
-          "#hud-message { top: 3.4rem; left: 50%; transform: translateX(-50%); font-weight: 600; }\n",
+          ".forge-label { opacity: .75; }\n",
+          "#hud-message { top: calc(3.6rem + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-weight: 600; white-space: nowrap; }\n",
           "#hud-help { left: .8rem; bottom: .8rem; font-size: 13px; max-width: 64ch; }\n",
           ".forge-key, #hud-help kbd { font: 12px ui-monospace, monospace; padding: 0 .32em; border: 1px solid #9ab; border-radius: 4px; margin-right: .15em; }\n",
           ".forge-hidden { display: none; }\n",
-          ".stick { position: fixed; left: 1.2rem; bottom: 1.2rem; width: 156px; height: 156px; border-radius: 50%; background: rgba(10, 20, 40, .28); border: 2px solid rgba(255, 255, 255, .35); touch-action: none; z-index: 2; }\n",
-          ".knob { pointer-events: none; position: absolute; left: 50%; top: 50%; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; background: rgba(255, 255, 255, .5); }\n",
-          ".tbtn { position: fixed; z-index: 2; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .45); background: rgba(10, 20, 40, .35); color: #fff; font-weight: 700; font-size: 16px; touch-action: none; }\n",
-          "#touch, #touch * { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }\n",
-          ".tbtn-jump { right: 1.4rem; bottom: 1.6rem; width: 88px; height: 88px; }\n",
-          ".tbtn-dash { right: 8rem; bottom: 1.1rem; width: 72px; height: 72px; }\n",
-          ".tbtn-camleft { right: 7.7rem; bottom: 7rem; width: 56px; height: 56px; }\n",
-          ".tbtn-camright { right: 2.7rem; bottom: 8.6rem; width: 56px; height: 56px; }\n",
-          ".tbtn-small { top: 4.2rem; width: 48px; height: 48px; font-size: 13px; }\n",
-          ".tbtn-right-1 { right: .9rem; } .tbtn-right-2 { right: 4.1rem; } .tbtn-right-3 { right: 7.3rem; } .tbtn-right-4 { right: 10.5rem; }\n",          "#coop { right: .8rem; bottom: .8rem; pointer-events: auto; display: flex; flex-direction: column; gap: .3rem; align-items: flex-end; }\n",
-          ".forge-coop-title { font-weight: 700; letter-spacing: .04em; opacity: .8; }\n",
+          // The stick zone: the lower-left of the screen; the ring floats to
+          // where the thumb lands.
+          ".stick-zone { position: fixed; left: 0; bottom: 0; width: 50vw; height: 60vh; touch-action: none; z-index: 2; }\n",
+          ".stick { pointer-events: none; position: absolute; width: 120px; height: 120px; border-radius: 50%; background: rgba(10, 20, 40, .28); border: 2px solid rgba(255, 255, 255, .35); }\n",
+          ".stick-rest { left: calc(1.2rem + env(safe-area-inset-left)); bottom: calc(1.2rem + env(safe-area-inset-bottom)); opacity: .55; }\n",
+          ".stick-held { opacity: 1; }\n",
+          ".knob { pointer-events: none; position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(255, 255, 255, .55); }\n",
+          ".tbtn { position: fixed; z-index: 3; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .5); background: rgba(10, 20, 40, .38); color: #fff; font: 700 15px system-ui, sans-serif; touch-action: none; padding: 0; }\n",
+          ".tbtn-on { background: rgba(255, 196, 64, .75); color: #1b1b1b; border-color: #fff; }\n",
+          "#touch, #touch *, .tbtn { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }\n",
+          // The right thumb's cluster: JUMP biggest at the corner, DASH,
+          // ability and RUN in an arc around it; never over the stick zone.
+          ".tbtn-jump { right: calc(1.2rem + env(safe-area-inset-right)); bottom: calc(1.4rem + env(safe-area-inset-bottom)); width: 92px; height: 92px; font-size: 17px; }\n",
+          ".tbtn-dash { right: calc(7.6rem + env(safe-area-inset-right)); bottom: calc(1rem + env(safe-area-inset-bottom)); width: 66px; height: 66px; }\n",
+          ".tbtn-ability { right: calc(6.6rem + env(safe-area-inset-right)); bottom: calc(6.4rem + env(safe-area-inset-bottom)); width: 62px; height: 62px; }\n",
+          ".tbtn-run { right: calc(1.6rem + env(safe-area-inset-right)); bottom: calc(8.2rem + env(safe-area-inset-bottom)); width: 62px; height: 62px; }\n",
+          ".tbtn-small { top: calc(.5rem + env(safe-area-inset-top)); width: 52px; height: 52px; font-size: 13px; border-radius: 14px; }\n",
+          ".tbtn-top-1 { left: calc(.6rem + env(safe-area-inset-left)); font-size: 22px; }\n",
+          ".tbtn-top-2 { right: calc(.6rem + env(safe-area-inset-right)); top: calc(3.6rem + env(safe-area-inset-top)); }\n",
+          ".tbtn-top-3 { right: calc(4.2rem + env(safe-area-inset-right)); top: calc(3.6rem + env(safe-area-inset-top)); }\n",
+          // Narrow portrait phones: a smaller cluster, the stats on their own row.
+          "@media (max-width: 420px) { .tbtn-jump { width: 80px; height: 80px; } .tbtn-dash { right: 6.6rem; width: 58px; height: 58px; } .tbtn-ability { right: 5.6rem; bottom: 5.6rem; width: 56px; height: 56px; } .tbtn-run { bottom: 7.2rem; width: 56px; height: 56px; } .forge-panel { font-size: 13px; } #hud-stats { gap: .6rem; } }\n",
+          "#coop { right: calc(.8rem + env(safe-area-inset-right)); bottom: calc(.8rem + env(safe-area-inset-bottom)); pointer-events: auto; display: flex; flex-direction: column; gap: .3rem; align-items: flex-end; }\n",
+          ".forge-touch ~ #coop, #play #coop { top: calc(7rem + env(safe-area-inset-top)); bottom: auto; }\n",
+          ".forge-coop-title { font-weight: 700; letter-spacing: .04em; opacity: .85; }\n",
           ".forge-code { font: 700 16px ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; }\n",
-          ".forge-cbtn { border-radius: 6px; border: 1px solid rgba(255, 255, 255, .45); background: rgba(255, 255, 255, .12); color: #fff; font: inherit; padding: .15rem .6rem; cursor: pointer; }\n",
-          ".forge-cinput { width: 5.2rem; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .45); background: rgba(0, 0, 0, .25); color: #fff; font: 700 14px ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; padding: .15rem .4rem; }\n",
-          ".forge-notice { color: #ffd9a0; max-width: 22ch; }\n",
+          ".forge-cbtn { border-radius: 8px; border: 1px solid rgba(255, 255, 255, .5); background: rgba(255, 255, 255, .14); color: #fff; font: inherit; padding: .45rem .9rem; min-height: 44px; cursor: pointer; }\n",
+          ".forge-cinput { width: 6rem; min-height: 44px; box-sizing: border-box; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .25); color: #fff; font: 700 16px ui-monospace, monospace; letter-spacing: .18em; text-transform: uppercase; padding: .15rem .5rem; user-select: text; -webkit-user-select: text; }\n",
+          ".forge-notice { color: #ffd9a0; max-width: 32ch; }\n",
+          // The start screen and the menu: a sheet over the (paused) scene.
+          ".forge-sheet { position: fixed; inset: 0; z-index: 4; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; box-sizing: border-box; padding: calc(1rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left)); background: linear-gradient(rgba(10, 30, 70, .78), rgba(10, 30, 70, .9)); color: #fff; font: 15px system-ui, sans-serif; display: flex; flex-direction: column; gap: .9rem; align-items: center; }\n",
+          ".forge-sheet > * { width: 100%; max-width: 34rem; }\n",
+          ".forge-start-title { margin: .4rem 0 0; font-size: 2.2rem; text-align: center; letter-spacing: .04em; }\n",
+          ".forge-sheet-title { margin: 1rem 0 .2rem; text-align: center; }\n",
+          ".forge-account { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: center; }\n",
+          ".forge-levels { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .5rem; }\n",
+          ".forge-level { display: flex; gap: .6rem; align-items: center; min-height: 52px; border-radius: 12px; border: 2px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .08); color: #fff; font: 600 15px system-ui, sans-serif; padding: .4rem .7rem; text-align: left; cursor: pointer; }\n",
+          ".forge-level-on { border-color: #ffd36b; background: rgba(255, 211, 107, .2); }\n",
+          ".forge-level-n { font: 700 18px ui-monospace, monospace; opacity: .8; }\n",
+          ".forge-play { min-height: 60px; border-radius: 14px; border: none; background: #ffc840; color: #1b1b1b; font: 800 22px system-ui, sans-serif; letter-spacing: .05em; cursor: pointer; }\n",
+          ".forge-start-coop { display: flex; flex-direction: column; gap: .5rem; position: static; }\n",
+          ".forge-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }\n",
+          ".forge-start-help { font-size: 13px; text-align: center; line-height: 1.5; }\n",
+          "#menu .forge-cbtn { width: 100%; max-width: 20rem; font-size: 17px; box-sizing: border-box; text-align: center; text-decoration: none; }\n",
+          ".forge-import summary { cursor: pointer; opacity: .85; min-height: 32px; }\n",
+          ".forge-import > * { margin-top: .5rem; }\n",
+          ".forge-wide { flex: 1; min-width: 10rem; letter-spacing: normal; text-transform: none; font-weight: 400; }\n",
+          ".forge-textarea { width: 100%; box-sizing: border-box; min-height: 5rem; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .25); color: #fff; font: 12px ui-monospace, monospace; user-select: text; -webkit-user-select: text; }\n",
+          "@media (orientation: landscape) and (max-height: 500px) { .forge-start-title { font-size: 1.5rem; margin: 0; } .forge-sheet { gap: .5rem; } .stick-zone { height: 80vh; } }\n",
           "" ]
 
 // ── Effects ─────────────────────────────────────────────────────────
@@ -938,9 +1476,12 @@ def setup_effect (a : App) : IO (Option WebMsg) := do {
             let _ <- Console.log text;
             return (Option.some (WebMsg.failed text))
         },
-        Result.ok r => do {
+        Result.ok r0 => do {
+            let r : WebGlRenderer := r0;
             let coarse <- Media.matches "(pointer: coarse)";
             let any <- Media.matches "(any-pointer: coarse)";
+            // A phone's GPU budget: a quarter of the shadow-map texels.
+            let _ <- if coarse || any then webgl_set_shadow_cap r 1024 else IO.pure unit;
             return (Option.some (WebMsg.ready r (coarse || any)))
         },
     }
@@ -1056,8 +1597,37 @@ def run_fx (fx : WebFx) : IO (Option WebMsg) :=
         WebFx.poll_ticket req => poll_ticket_effect req,
         WebFx.open_socket url => socket_effect url,
         WebFx.send_text w text => send_text_effect w text,
-        WebFx.pump w => pump_effect w
+        WebFx.pump w => pump_effect w,
+        WebFx.fetch_begin kind path method csrf => fetch_begin_effect kind path method csrf,
+        WebFx.fetch_poll kind req => fetch_poll_effect kind req,
+        WebFx.navigate path => navigate_effect path
     }
+
+def fetch_begin_effect (kind : String) (path : String) (method : I64) (csrf : String) : IO (Option WebMsg) := do {
+    let origin <- Window.origin;
+    let headers : List (Pair String String) := (if String.is_empty csrf then List.empty else [Pair.pair "x-csrf-token" csrf]);
+    let url : String := (if String.starts_with "http://" path || String.starts_with "https://" path then path else String.concat origin path);
+    let req <- Fetch.begin_with url method "" headers;
+    IO.pure (Option.some (WebMsg.fetch_started kind req))
+}
+
+/// One poll: pending answers nothing (the next frame polls again).
+def fetch_poll_effect (kind : String) (req : RequestId) : IO (Option WebMsg) := do {
+    let state <- Fetch.poll req;
+    if state == 0i64 then IO.pure Option.none
+    else if Bool.not (state == 1i64) then IO.pure (Option.some (WebMsg.fetched kind 0 ""))
+    else do {
+        let status <- Fetch.status req;
+        let body <- Fetch.read req 65536i64;
+        IO.pure (Option.some (WebMsg.fetched kind status body))
+    }
+}
+
+def navigate_effect (path : String) : IO (Option WebMsg) := do {
+    let origin <- Window.origin;
+    let _ <- Window.navigate (String.concat origin path);
+    IO.pure Option.none
+}
 
 def web_host : Host IO WebFx WebMsg := Host.host run_fx
 

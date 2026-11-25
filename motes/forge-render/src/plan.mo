@@ -18,7 +18,7 @@ use std::derive {}
 use std::list {List.filter}
 use init::copy {Copy}
 use init::clone {Clone}
-use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, Ray, screen_to_ray}
+use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, mat4_translation, Vec3, v3_zero, Ray, screen_to_ray}
 use lib::command {
     RenderCommand, Color, color_clear, Camera, camera_view, camera_projection,
     camera_view_projection, MeshHandle, MaterialHandle
@@ -39,7 +39,9 @@ pub struct DrawCall {
     tint : Color,
     texture : TextureHandle,
     model : Mat4,
-    unlit : Bool
+    unlit : Bool,
+    specular : F64,
+    shininess : F64
 }
 
 pub def draw_call_mesh (d : DrawCall) : I64 := d.mesh
@@ -53,6 +55,10 @@ pub def draw_call_texture (d : DrawCall) : TextureHandle := d.texture
 pub def draw_call_model (d : DrawCall) : Mat4 := d.model
 
 pub def draw_call_unlit (d : DrawCall) : Bool := d.unlit
+
+pub def draw_call_specular (d : DrawCall) : F64 := d.specular
+
+pub def draw_call_shininess (d : DrawCall) : F64 := d.shininess
 
 /// A whole frame, resolved. `Copy` is the hand-written identity (the draw
 /// list is an immutable list).
@@ -112,6 +118,14 @@ pub def plan_light (p : FramePlan) : Light := p.light
 /// Does this frame want a shadow pass?
 pub def plan_shadows (p : FramePlan) : Bool := light_shadows p.light
 
+/// The camera's position in world space (the view's inverse translation):
+/// the specular highlight and the fog are measured from it.
+pub def plan_eye (p : FramePlan) : Vec3 :=
+    match mat4_inverse p.view {
+        Option.some inv => mat4_translation inv,
+        Option.none => v3_zero
+    }
+
 /// World -> shadow-map clip space for this frame's light.
 pub def plan_light_view_projection (p : FramePlan) : Mat4 := light_view_projection p.light
 
@@ -130,7 +144,7 @@ pub def resolve_draw (assets : Assets) (mesh : MeshHandle) (material : MaterialH
             let m : Material := assets_material_or_default assets material.id in
             Option.some
                 { mesh := mesh.id, shader := m.shader, tint := m.tint, texture := m.texture,
-                  model := model, unlit := m.unlit
+                  model := model, unlit := m.unlit, specular := m.specular, shininess := m.shininess
                   : DrawCall }
     }
 

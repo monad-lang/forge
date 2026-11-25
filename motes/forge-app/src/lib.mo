@@ -36,6 +36,7 @@ pub use lib::input {
     input_button_held, input_button_pressed, input_button_released,
     input_pointer_x, input_pointer_y, input_delta_x, input_delta_y, input_wheel_delta,
     input_pointer_inside, input_held_keys, input_axis,
+    TouchAxes, touch_axes_zero, input_stick, input_look, input_stick_x, input_stick_y, input_look_dx, input_look_dy,
     input_name, world_input, world_input_opt, world_set_input
 }
 
@@ -68,6 +69,6 @@ pub use lib::coop {
     welcomed, ended, received, received_msg, heard_state, heard_intent, tick,
     state_due, intent_due, sent, guest_ready, state_line, state_line_of,
     intent_of_input, encode_state, end_session, coop_protocol_name,
-    CoopHooks, coop_hooks, coop_hooks_none, coop_state_text_of, coop_apply_state_text,
+    CoopHooks, coop_hooks, coop_hooks_none, coop_hooks_with_levels, coop_level_names, coop_select_level, coop_export_level, coop_put_level, coop_state_text_of, coop_apply_state_text,
     coop_set_guest_intent, coop_clear_guest, coop_intent_of_input
 }

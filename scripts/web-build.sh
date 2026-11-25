@@ -59,7 +59,7 @@ done
 # 'Glue.loader'` (the workspace is found from the working directory).
 monad_abs="$(command -v "$monad_bin")"
 (cd "$monad_src" && MONAD_ROOT="$monad_src" MONAD="$monad_abs" scripts/gen-web-js.sh "$out/web.js")
-cp "$page"/* "$out/"
+cp -R "$page"/. "$out/"   # the page and its assets (levels/*.gltf)
 
 # A member-scoped build reads `mote.lock` from the MEMBER's directory, not
 # the workspace root that declares `web_wasm` (plans-monad

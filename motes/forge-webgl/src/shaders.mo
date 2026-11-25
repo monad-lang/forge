@@ -9,11 +9,15 @@
 // camera -- so nothing is multiplied on the CPU per draw.
 
 /// `gl_Position = projection * view * model * position`. The world-space
-/// normal goes to the fragment shader, which does the lighting (`u_model`
-/// turns the normal; a non-uniform scale bends it slightly, which reads fine
-/// for lighting this simple).
+/// normal and position go to the fragment shader, which does the lighting.
+///
+/// The normal is turned by the model's inverse-transpose without a matrix
+/// inverse: for a translate-rotate-scale model `M = R S`, `M S^-2 = R S^-1`
+/// is exactly that, and `S^2` is the squared length of each of `M`'s columns.
+/// (Turning it by `M` itself bent the normals of every non-uniformly scaled
+/// part -- most of the heroes.)
 pub def vertex_source : String :=
-    "attribute vec3 a_position; attribute vec2 a_uv; attribute vec3 a_normal; uniform mat4 u_model; uniform mat4 u_view; uniform mat4 u_proj; uniform mat4 u_light_vp; varying vec2 v_uv; varying vec3 v_normal; varying vec4 v_light_pos; void main() { v_uv = a_uv; v_normal = (u_model * vec4(a_normal, 0.0)).xyz; vec4 w = u_model * vec4(a_position, 1.0); v_light_pos = u_light_vp * w; gl_Position = u_proj * u_view * w; }"
+    "attribute vec3 a_position; attribute vec2 a_uv; attribute vec3 a_normal; uniform mat4 u_model; uniform mat4 u_view; uniform mat4 u_proj; uniform mat4 u_light_vp; varying vec2 v_uv; varying vec3 v_normal; varying vec3 v_world; varying vec4 v_light_pos; void main() { v_uv = a_uv; mat3 m = mat3(u_model[0].xyz, u_model[1].xyz, u_model[2].xyz); vec3 s2 = vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])); v_normal = m * (a_normal / max(s2, vec3(0.000001))); vec4 w = u_model * vec4(a_position, 1.0); v_world = w.xyz; v_light_pos = u_light_vp * w; gl_Position = u_proj * u_view * w; }"
 
 /// The light, shared by both fragment shaders: forge-render's `Light` as
 /// `u_light_dir` (unit, toward the sun), `u_light_color` (diffuse colour
@@ -25,8 +29,16 @@ pub def vertex_source : String :=
 /// ES 1.00 has no shadow samplers. The bias grows as the surface turns away
 /// from the light (acne on slopes); polygon offset in the depth pass does
 /// the rest. Outside the shadow box everything is lit.
+///
+/// On top of that, `Light`'s environment and the material's highlight:
+///
+/// - hemisphere ambient: `u_ambient * mix(u_ground, u_sky, n.y * 0.5 + 0.5)`;
+/// - Blinn-Phong specular `u_spec * (n.h)^u_shine`, from the eye at `u_eye`,
+///   shadowed like the diffuse term;
+/// - distance fog toward `u_fog_color` between `u_fog.x` and `u_fog.y`
+///   (off when `y <= x`). Unlit draws (the sun disc) are not fogged.
 def lighting_source : String :=
-    "uniform vec3 u_light_dir; uniform vec3 u_light_color; uniform float u_ambient; uniform float u_unlit; uniform sampler2D u_shadow; uniform float u_shadows; uniform float u_shadow_texel; varying vec3 v_normal; varying vec4 v_light_pos; float sunlit(float ndl) { if (u_shadows < 0.5) return 1.0; vec3 p = v_light_pos.xyz / v_light_pos.w * 0.5 + 0.5; if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0; float bias = max(0.004 * (1.0 - ndl), 0.001); float seen = 0.0; for (int i = -1; i <= 1; i++) { for (int j = -1; j <= 1; j++) { float d = texture2D(u_shadow, p.xy + vec2(float(i), float(j)) * u_shadow_texel).r; seen += (p.z - bias > d) ? 0.0 : 1.0; } } return seen / 9.0; } vec3 lit(vec3 c) { vec3 n = normalize(v_normal); float d = max(dot(n, u_light_dir), 0.0); float s = d > 0.0 ? sunlit(d) : 1.0; return mix(c * (vec3(u_ambient) + u_light_color * d * s), c, u_unlit); } "
+    "uniform vec3 u_light_dir; uniform vec3 u_light_color; uniform float u_ambient; uniform float u_unlit; uniform sampler2D u_shadow; uniform float u_shadows; uniform float u_shadow_texel; uniform vec3 u_sky; uniform vec3 u_ground; uniform vec3 u_eye; uniform vec3 u_fog_color; uniform vec2 u_fog; uniform float u_spec; uniform float u_shine; varying vec3 v_normal; varying vec3 v_world; varying vec4 v_light_pos; float sunlit(float ndl) { if (u_shadows < 0.5) return 1.0; vec3 p = v_light_pos.xyz / v_light_pos.w * 0.5 + 0.5; if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0; float bias = max(0.004 * (1.0 - ndl), 0.001); float seen = 0.0; for (int i = -1; i <= 1; i++) { for (int j = -1; j <= 1; j++) { float d = texture2D(u_shadow, p.xy + vec2(float(i), float(j)) * u_shadow_texel).r; seen += (p.z - bias > d) ? 0.0 : 1.0; } } return seen / 9.0; } vec3 lit(vec3 c) { vec3 n = normalize(v_normal); float d = max(dot(n, u_light_dir), 0.0); float s = d > 0.0 ? sunlit(d) : 1.0; vec3 amb = u_ambient * mix(u_ground, u_sky, n.y * 0.5 + 0.5); vec3 toeye = u_eye - v_world; float dist = length(toeye); vec3 v = toeye / max(dist, 0.0001); vec3 h = normalize(u_light_dir + v); float sp = d > 0.0 ? u_spec * pow(max(dot(n, h), 0.0), u_shine) * s : 0.0; vec3 col = c * (amb + u_light_color * d * s) + u_light_color * sp; float f = u_fog.y > u_fog.x ? clamp((dist - u_fog.x) / (u_fog.y - u_fog.x), 0.0, 1.0) : 0.0; col = mix(col, u_fog_color, f); return mix(col, c, u_unlit); } "
 
 /// Depth comparisons want highp where the fragment stage has it.
 def precision_source : String :=

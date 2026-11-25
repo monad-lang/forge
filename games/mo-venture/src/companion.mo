@@ -41,14 +41,14 @@
 // drop it and re-fire the leash on the next frame). That is the whole of its
 // pathfinding: it can follow over small gaps, not solve the level.
 
-use forge_core::ecs {World, Spawned, Entity, spawn, insert_component, get_component_named}
+use forge_core::ecs {World, Spawned, Entity, spawn, insert_component, get_component_named, despawn}
 use forge_core::query {query_entities}
 use forge_math {Vec3, vec3, v3_add, v3_sub, v3_length, v3_scale, Ray, ray}
 use forge_collide {Scene, Hit, raycast, hit_point, layer_all}
 use lib::tune {Tune, mo_stand}
 use lib::mo {
     Intent, intent, MoState, entity_mo, set_mo, place_mo, mo_position, mo_facing,
-    mo_airborne_for, mo_hero, find_mo, find_companion, clear_footing
+    mo_airborne_for, mo_hero, find_mo, find_companion, clear_footing, mo_move_mask
 }
 use lib::bot {toward, ground_ahead}
 
@@ -66,7 +66,7 @@ pub def slot_probe_drop : F64 := 3.0
 /// stand rather than a point in the air.
 pub def ground_y_at (sc : Scene) (at : Vec3) (from_y : F64) : Option F64 :=
     let r : Ray := ray (vec3 at.x (from_y + 0.4) at.z) (vec3 0.0 (0.0 - 1.0) 0.0) in
-    ground_hit (raycast sc r (slot_probe_drop + 0.4) layer_all)
+    ground_hit (raycast sc r (slot_probe_drop + 0.4) mo_move_mask)
 
 def ground_hit (h : Option Hit) : Option F64 :=
     match h {
@@ -160,6 +160,14 @@ pub def world_follow_opt (world : World) : Option Follow :=
                 Option.none => Option.none
             },
         Option.none => Option.none
+    }
+
+/// Forget the follower's slot (a level change: the old level's slot means
+/// nothing in the new one).
+pub def world_clear_follow (world : World) : World :=
+    match List.first (query_entities world [follow_name] []) {
+        Option.some e => despawn world e,
+        Option.none => world
     }
 
 pub def world_set_follow (world : World) (f : Follow) : World :=

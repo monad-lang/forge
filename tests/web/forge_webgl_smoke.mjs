@@ -63,6 +63,25 @@ host.bind(instance);
 host.set_root('#app');
 instance.exports.oak_mount();
 
+// ── the frame loop ──
+// WebGL comes up in the FIRST frame's effect (`oak_mount` only builds the
+// DOM), and a failure is reported as the message the next batch folds in,
+// so the setup checks below run after two ticks.
+let pending = null;
+let gl = null;
+globalThis.requestAnimationFrame = (cb) => { pending = cb; };
+host.start_ticks(instance);
+function frame(ts) {
+  if (typeof pending !== 'function') fail('the frame loop is not scheduled');
+  const cb = pending;
+  pending = null;
+  const before = gl ? gl.calls.length : 0;
+  cb(ts);
+  return gl ? gl.calls.slice(before) : [];
+}
+frame(0);
+frame(16);
+
 const canvas = byId('forge');
 if (!canvas || canvas.tagName !== 'CANVAS') fail('mount did not create <canvas id="forge">');
 
@@ -76,7 +95,7 @@ if (mode === 'none') {
 }
 
 if (glStub.contexts.length !== 1) fail(`expected one context, got ${glStub.contexts.length}`);
-const gl = glStub.contexts[0];
+gl = glStub.contexts[0];
 const names = (calls) => calls.map((c) => c[0]);
 const count = (calls, name) => calls.filter((c) => c[0] === name).length;
 
@@ -96,18 +115,6 @@ const count = (calls, name) => calls.filter((c) => c[0] === name).length;
   if (count(setup, 'createTexture') !== 1) fail('the floor texture was not created');
 }
 
-// ── the frame loop ──
-let pending = null;
-globalThis.requestAnimationFrame = (cb) => { pending = cb; };
-host.start_ticks(instance);
-function frame(ts) {
-  if (typeof pending !== 'function') fail('the frame loop is not scheduled');
-  const cb = pending;
-  pending = null;
-  const before = gl.calls.length;
-  cb(ts);
-  return gl.calls.slice(before);
-}
 
 const indexCounts = (calls) =>
   calls.filter((c) => c[0] === 'drawElements').map((c) => c[2]).sort((a, b) => a - b);
@@ -163,12 +170,13 @@ const rootAt = (calls, x, z) =>
   calls.some((c) => c[0] === 'uniformMatrix4fv' && near(c[3][12], x) && near(c[3][13], 0) && near(c[3][14], z));
 // The demo's orbit starts at yaw 0.4636; the camera's right is (cos, 0, -sin).
 const yaw = 0.4636;
-const movedX = 0.625 * Math.cos(yaw);
-const movedZ = -0.625 * Math.sin(yaw);
+// One step's dt clamps to 0.1 s (`forge_app::pace`); the demo moves 2.5
+// units/s, so a held key moves the cube 0.25 in that step.
+const movedX = 0.25 * Math.cos(yaw);
+const movedZ = -0.25 * Math.sin(yaw);
 const f4 = frame(1048);
 if (!rootAt(f4, 0, 0)) fail('before input: no model matrix at the origin');
 window.fire('keydown', { code: 'KeyD', key: 'd' });
-// dt clamps to 0.25 s; the demo moves 2.5 units/s.
 const f5 = frame(1298);
 if (!rootAt(f5, movedX, movedZ)) fail('holding KeyD did not move the root cube along the camera right');
 window.fire('keyup', { code: 'KeyD', key: 'd' });

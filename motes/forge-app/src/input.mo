@@ -40,7 +40,11 @@ pub type InputEvent {
     pointer_up_ev (button : I64) (x : F64) (y : F64),
     pointer_leave_ev,
     wheel_ev (dy : F64),
-    focus_lost_ev
+    focus_lost_ev,
+    /// The touch stick's analog value (`TouchAxes.move_*`); `(0, 0)` lets go.
+    stick_ev (x : F64) (y : F64),
+    /// A touch camera drag by `(dx, dy)` CSS pixels.
+    look_ev (dx : F64) (dy : F64)
 }
 
 pub instance Copy InputEvent {
@@ -58,6 +62,12 @@ pub def input_pointer_down (button : I64) (x : F64) (y : F64) : InputEvent := po
 pub def input_pointer_up (button : I64) (x : F64) (y : F64) : InputEvent := pointer_up_ev button x y
 
 pub def input_pointer_leave : InputEvent := pointer_leave_ev
+
+/// The touch stick at `(x, y)` (-1..1, `y` < 0 forward).
+pub def input_stick (x : F64) (y : F64) : InputEvent := stick_ev x y
+
+/// A touch camera drag.
+pub def input_look (dx : F64) (dy : F64) : InputEvent := look_ev dx dy
 
 pub def input_wheel (dy : F64) : InputEvent := wheel_ev dy
 
@@ -99,8 +109,32 @@ pub struct Input {
     delta_x : F64,
     delta_y : F64,
     wheel : F64,
-    inside : Bool
+    inside : Bool,
+    touch : TouchAxes
 }
+
+/// The touch controls' analog axes, which keys cannot express:
+///
+/// - `move_x`/`move_y`: the virtual stick, -1..1 each (`move_y` < 0 is
+///   forward, like screen y), already past its dead zone and response curve
+///   (`lib::stick`); zero when no thumb is on it;
+/// - `look_dx`/`look_dy`: a camera drag on the canvas, in CSS pixels
+///   accumulated since the last `input_end_frame` (like `delta`).
+///
+/// A struct of its own so `Input`'s constructor (and every fold that
+/// rebuilds it) carries it as one value.
+pub struct TouchAxes {
+    move_x : F64,
+    move_y : F64,
+    look_dx : F64,
+    look_dy : F64
+}
+
+pub instance Copy TouchAxes {
+    def copy (t : TouchAxes) : Pair TouchAxes TouchAxes := Pair.pair t t
+}
+
+pub def touch_axes_zero : TouchAxes := { move_x := 0.0, move_y := 0.0, look_dx := 0.0, look_dy := 0.0 : TouchAxes }
 
 pub instance Copy Input {
     def copy (i : Input) : Pair Input Input := Pair.pair i i
@@ -108,18 +142,18 @@ pub instance Copy Input {
 
 def input_mk (held : List String) (pressed : List String) (released : List String)
     (buttons : List I64) (buttons_pressed : List I64) (buttons_released : List I64)
-    (px : F64) (py : F64) (dx : F64) (dy : F64) (wheel : F64) (inside : Bool) : Input :=
+    (px : F64) (py : F64) (dx : F64) (dy : F64) (wheel : F64) (inside : Bool) (touch : TouchAxes) : Input :=
     { held := held, pressed := pressed, released := released,
       buttons := buttons, buttons_pressed := buttons_pressed,
       buttons_released := buttons_released,
       pointer_x := px, pointer_y := py, delta_x := dx, delta_y := dy,
-      wheel := wheel, inside := inside
+      wheel := wheel, inside := inside, touch := touch
       : Input }
 
 /// Nothing held, pointer at the origin and outside the canvas.
 pub def input_empty : Input :=
     input_mk List.empty List.empty List.empty List.empty List.empty List.empty
-        0.0 0.0 0.0 0.0 0.0 false
+        0.0 0.0 0.0 0.0 0.0 false touch_axes_zero
 
 // ── Small set helpers (lists: a handful of keys at most) ────────────
 
@@ -187,13 +221,13 @@ def key_down (i : Input) (code : String) : Input :=
     if has_str i.held code then i
     else input_mk (List.cons code i.held) (add_str i.pressed code) i.released
         i.buttons i.buttons_pressed i.buttons_released
-        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside
+        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside i.touch
 
 def key_up (i : Input) (code : String) : Input :=
     if has_str i.held code
     then input_mk (del_str i.held code) i.pressed (add_str i.released code)
         i.buttons i.buttons_pressed i.buttons_released
-        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside
+        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside i.touch
     else i
 
 /// Move the pointer to `(x, y)`; the first move after entering does not
@@ -202,35 +236,35 @@ def moved (i : Input) (x : F64) (y : F64) : Input :=
     let dx : F64 := if i.inside then x - i.pointer_x else 0.0 in
     let dy : F64 := if i.inside then y - i.pointer_y else 0.0 in
     input_mk i.held i.pressed i.released i.buttons i.buttons_pressed i.buttons_released
-        x y (i.delta_x + dx) (i.delta_y + dy) i.wheel true
+        x y (i.delta_x + dx) (i.delta_y + dy) i.wheel true i.touch
 
 def button_down (i0 : Input) (b : I64) (x : F64) (y : F64) : Input :=
     let i : Input := moved i0 x y in
     if has_i64 i.buttons b then i
     else input_mk i.held i.pressed i.released
         (List.cons b i.buttons) (add_i64 i.buttons_pressed b) i.buttons_released
-        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside
+        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside i.touch
 
 def button_up (i0 : Input) (b : I64) (x : F64) (y : F64) : Input :=
     let i : Input := moved i0 x y in
     if has_i64 i.buttons b
     then input_mk i.held i.pressed i.released
         (del_i64 i.buttons b) i.buttons_pressed (add_i64 i.buttons_released b)
-        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside
+        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside i.touch
     else i
 
 def left (i : Input) : Input :=
     input_mk i.held i.pressed i.released i.buttons i.buttons_pressed i.buttons_released
-        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel false
+        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel false i.touch
 
 def scrolled (i : Input) (dy : F64) : Input :=
     input_mk i.held i.pressed i.released i.buttons i.buttons_pressed i.buttons_released
-        i.pointer_x i.pointer_y i.delta_x i.delta_y (i.wheel + dy) i.inside
+        i.pointer_x i.pointer_y i.delta_x i.delta_y (i.wheel + dy) i.inside i.touch
 
 def lost_focus (i : Input) : Input :=
     input_mk List.empty i.pressed (union_str i.released i.held)
         List.empty i.buttons_pressed (union_i64 i.buttons_released i.buttons)
-        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside
+        i.pointer_x i.pointer_y i.delta_x i.delta_y i.wheel i.inside touch_axes_zero
 
 /// Fold one event into the state.
 pub def input_apply (i : Input) (e : InputEvent) : Input :=
@@ -242,7 +276,9 @@ pub def input_apply (i : Input) (e : InputEvent) : Input :=
         InputEvent.pointer_up_ev b x y => button_up i b x y,
         InputEvent.pointer_leave_ev => left i,
         InputEvent.wheel_ev dy => scrolled i dy,
-        InputEvent.focus_lost_ev => lost_focus i
+        InputEvent.focus_lost_ev => lost_focus i,
+        InputEvent.stick_ev x y => stick_set i x y,
+        InputEvent.look_ev dx dy => looked i dx dy
     }
 
 /// Fold events in order.
@@ -257,7 +293,22 @@ pub def input_apply_all (i : Input) (es : List InputEvent) : Input :=
 /// held and where the pointer is.
 pub def input_end_frame (i : Input) : Input :=
     input_mk i.held List.empty List.empty i.buttons List.empty List.empty
-        i.pointer_x i.pointer_y 0.0 0.0 0.0 i.inside
+        i.pointer_x i.pointer_y 0.0 0.0 0.0 i.inside (look_cleared i.touch)
+
+def look_cleared (t : TouchAxes) : TouchAxes := { t with look_dx := 0.0, look_dy := 0.0 }
+
+def with_touch (i : Input) (t : TouchAxes) : Input := { i with touch := t }
+
+def stick_set (i : Input) (x : F64) (y : F64) : Input :=
+    with_touch i (touch_move i.touch x y)
+
+def touch_move (t : TouchAxes) (x : F64) (y : F64) : TouchAxes := { t with move_x := x, move_y := y }
+
+def touch_look (t : TouchAxes) (dx : F64) (dy : F64) : TouchAxes :=
+    { t with look_dx := t.look_dx + dx, look_dy := t.look_dy + dy }
+
+def looked (i : Input) (dx : F64) (dy : F64) : Input :=
+    with_touch i (touch_look i.touch dx dy)
 
 // ── Queries ─────────────────────────────────────────────────────────
 
@@ -425,3 +476,28 @@ def test_focus_lost_releases_everything : Bool :=
 def test_wheel_pixels_and_scroll_keys : Bool :=
     input_wheel_pixels 3.0 1 == 48.0 && input_wheel_pixels 10.0 0 == 10.0
         && input_is_scroll_key "Space" && Bool.not (input_is_scroll_key "KeyW")
+
+// ── Touch axes ──────────────────────────────────────────────────────
+
+/// The touch stick's x (-1..1, right positive).
+pub def input_stick_x (i : Input) : F64 := i.touch.move_x
+
+/// The touch stick's y (-1..1, forward NEGATIVE, like screen y).
+pub def input_stick_y (i : Input) : F64 := i.touch.move_y
+
+/// This frame's touch camera drag (CSS pixels).
+pub def input_look_dx (i : Input) : F64 := i.touch.look_dx
+
+pub def input_look_dy (i : Input) : F64 := i.touch.look_dy
+
+#[test]
+def test_stick_survives_key_events_and_clears_on_blur : Bool :=
+    let a : Input := input_apply_all input_empty [input_stick 0.5 (0.0 - 0.25), input_key_down "Space", input_key_up "Space"] in
+    let b : Input := input_apply a focus_lost_ev in
+    input_stick_x a == 0.5 && input_stick_y a == (0.0 - 0.25) && input_stick_x b == 0.0
+
+#[test]
+def test_look_accumulates_then_ends_with_the_frame : Bool :=
+    let a : Input := input_apply_all input_empty [input_look 3.0 1.0, input_look 2.0 0.0] in
+    let b : Input := input_end_frame a in
+    input_look_dx a == 5.0 && input_look_dy a == 1.0 && input_look_dx b == 0.0

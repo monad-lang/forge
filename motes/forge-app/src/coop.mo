@@ -334,7 +334,16 @@ pub struct CoopHooks {
     /// Forget the guest: the companion goes back to the follow AI.
     clear_guest : World -> World,
     /// This page's own input, as the intent a guest sends.
-    intent_of_input : World -> Input -> WireIntent
+    intent_of_input : World -> Input -> WireIntent,
+    /// The start screen's level list (empty: no level picker).
+    level_names : World -> List String,
+    /// Start level `i` (0-based) in `world`: what the start screen's level
+    /// picker and Play do.
+    select_level : World -> I64 -> World,
+    /// The current level as glTF text ("": the game cannot export).
+    export_level : World -> String,
+    /// Put a glTF level at campaign index `i`; the world and an error ("").
+    put_level : World -> I64 -> String -> Pair World String
 }
 
 pub instance Copy CoopHooks {
@@ -349,7 +358,23 @@ pub def coop_hooks
     (intent_of_input : World -> Input -> WireIntent) : CoopHooks :=
     { state_text := state_text, apply_state_text := apply_state_text,
       set_guest_intent := set_guest_intent, clear_guest := clear_guest,
-      intent_of_input := intent_of_input : CoopHooks }
+      intent_of_input := intent_of_input, level_names := (fn (_w : World) => List.empty),
+      select_level := (fn (w : World) (_i : I64) => w), export_level := (fn (_w : World) => ""),
+      put_level := (fn (w : World) (_i : I64) (_t : String) => Pair.pair w "this game loads no levels") : CoopHooks }
+
+/// `h` with the start screen's level list, how to start a level, and the
+/// level files' export and import.
+pub def coop_hooks_with_levels (h : CoopHooks) (names : World -> List String) (select : World -> I64 -> World)
+    (export : World -> String) (put : World -> I64 -> String -> Pair World String) : CoopHooks :=
+    { h with level_names := names, select_level := select, export_level := export, put_level := put }
+
+pub def coop_level_names (h : CoopHooks) (w : World) : List String := h.level_names w
+
+pub def coop_export_level (h : CoopHooks) (w : World) : String := h.export_level w
+
+pub def coop_put_level (h : CoopHooks) (w : World) (i : I64) (text : String) : Pair World String := h.put_level w i text
+
+pub def coop_select_level (h : CoopHooks) (w : World) (i : I64) : World := h.select_level w i
 
 /// No game hooks: a page that hosts nothing and is never a guest. The demo bin
 /// mounts with these.

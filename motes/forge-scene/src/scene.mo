@@ -24,7 +24,7 @@ use forge_core::ecs {
 }
 use forge_core::query {query_entities}
 use forge_math::{
-    Vec3, v3_one, v3_zero, Quat, quat_identity, Mat4, mat4_trs, mat4_mul,
+    Vec3, Vec4, v3_one, v3_zero, Quat, quat_identity, Mat4, mat4_trs, mat4_mul,
     mat4_translation
 }
 
@@ -235,6 +235,21 @@ def child_index (world : World) : ChildIndex :=
     let ix : ChildIndex := index_go world (all_transformed world) index_empty in
     { ix with roots := List.reverse ix.roots }
 
+def v4_same (a : Vec4) (b : Vec4) : Bool :=
+    a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w
+
+def mat4_same (a : Mat4) (b : Mat4) : Bool :=
+    v4_same a.cx b.cx && v4_same a.cy b.cy && v4_same a.cz b.cz && v4_same a.cw b.cw
+
+/// Is `e`'s stored global already `g`? Most of a level (platforms, a hero's
+/// parts relative to an unmoved root) does not move, and skipping the write
+/// keeps propagation from rewriting every transformed entity every frame.
+def global_unchanged (world : World) (e : Entity) (g : Mat4) : Bool :=
+    match entity_global world e {
+        Option.none => false,
+        Option.some old => mat4_same old g
+    }
+
 #[terminating]
 def prop_one (world : World) (ix : ChildIndex) (e : Entity) : World :=
     match entity_transform world e {
@@ -242,7 +257,8 @@ def prop_one (world : World) (ix : ChildIndex) (e : Entity) : World :=
         Option.some local =>
             let g : Mat4 := global_for world e local in
             let world1 : World :=
-                insert_component world e global_transform_name (Any.any (global_transform g)) in
+                if global_unchanged world e g then world
+                else insert_component world e global_transform_name (Any.any (global_transform g)) in
             prop_forest world1 ix (index_children ix e.id)
     }
 

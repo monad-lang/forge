@@ -656,25 +656,30 @@ def companion_intent (world : World) : Intent :=
         Option.none => world_follow_intent world
     }
 
-def step_mo (world : World) (e : Entity) : World :=
+def step_mo (sc : Scene) (world : World) (e : Entity) : World :=
     let dt : F64 := time_delta (world_time world) in
     let s0 : MoState := entity_mo world e in
     let carry : Vec3 := if s0.grounded then carried world e else v3_zero in
-    let st : MoStep := mo_step tune (collision_scene world) (Option.some e) s0
+    let st : MoStep := mo_step tune sc (Option.some e) s0
                              (v3_add (mo_position world e) carry) (intent_for world e) dt in
     let s1 : MoState := keep_momentum s0 st.state carry dt in
     let w1 : World := set_footing (set_mo (place_mo world e st.pos s1.facing) e s1) e (slide_ground st.slide) in
     juice w1 e s0 s1
 
 #[terminating]
-def step_all (world : World) (es : List Entity) : World :=
+def step_all (sc : Scene) (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
-        List.cons e rest => step_all (step_mo world e) rest
+        List.cons e rest => step_all sc (step_mo sc world e) rest
     }
 
-/// Advance every Mo (the player and the companion) one step.
-pub def mo_move (world : World) : World :=
-    step_all world (query_entities world [mo_name, transform_name] [])
+/// Advance every Mo (the player and the companion) one step against `sc`.
+/// One scene serves both: the heroes do not collide with each other
+/// (`mo_move_mask`), so one hero's move does not stale the other's scene.
+pub def mo_move_in (sc : Scene) (world : World) : World :=
+    step_all sc world (query_entities world [mo_name, transform_name] [])
+
+/// Advance every Mo one step (building the collision scene).
+pub def mo_move (world : World) : World := mo_move_in (collision_scene world) world
 
 pub def mo_system : WorldM Id Unit := WorldM.modify mo_move

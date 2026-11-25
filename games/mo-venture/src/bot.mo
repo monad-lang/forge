@@ -26,7 +26,7 @@ use lib::level {
     Level, Way, act_walk, act_dash, act_double, act_double_dash, act_wait, act_ride,
     act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy
 }
-use lib::mo {Intent, intent, intent_ext, intent_none, MoState, mo_hero}
+use lib::mo {Intent, intent, intent_ext, intent_none, MoState, mo_hero, mo_move_mask}
 use lib::hero {hero_xiaozhu, hero_xiaomao}
 
 /// Where the bot is on the route. `Copy`.
@@ -91,7 +91,7 @@ pub def toward (pos : Vec3) (p : Vec3) : Vec3 :=
 /// `feet`)? A ray from just above the feet, down by most of a step.
 pub def ground_ahead (sc : Scene) (pos : Vec3) (dir : Vec3) (feet : F64) : Bool :=
     let probe : Vec3 := v3_add pos (v3_scale dir 0.6) in
-    match raycast sc (ray (vec3 probe.x (feet + 0.3) probe.z) (vec3 0.0 (0.0 - 1.0) 0.0)) 0.9 layer_all {
+    match raycast sc (ray (vec3 probe.x (feet + 0.3) probe.z) (vec3 0.0 (0.0 - 1.0) 0.0)) 0.9 mo_move_mask {
         Option.some _ => true,
         Option.none => false
     }
@@ -99,7 +99,7 @@ pub def ground_ahead (sc : Scene) (pos : Vec3) (dir : Vec3) (feet : F64) : Bool 
 /// Is there ground just under the platform-top point `p`? (A moving
 /// platform is at this end of its path.)
 pub def ground_at (sc : Scene) (p : Vec3) : Bool :=
-    match raycast sc (ray (vec3 p.x (p.y + 0.5) p.z) (vec3 0.0 (0.0 - 1.0) 0.0)) 1.0 layer_all {
+    match raycast sc (ray (vec3 p.x (p.y + 0.5) p.z) (vec3 0.0 (0.0 - 1.0) 0.0)) 1.0 mo_move_mask {
         Option.some _ => true,
         Option.none => false
     }
@@ -108,7 +108,7 @@ pub def ground_at (sc : Scene) (p : Vec3) : Bool :=
 /// slam route action jumps into.
 pub def wall_ahead (sc : Scene) (pos : Vec3) (dir : Vec3) (feet : F64) : Bool :=
     let chest : Vec3 := vec3 pos.x (feet + 1.0) pos.z in
-    match raycast sc (ray chest dir) 1.4 layer_all {
+    match raycast sc (ray chest dir) 1.4 mo_move_mask {
         Option.none => false,
         Option.some h0 =>
             let h : Hit := h0 in

@@ -75,3 +75,8 @@ workspace = true
 
 [dependencies.atproto_web]
 workspace = true
+
+# The page's level export encodes with forge-gltf's loop-based base64 (std's
+# recursive one overflows the wasm stack on a whole level).
+[dependencies.forge_gltf]
+workspace = true

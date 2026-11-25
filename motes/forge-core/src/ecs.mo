@@ -640,7 +640,7 @@ pub def world_entity_count (w : World) : I64 :=
 /// Number of distinct component sets seen by this world.
 pub def world_archetype_count (w : World) : I64 := List.length w.storage.archetypes
 
-/// The freed entity slots, oldest first.
+/// The freed entity slots, most recently freed first.
 pub def world_free_ids (w : World) : List Freed := w.storage.free_ids
 
 /// Whether the world has interned `name` (and so may hold values for it).
@@ -877,9 +877,23 @@ pub def entity_pairs (world : World) (e : Entity) : List (Pair ComponentId Any) 
 pub def components_of (world : World) (e : Entity) : List ComponentId :=
     ids_of_pairs (entity_pairs world e)
 
-/// One component's value on an entity, if it has that component.
+/// One component's value on an entity, if it has that component. Reads the
+/// one column directly: building the whole row (`entity_pairs`) costs a
+/// `List.get` per column, and this is the hottest read in the engine.
 pub def get_component (world : World) (e : Entity) (c : ComponentId) : Option Any :=
-    row_value (entity_pairs world e) c
+    match Map.lookup e.id world.storage.entity_location {
+        Option.none => Option.none,
+        Option.some loc =>
+            let l : Loc := loc in
+            match archetype_at world l.archetype {
+                Option.none => Option.none,
+                Option.some a =>
+                    match archetype_column a c {
+                        Option.none => Option.none,
+                        Option.some col => column_get col l.row
+                    }
+            }
+    }
 
 /// The value of a component identified by name, if any.
 pub def get_component_named (world : World) (e : Entity) (name : String) : Option Any :=
@@ -890,7 +904,17 @@ pub def get_component_named (world : World) (e : Entity) (name : String) : Optio
 
 /// Whether an entity carries the component with this id.
 pub def has_component (world : World) (e : Entity) (c : ComponentId) : Bool :=
-    has_id (components_of world e) c
+    match archetype_of world e {
+        Option.none => false,
+        Option.some a => has_id a.ids c
+    }
+
+/// Whether an entity carries the component named `name`.
+pub def has_component_named (world : World) (e : Entity) (name : String) : Bool :=
+    match lookup_component world.storage.registry name {
+        Option.none => false,
+        Option.some c => has_component world e c
+    }
 
 /// Intern `names` to ids, skipping any this world has never seen (such a
 /// component cannot exist, so it can never match a query).
@@ -926,6 +950,9 @@ pub def relocate
     (pairs : List (Pair ComponentId Any))
     : ComponentStorage :=
     let old_a : Archetype := storage_archetype_at storage arch_i in
+    // Keep the stored handle (its generation): re-appending `entity_new eid
+    // 0` used to reset every relocated entity's generation to 0.
+    let kept : Entity := archetype_entity_at old_a row in
     let removed : RemoveResult := archetype_swap_remove old_a row in
     let storage1 : ComponentStorage := storage_put_archetype storage arch_i removed.arch in
     let storage2 : ComponentStorage :=
@@ -941,14 +968,25 @@ pub def relocate
     let located : Located := storage_archetype_for storage2 (Clone.clone sids) in
     let target : Archetype := storage_archetype_at located.storage located.index in
     let updated : Archetype :=
-        archetype_append_row target (values_for_ids pairs (Clone.clone sids)) (entity_new eid 0u64) in
+        archetype_append_row target (values_for_ids pairs (Clone.clone sids)) { id := eid, generation := kept.generation : Entity } in
     storage_set_location
         (storage_put_archetype located.storage located.index updated)
         eid
         (loc_new located.index (archetype_rows target))
 
-/// Add or overwrite the component named `name` on `e`.
+/// Add or overwrite the component named `name` on `e`. Overwriting a
+/// component the entity already has writes its column in place
+/// (`set_component`); only a NEW component moves the entity to another
+/// archetype. (Every write used to relocate, which copied each column of the
+/// archetype several times and reordered its rows.)
 pub def insert_component (world : World) (e : Entity) (name : String) (v : Any) : World :=
+    if has_component_named world e name
+    then set_world (set_component world e name v)
+    else insert_relocating world e name v
+
+def set_world (r : SetResult) : World := r.world
+
+def insert_relocating (world : World) (e : Entity) (name : String) (v : Any) : World :=
     match Map.lookup e.id world.storage.entity_location {
         Option.none => world,
         Option.some loc =>
@@ -1042,6 +1080,8 @@ pub def set_component (world : World) (e : Entity) (name : String) (v : Any) : S
 
 // ── Despawn ─────────────────────────────────────────────────────────
 
+/// Despawn `e`. A stale handle (an older generation of a reused id) is a
+/// no-op, so it cannot delete the entity that now holds that id.
 pub def despawn (world : World) (e : Entity) : World :=
     match Map.lookup e.id world.storage.entity_location {
         Option.none => world,
@@ -1049,21 +1089,26 @@ pub def despawn (world : World) (e : Entity) : World :=
             let l : Loc := loc in
             let storage : ComponentStorage := world.storage in
             let a : Archetype := storage_archetype_at storage l.archetype in
-            let removed : RemoveResult := archetype_swap_remove a l.row in
-            let storage1 : ComponentStorage := storage_put_archetype storage l.archetype removed.arch in
-            let storage2 : ComponentStorage :=
-                match removed.moved {
-                    Option.none => storage1,
-                    Option.some mv =>
-                        let m : Moved := mv in
-                        storage_set_location storage1 m.entity.id (loc_new l.archetype m.row)
-                } in
-            let freed : Freed := { id := e.id, generation := U64.add e.generation 1u64 : Freed } in
-            let storage3 : ComponentStorage :=
-                { storage2 with entity_location := Map.delete e.id storage2.entity_location,
-                                free_ids := List.append storage2.free_ids [freed] } in
-            { storage := storage3 : World }
+            let held : Entity := archetype_entity_at a l.row in
+            if U64.beq held.generation e.generation then despawn_at storage a l e else world
     }
+
+def despawn_at (storage : ComponentStorage) (a : Archetype) (l : Loc) (e : Entity) : World :=
+    let removed : RemoveResult := archetype_swap_remove a l.row in
+    let storage1 : ComponentStorage := storage_put_archetype storage l.archetype removed.arch in
+    let storage2 : ComponentStorage :=
+        match removed.moved {
+            Option.none => storage1,
+            Option.some mv =>
+                let m : Moved := mv in
+                storage_set_location storage1 m.entity.id (loc_new l.archetype m.row)
+        } in
+    let freed : Freed := { id := e.id, generation := U64.add e.generation 1u64 : Freed } in
+    let storage3 : ComponentStorage :=
+        { storage2 with entity_location := Map.delete e.id storage2.entity_location,
+                        free_ids := List.cons freed storage2.free_ids,
+                        last_changed := Map.delete e.id storage2.last_changed } in
+    { storage := storage3 : World }
 
 // ── Change detection ────────────────────────────────────────────────
 

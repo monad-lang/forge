@@ -214,9 +214,12 @@ pub def app_frame_input (a : App) (world : World) (input : Input) (dt : F64) : F
 /// frame. The web host passes the published `CameraRig` at the canvas size.
 pub def app_frame_viewed (a : App) (world : World) (input : Input) (dt : F64)
     (view : World -> Camera) : Frame :=
+    // One propagation, after the systems: the incoming world is the previous
+    // frame's `after`, whose globals are already current (a level spawned
+    // mid-frame is propagated here before it is drawn).
     let after : World :=
         propagate_transforms
-            (run_frame (propagate_transforms (world_set_input world input)) a.schedule a.fixed_delta dt) in
+            (run_frame (world_set_input world input) a.schedule a.fixed_delta dt) in
     { world := after, commands := extract after (view after) a.clear : Frame }
 
 /// Resolve a frame against the app's assets: what a drawing backend executes.

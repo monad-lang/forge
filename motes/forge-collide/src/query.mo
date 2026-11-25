@@ -75,13 +75,19 @@ def nobody : Entity := entity_new 0u64 0u64
 
 // ── Rays ────────────────────────────────────────────────────────────
 
+/// `1/d`, but a huge finite number for `d == 0`: an axis-aligned ray (every
+/// ground probe is exactly vertical) would otherwise give `inf`, and `0 * inf`
+/// is NaN when the ray starts exactly on a face plane.
+def safe_inv (d : F64) : F64 :=
+    if d == 0.0 then 1000000000000000000000000000000.0 else 1.0 / d
+
 /// Ray against a box in its own frame: slab test, with the entering face.
 def ray_box (r : Ray) (h : Vec3) (x : Pose) : Option (Pair F64 Vec3) :=
     let o : Vec3 := pose_inv_point x r.origin in
     let d : Vec3 := pose_inv_dir x r.direction in
-    let ix : F64 := 1.0 / d.x in
-    let iy : F64 := 1.0 / d.y in
-    let iz : F64 := 1.0 / d.z in
+    let ix : F64 := safe_inv d.x in
+    let iy : F64 := safe_inv d.y in
+    let iz : F64 := safe_inv d.z in
     let t1x : F64 := ((0.0 - h.x) - o.x) * ix in
     let t2x : F64 := (h.x - o.x) * ix in
     let t1y : F64 := ((0.0 - h.y) - o.y) * iy in
@@ -154,22 +160,36 @@ def ray_entry (r : Ray) (max_t : F64) (e : Entry) : Option Hit :=
     }
 
 #[terminating]
-def raycast_go (r : Ray) (max_t : F64) (mask : I64) (es : List Entry) (best : Option Hit) : Option Hit :=
+def raycast_go (r : Ray) (max_t : F64) (mask : I64) (b : AABB) (es : List Entry) (best : Option Hit) : Option Hit :=
     match es {
         List.empty => best,
         List.cons e rest =>
             if Bool.not (mask_accepts mask e.collider) || e.collider.is_trigger
-            then raycast_go r max_t mask rest best
-            else raycast_go r max_t mask rest (nearest best (ray_entry r max_t e))
+                || Bool.not (entry_is_plane e || aabb_intersects_aabb b e.bounds)
+            then raycast_go r max_t mask b rest best
+            else raycast_go r max_t mask b rest (nearest best (ray_entry r max_t e))
     }
+
+/// The box the segment `origin .. origin + dir * max_t` sweeps: a collider
+/// whose bounds miss it cannot be hit, and the check costs no division and no
+/// GJK march.
+def ray_bounds (r : Ray) (max_t : F64) : AABB :=
+    let a : Vec3 := r.origin in
+    let z : Vec3 := ray_at r max_t in
+    aabb (vec3 (f64_min a.x z.x) (f64_min a.y z.y) (f64_min a.z z.z))
+         (vec3 (f64_max a.x z.x) (f64_max a.y z.y) (f64_max a.z z.z))
 
 /// The nearest solid (non-trigger) collider along `r` (its direction is
 /// normalized here) within `max_t`, among colliders whose layer `mask` meets.
 pub def raycast (s : Scene) (r0 : Ray) (max_t : F64) (mask : I64) : Option Hit :=
     let r : Ray := ray r0.origin (v3_normalize r0.direction) in
-    raycast_go r max_t mask (scene_entries s) Option.none
+    raycast_go r max_t mask (ray_bounds r max_t) (scene_entries s) Option.none
 
 // ── Overlap ─────────────────────────────────────────────────────────
+
+def touches (shape : Shape) (x : Pose) (e : Entry) : Bool :=
+    let p : Proximity := proximity shape x e.collider.shape e.pose in
+    p.distance <= 0.0
 
 #[terminating]
 def overlap_go (shape : Shape) (x : Pose) (b : AABB) (mask : I64) (skip : Skip)
@@ -179,8 +199,8 @@ def overlap_go (shape : Shape) (x : Pose) (b : AABB) (mask : I64) (skip : Skip)
         List.cons e rest =>
             let candidate : Bool := mask_accepts mask e.collider && Bool.not (excluded skip e.entity)
                 && (entry_is_plane e || aabb_intersects_aabb b e.bounds) in
-            let p : Proximity := proximity shape x e.collider.shape e.pose in
-            if candidate && p.distance <= 0.0
+            // The cheap filters first: `proximity` is a full GJK.
+            if candidate && touches shape x e
             then overlap_go shape x b mask skip rest (List.cons e.entity acc)
             else overlap_go shape x b mask skip rest acc
     }

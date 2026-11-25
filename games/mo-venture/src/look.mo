@@ -22,7 +22,7 @@ use forge_animate {
 }
 use forge_render {
     Color, color_rgb, Assets, assets_empty, MeshAdded, MaterialAdded, assets_add_mesh, assets_add_material,
-    mesh_cube, mesh_sphere, mesh_cylinder, material_flat, material_unlit, MeshHandle, MaterialHandle, MeshComponent,
+    mesh_cube, mesh_sphere, mesh_cylinder, material_flat, material_unlit, material_with_specular, MeshHandle, MaterialHandle, MeshComponent,
     mesh_component, set_mesh
 }
 use forge_collide {
@@ -83,8 +83,13 @@ pub def loaded_assets (l : Loaded) : Assets := l.assets
 
 pub def loaded_looks (l : Loaded) : Looks := l.looks
 
+/// A matte-ish surface with a soft sun highlight.
 def mat (a : Assets) (r : F64) (g : F64) (b : F64) : MaterialAdded :=
-    assets_add_material a (material_flat (color_rgb r g b))
+    assets_add_material a (material_with_specular (material_flat (color_rgb r g b)) 0.18 20.0)
+
+/// A polished surface (gold, sparks, eyes): a small, bright highlight.
+def shiny (a : Assets) (r : F64) (g : F64) (b : F64) : MaterialAdded :=
+    assets_add_material a (material_with_specular (material_flat (color_rgb r g b)) 0.7 56.0)
 
 pub def load : Loaded :=
     let cube : MeshAdded := assets_add_mesh assets_empty (mesh_cube 0.5) in
@@ -93,15 +98,15 @@ pub def load : Loaded :=
     let grass : MaterialAdded := mat cyl.assets 0.36 0.74 0.32 in
     let stone : MaterialAdded := mat grass.assets 0.62 0.63 0.68 in
     let wood : MaterialAdded := mat stone.assets 0.72 0.52 0.32 in
-    let gold : MaterialAdded := mat wood.assets 0.95 0.78 0.26 in
+    let gold : MaterialAdded := shiny wood.assets 0.95 0.78 0.26 in
     let pink : MaterialAdded := mat gold.assets 1.0 0.68 0.75 in
     let snout : MaterialAdded := mat pink.assets 0.93 0.5 0.6 in
     let ginger : MaterialAdded := mat snout.assets 1.0 0.6 0.22 in
     let ginger_dark : MaterialAdded := mat ginger.assets 0.78 0.38 0.12 in
     let green : MaterialAdded := mat ginger_dark.assets 0.35 0.85 0.35 in
     let white : MaterialAdded := mat green.assets 0.97 0.97 0.97 in
-    let dark : MaterialAdded := mat white.assets 0.14 0.15 0.2 in
-    let spark : MaterialAdded := mat dark.assets 1.0 0.92 0.35 in
+    let dark : MaterialAdded := shiny white.assets 0.14 0.15 0.2 in
+    let spark : MaterialAdded := shiny dark.assets 1.0 0.92 0.35 in
     let flag_off : MaterialAdded := mat spark.assets 0.85 0.25 0.25 in
     let flag_on : MaterialAdded := mat flag_off.assets 0.25 0.9 0.4 in
     let beacon : MaterialAdded := assets_add_material flag_on.assets (material_unlit (color_rgb 0.45 0.95 1.0)) in

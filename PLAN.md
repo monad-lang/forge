@@ -1087,6 +1087,71 @@ Each engine phase lands with the game features that need it.
   - **Still ahead:** enemies, a run cycle. Two real browsers over
     `scripts/serve-online.sh` remains a manual check (see README).
 
+- **v5: mobile, speed, shading, glTF levels and a start screen (2026-11-25).**
+  - **Speed.** The mo-venture smoke (Node, stub GL) went from 193–257
+    ms/frame to 61–62 ms/frame (about 3.5x). Its peak is 75 MiB (was 57.6):
+    the run now also parses two shipped glTF levels; parsing all six in
+    one tick at mount reached 247 MiB, so a level file is fetched only when
+    its level is picked. The fixes, in order of effect:
+    - `insert_component` writes IN PLACE when the entity already has the
+      component (`set_component`); only a new component relocates. Every
+      write used to swap-remove and re-append the row, copying each column
+      of the archetype several times.
+    - `get_component_named` reads the one column instead of rebuilding the
+      entity's whole row.
+    - transforms propagate once per frame (after the schedule), and a global
+      that did not change is not rewritten.
+    - the collision scene is built three times per frame, not 5–6:
+      `mo.think` (intent + control) shares one, `mo.move` (both heroes'
+      moves + the rules) one built after the animators, and the leash (which
+      runs after crates may break) its own. Scenes are passed as arguments.
+      A first version cached the scene in a resource entity; merely having
+      that extra entity changed two bot playthroughs (a missed spark, missed
+      checkpoints), which points at a latent entity-handle/id dependency
+      somewhere in the game that is still to be found.
+    - `overlap` filters by mask and box BEFORE the GJK test; `raycast` skips
+      colliders whose box misses the ray's segment.
+    - HUD entries, the campaign and the guest intent are written only when
+      they change.
+    - the web pacer (`forge_app::pace`) steps at most ~60 times a second: a
+      120 Hz phone steps every other display frame (and draws nothing in
+      between) instead of doing twice the work.
+  - **Fixes.** Relocated entities kept generation 0 (`relocate` re-appended
+    `entity_new eid 0`), so handles from `spawn` and from queries disagreed
+    and a stale handle could despawn a newer entity; now generations are
+    kept and `despawn` checks them. `free_ids` was an O(n) append per
+    despawn. A level change kept the follower's old slot and intent. The
+    bot's and the follower's ground/wall probes hit the heroes' own capsules
+    (`layer_all`; now `mo_move_mask`). `ray_box` divided by an exactly-zero
+    direction (every vertical probe), which is NaN for a ray starting on a
+    face. The step's dt is clamped to 0.1 s (was 0.25).
+  - **Shading.** `LightEnv` on `Light`: a hemisphere ambient (sky and
+    ground tints), distance fog, and a Blinn-Phong highlight per material
+    (`material_with_specular`). Normals are turned by the model's
+    inverse-transpose (computed in the vertex shader from the column
+    lengths), so scaled hero parts light correctly. The shadow box is
+    FITTED to each level once (`light_fit_bounds`), so every platform is
+    shadowed, not just the 44 units around Mo. Each level has a `LevelSky`
+    (noon, pale, dusk, golden, green, warm). Phones get a 1024² shadow map
+    (`webgl_set_shadow_cap`); the map is remade when its size changes.
+  - **Mobile.** A floating analog stick (`forge_app::stick`: centred where
+    the thumb lands, 0.25/0.15 hysteresis, a `t^1.5` curve; `Input` carries
+    it as `TouchAxes`), a RUN toggle (the latched `TouchRun` key), a
+    one-finger camera drag on the canvas, a ☰ menu, `dvh` and safe-area
+    insets, narrow-screen and short-landscape layouts, keys released on
+    `visibilitychange`/`pagehide`, no keys reaching the game while a text
+    field has focus, and the ability button finally has a position.
+  - **Start screen.** Sign-in (`/api/me`, `/api/providers`, the provider's
+    start path; "offline" without a broker), the level list (from the
+    campaign), Play, Host this level / Join, and *Load a level (.gltf)*.
+  - **glTF** (`motes/forge-gltf`, 16 tests): its own exact-number JSON
+    reader (`jv`), an arithmetic binary32 codec, a builder and a reader for
+    static meshes, materials and node trees with embedded buffers, and
+    `world_to_gltf` for any forge world. `level_gltf.mo` maps a level to a
+    scene with game data in `extras` and back; a foreign scene of meshes
+    imports as platforms. The six levels ship as `web/levels/*.gltf`,
+    generated and checked by `games/mo-venture-assets`.
+
 ### Phase 12 (planned): advanced physics — planets, radial gravity, escape
 
 The requested shape: Mo can land on **spherical planets with inward
@@ -1287,7 +1352,9 @@ keep the physics state out of monad stacks and pass worlds explicitly).
 ## What is deferred
 
 - **Physics (P11)**: now planned as Phases 10 (collision) and 12 (physics).
-- **Skeletal animation (11b)**: skinning, bone weights, glTF import; after Phase 11.
+- **Skeletal animation (11b)**: skinning, bone weights, glTF skins and
+  animations; after Phase 11. (Static glTF import/export is done:
+  `motes/forge-gltf`.)
 - **Audio (P10)**: native audio backend — deferred.
 - **Networking (P12)**: UDP transport + rollback — deferred.
 - **UI (P9)**: retained-mode tree + flexbox — deferred (depends on rendering).
@@ -1334,6 +1401,9 @@ Recorded in full, with repros and the workarounds above, in
 | G21 | `#[derive]` with no argument list is not rejected as a bad attribute: it silently produces no instance, and the first *use* of the type in a `do` block then reports "expected '('" at that use. Verified on `nightly-2026-11-22-aaf39e36` | always spell the list (`#[derive Copy Clone]` plus the `use std::derive` macros), or write the identity instance by hand |
 | G22 | `#[derive Copy]` fails on any struct with a *generic* field: `cannot derive Copy for a generic type`. `#[derive Copy Clone]` on a struct holding a `String` is fine, so the failure is about the derive's own codegen, not the field | forge-online's `relay.mo` writes `pub instance Copy Id` by hand |
 | G23 | a `struct` whose name shadows a prelude/`init` type (`pub struct Id { raw : String }`) type-checks, then fails to ELABORATE at the first field access on a `<-`-bound value: `let id <- ConnId.next r; relay_register r (id.raw) conn` reports "cannot resolve `{ .. }`: the matched value's type isn't known here". `monad check` passes; only `monad test` (or a build) reaches elaboration. Same family as G17, one layer down: there the *constructor* became ambiguous, here the *field* loses its type. Verified on `nightly-2026-11-22-aaf39e36` | renamed to `ConnId` and read it through a getter (`ConnId.raw_of`), with the value passed as a typed parameter |
+| G24 | the `json` mote's reader silently truncates decimals: `Json.parse "[1.5, 2.25]"` then `Json.to_string` gives `[1,2]`, with no error (its `number_from_parts` builds an `int`; the `float` variant is never produced). Verified on the `aaf39e36` pin with a throwaway test in `motes/forge-online` | `forge-gltf` reads JSON itself (`lib::jv`): number lexemes go through std's `Parse.f64`; forge-online keeps its integer-only wire |
+| G25 | a name clash between a NEW type and an existing one in another mote (`forge_gltf.jv::Step` vs `forge_schedule.system::Step`) passes `monad check` and native tests, then breaks the wasm build's whole-program elaboration in an UNRELATED module: `forge_schedule.schedule::time_advance: cannot resolve { .. }`. Same family as G19; the error names neither clashing declaration. Verified with `scripts/web-build.sh mo-venture` on the `aaf39e36` pin | renamed to `JvStep` (and `forge-render`'s `Span` to `LightSpan`, which clashes with `fmt`'s) |
+| G26 | the wasm build accepts affine misuse the native check rejects: `web.mo` with a match-bound `r` used twice, a `msg : WebMsg` captured by two handlers, etc. built to a working `app.wasm`, while `monad test motes/forge-app` (which type-checks `web.mo`) reported "used 2 times but is affine". Verified on the `aaf39e36` pin | run the forge-app native tests (with the lock copies) after editing `web.mo`, not only the web build |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge has not yet dropped those workarounds; that's the next cleanup. G4 now makes an unresolved `use` an error.
 

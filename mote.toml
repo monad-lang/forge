@@ -32,6 +32,12 @@ path = "motes/forge-collide"
 [workspace.dependencies.forge_animate]
 path = "motes/forge-animate"
 
+[workspace.dependencies.forge_gltf]
+path = "motes/forge-gltf"
+
+[workspace.dependencies.mo_venture]
+path = "games/mo-venture"
+
 # The WebGL backend. Web-only (`targets = ["web"]`); reached by a game
 # through `forge_app::web`, never by the native-tested library.
 [workspace.dependencies.forge_webgl]

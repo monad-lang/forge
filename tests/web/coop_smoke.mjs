@@ -81,6 +81,14 @@ globalThis.WebSocket = FakeSocket;
 // page's only fetch is the ticket.
 const encoder = new TextEncoder();
 globalThis.fetch = async (url) => {
+  // The start screen also asks who is signed in and loads the shipped level
+  // files; this harness answers both "not here" (404), which leaves the
+  // page offline with its built-in levels.
+  if (String(url).endsWith('/api/me') || /\/levels\/\d+\.gltf$/.test(String(url))) {
+    const nf = encoder.encode('{"error":"not_found"}');
+    return { ok: false, status: 404, headers: { forEach: () => {} },
+             arrayBuffer: async () => nf.buffer.slice(nf.byteOffset, nf.byteOffset + nf.byteLength) };
+  }
   if (!String(url).endsWith('/api/ws-ticket')) fail(`unexpected fetch: ${url}`);
   broker.tickets += 1;
   const body = encoder.encode(
@@ -190,7 +198,8 @@ oakTick = () => instance.exports.oak_tick();
 host.start_ticks(instance);
 framesTick(2);
 
-// 1. Solo: the panel offers Host, and no socket exists.
+// 1. Solo, on the start screen: its co-op block offers Host, and no socket
+//    exists. Host starts the chosen level and opens the session.
 if (hidden('coop')) fail('the co-op panel is not on the page');
 if (!byId('coop-host')) fail('the solo panel has no Host button');
 if (broker.sockets.length !== 0) fail(`a solo page opened ${broker.sockets.length} socket(s)`);

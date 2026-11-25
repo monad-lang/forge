@@ -17,6 +17,7 @@
 // Every system reads the current level from it.
 
 use std::derive {}
+
 use init::copy {Copy}
 use init::id {Id}
 use forge_core::ecs {World, Entity, Spawned, spawn, insert_component, get_component_named}
@@ -25,8 +26,12 @@ use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math {Vec3, vec3, v3_add, v3_scale, Quat, quat_mul, quat_from_axis_angle, f64_wrap_angle}
 use forge_scene {Transform, transform_new, transform_name, entity_transform}
 use forge_schedule {update_s, world_time, time_elapsed}
-use forge_render {color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light}
-use forge_collide {collision_scene, Scene}
+use forge_render {
+    color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
+    light_with_env, env_new, light_fit_bounds
+}
+use forge_collide {Scene, collision_scene}
+use lib::level_gltf {level_to_gltf, level_of_gltf}
 use forge_animate {animate_step, tween_step}
 use forge_app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world, app_set_clear_color, app_set_light,
@@ -34,23 +39,26 @@ use forge_app {
     world_orbit_follow, world_input, app_initial_world, Input, input_key_pressed, hud_set,
     orbit_forward, orbit_right
 }
-use lib::level {Level, skyway, level_name, level_start, level_kill_y}
+use lib::level {
+    Level, skyway, level_name, level_start, level_kill_y, LevelSky, level_sky, level_bounds,
+    sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far
+}
 use lib::levels {all_levels}
 use lib::hero {hero_xiaozhu, hero_next, hero_name}
 use lib::look {
     Looks, Loaded, load, level_world, spawn_level_as, clear_level, Spin, spin_name, sun_name
 }
 use lib::mo {
-    world_set_intent, world_intent, find_mo, find_companion, mo_position, entity_mo, mo_move, carriers_step,
-    mo_swap, mo_hero, mo_facing, world_set_follow_intent, intent_swapped, Intent, MoState
+    world_set_intent, world_intent, find_mo, find_companion, mo_position, entity_mo, mo_move, mo_move_in, carriers_step,
+    mo_swap, mo_hero, mo_facing, world_set_follow_intent, intent_swapped, intent_none, Intent, MoState
 }
 use lib::rules {
-    rules_step, GameState, world_game_opt, game_falls, game_won, game_message_age, world_clear_game
+    rules_step, rules_step_in, GameState, world_game_opt, game_falls, game_won, game_message_age, world_clear_game
 }
 use lib::bot {Bot, Thought, world_bot, world_set_bot, bot_think, bot_toggle, bot_on, bot_is_on, bot_resync, bot_restart}
 use lib::controls {keys_intent, autopilot_pressed}
 use lib::companion {
-    Follow, follow_seed, follow_step, follow_intent, world_follow_opt, world_set_follow, leash_step
+    Follow, follow_seed, follow_step, follow_intent, world_follow_opt, world_set_follow, world_clear_follow, leash_step
 }
 use lib::tune {tune}
 
@@ -137,7 +145,10 @@ pub def world_level_index (world : World) : I64 :=
 def goto (world : World) (c : Campaign) (i : I64) : World :=
     let w1 : World := spawn_level_as c.looks c.hero (world_clear_game (clear_level world)) (level_of c i) in
     let w2 : World := world_set_campaign w1 { levels := c.levels, index := i, looks := c.looks, hero := c.hero : Campaign } in
-    world_set_bot w2 (bot_restart (world_bot w2))
+    // The follower's slot and intent belong to the old level.
+    let w3 : World := world_set_follow_intent (world_clear_follow w2) intent_none in
+    let w4 : World := world_set_light w3 (sun_for (level_of c i)) in
+    world_set_bot w4 (bot_restart (world_bot w4))
 
 /// Record `h` as the controlled hero (the HUD and level changes read it).
 def set_campaign_hero (world : World) (h : I64) : World :=
@@ -158,7 +169,9 @@ pub def camera_basis (world : World) : Pair Vec3 Vec3 :=
 /// `C` swaps which Mo the player controls; either way, the other one
 /// follows. The companion's intent for this frame is computed here, from the
 /// player's post-swap position and the camera's basis.
-pub def control_step (world : World) : World :=
+pub def control_step (world : World) : World := control_step_in (collision_scene world) world
+
+def control_step_in (sc : Scene) (world : World) : World :=
     let i : Intent := world_intent world in
     let w1 : World := if intent_swapped i then mo_swap world else world in
     let w2 : World :=
@@ -171,20 +184,19 @@ pub def control_step (world : World) : World :=
             let p : Entity := p0 in
             match find_companion w2 {
                 Option.none => w2,
-                Option.some c0 => follow_for w2 p c0
+                Option.some c0 => follow_for sc w2 p c0
             },
         Option.none => w2
     }
 
 /// Compute the companion's slot and intent for this frame, and remember the
 /// slot (the `mo.follow` resource is what makes the walk latch).
-def follow_for (world : World) (p : Entity) (c : Entity) : World :=
+def follow_for (sc : Scene) (world : World) (p : Entity) (c : Entity) : World :=
     let basis : Pair Vec3 Vec3 := camera_basis world in
     match basis {
         Pair.pair cam_f0 cam_r0 =>
             let cam_f : Vec3 := cam_f0 in
             let cam_r : Vec3 := cam_r0 in
-            let sc : Scene := collision_scene world in
             let pos : Vec3 := mo_position world c in
             let pp : Vec3 := mo_position world p in
             let s : MoState := entity_mo world c in
@@ -232,6 +244,53 @@ def campaign_with (world : World) (c : Campaign) : World :=
     else if age >= 0.0 && next_ok && (enter || (bot && age > 2.5)) then goto world c (c.index + 1)
     else world
 
+/// Start level `i` (0-based), as the start screen's picker does; an index
+/// outside the campaign leaves the world alone.
+pub def select_level (world : World) (i : I64) : World :=
+    match world_campaign_opt world {
+        Option.some c0 =>
+            let c : Campaign := c0 in
+            if i >= 0 && i < campaign_count c then goto world c i else world,
+        Option.none => world
+    }
+
+/// The current level as a `.gltf` document (the page's "Export level").
+pub def export_level (world : World) : String := level_to_gltf (world_level world)
+
+#[terminating]
+def put_at (ls : List Level) (i : I64) (lv : Level) (n : I64) : List Level :=
+    match ls {
+        List.empty => [lv],
+        List.cons h rest => if n == i then List.cons lv rest else List.cons h (put_at rest i lv (n + 1))
+    }
+
+/// Put a level read from `.gltf` text into the campaign at index `i`
+/// (replacing it; an index past the end appends). The page uses it for the
+/// shipped level files and for a level the player loads. The answer is the
+/// world and an error message ("" when it worked). The level being played
+/// keeps running; the new data is used from the next `goto`.
+pub def put_level (world : World) (i : I64) (text : String) : Pair World String :=
+    match level_of_gltf text {
+        Result.err e => Pair.pair world e,
+        Result.ok lv =>
+            match world_campaign_opt world {
+                Option.none => Pair.pair world "no campaign",
+                Option.some c0 =>
+                    let c : Campaign := c0 in
+                    Pair.pair (world_set_campaign world { c with levels := put_at c.levels i lv 0 }) ""
+            }
+    }
+
+/// The campaign's level names, in order (the start screen's list).
+pub def level_names (levels : List Level) : List String := List.map (fn (l : Level) => level_name l) levels
+
+/// The names of the levels the world's campaign holds now.
+pub def world_level_names (world : World) : List String :=
+    match world_campaign_opt world {
+        Option.some c0 => let c : Campaign := c0 in level_names c.levels,
+        Option.none => List.empty
+    }
+
 /// Level keys (1-4), Backspace to restart, Enter (or the autopilot, after a pause)
 /// to go on after the goal, C to switch hero.
 pub def campaign_step (world : World) : World :=
@@ -269,10 +328,25 @@ pub def view_orbit (world : World) : Orbit :=
         Option.none => camera_at (world_level world)
     }
 
+/// The page's sky colour: the clear colour, and the colour fog fades to.
+pub def sky_rgb : Vec3 := vec3 0.5 0.74 0.95
+
 /// The sun: warm, high and ahead of the course, shadows in a 44-unit box
-/// around Mo.
+/// around Mo. (`sun_for` is what a level is actually lit by.)
 pub def mo_sun : Light :=
     light_with_shadows (light_sun (vec3 (0.0 - 0.35) 0.95 (0.0 - 0.55)) (vec3 1.0 0.96 0.88) 0.62 0.42) 22.0 70.0 2048
+
+/// Level `lv`'s light: its sky's sun, hemisphere and fog, with the shadow
+/// box fitted around the WHOLE level once (it used to be a 44-unit box that
+/// followed Mo, so the far platforms of a long level had no shadows).
+pub def sun_for (lv : Level) : Light :=
+    let sk : LevelSky := level_sky lv in
+    let base : Light :=
+        light_with_env (light_with_shadows (light_sun (sky_sun sk) (sky_tint sk) 0.62 0.42) 22.0 70.0 2048)
+            (env_new (sky_sky sk) (sky_ground sk) sky_rgb (sky_fog_near sk) (sky_fog_far sk)) in
+    match level_bounds lv {
+        Pair.pair lo hi => light_fit_bounds base lo hi
+    }
 
 /// The sun disc, far out along the light from `p` (inside the camera's far
 /// plane).
@@ -290,9 +364,11 @@ def place_sun (world : World) (p : Vec3) : World :=
         Option.none => world
     }
 
+/// The camera follows Mo, and the sun disc stays out along the light from
+/// it. The shadow box does NOT move: `sun_for` fitted it to the level.
 def follow_at (world : World) (p : Vec3) : World :=
     let w1 : World := world_orbit_follow (camera_at (world_level world)) (v3_add p (vec3 0.0 0.5 0.0)) 6.0 world in
-    place_sun (world_set_light w1 (light_at (world_light w1) p)) p
+    place_sun w1 p
 
 def follow (world : World) : World :=
     match find_mo world {
@@ -302,7 +378,7 @@ def follow (world : World) : World :=
 
 // ── Intent ──────────────────────────────────────────────────────────
 
-def with_bot (world : World) (b : Bot) : World :=
+def with_bot (sc : Scene) (world : World) (b : Bot) : World :=
     if b.on
     then
         match find_mo world {
@@ -314,17 +390,33 @@ def with_bot (world : World) (b : Bot) : World :=
                     Option.none => 0
                 } in
                 let b1 : Bot := bot_resync lv b (mo_position world e) falls in
-                let t : Thought := bot_think lv (collision_scene world) b1 (entity_mo world e) (mo_position world e) in
+                let t : Thought := bot_think lv sc b1 (entity_mo world e) (mo_position world e) in
                 world_set_bot (world_set_intent world t.intent) t.bot,
             Option.none => world
         }
     else world_set_bot (world_set_intent world (keys_intent (world_input world) (view_orbit world))) b
 
 /// Keys, unless the autopilot is on (P toggles it).
-pub def intent_step (world : World) : World :=
+pub def intent_step (world : World) : World := intent_step_in (collision_scene world) world
+
+def intent_step_in (sc : Scene) (world : World) : World :=
     let b0 : Bot := world_bot world in
     let b : Bot := if autopilot_pressed (world_input world) then bot_toggle b0 else b0 in
-    with_bot world b
+    with_bot sc world b
+
+/// The intent (keys or the autopilot) and then control (swap, the
+/// follower's slot), against ONE collision scene: neither changes a
+/// collider, so the scene the frame started with serves both. (The scene
+/// used to be gathered once per caller, 5-6 times a frame.)
+pub def think_step (world : World) : World :=
+    let sc : Scene := collision_scene world in
+    control_step_in sc (intent_step_in sc world)
+
+/// Both heroes' moves and then the rules, against one scene built after the
+/// animators posed the moving platforms.
+pub def move_step (world : World) : World :=
+    let sc : Scene := collision_scene world in
+    rules_step_in (world_level world) sc (mo_move_in sc world)
 
 // ── Animation and rules ─────────────────────────────────────────────
 
@@ -374,12 +466,10 @@ pub def mo_venture_levels (levels : List Level) : App :=
         Option.none => skyway
     } in
     let a0 : App := app_add_system app_new "mo.campaign" update_s (WorldM.modify campaign_step) in
-    let a1 : App := app_add_system a0 "mo.intent" update_s (WorldM.modify intent_step) in
-    let a1c : App := app_add_system a1 "mo.control" update_s (WorldM.modify control_step) in
+    let a1c : App := app_add_system a0 "mo.think" update_s (WorldM.modify think_step) in
     let a2 : App := app_add_orbit_camera a1c (camera_at first) in
     let a3 : App := app_add_system a2 "mo.animate" update_s (WorldM.modify animate_level) in
-    let a4 : App := app_add_system a3 "mo.move" update_s (WorldM.modify mo_move) in
-    let a5 : App := app_add_system a4 "mo.rules" update_s (WorldM.modify rules_now) in
+    let a5 : App := app_add_system a3 "mo.move" update_s (WorldM.modify move_step) in
     let a5c : App := app_add_system a5 "mo.companion" update_s (WorldM.modify companion_now) in
     let a6 : App := app_add_system a5c "mo.banner" update_s (WorldM.modify banner_step) in
     let a7 : App := app_add_system a6 "mo.tween" update_s (WorldM.modify tween_step) in
@@ -389,7 +479,7 @@ pub def mo_venture_levels (levels : List Level) : App :=
                              { levels := Shared.get sh, index := 0, looks := l.looks, hero := hero_xiaozhu : Campaign } in
     app_set_light
         (app_set_clear_color (app_set_initial_world (app_set_assets a9 l.assets) world) (color 0.5 0.74 0.95 1.0))
-        mo_sun
+        (sun_for first)
 
 /// Mo Venture on one level `lv`.
 pub def mo_venture_on (lv : Level) : App := mo_venture_levels [lv]

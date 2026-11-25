@@ -85,6 +85,7 @@ sun lights the scene and casts shadows (a shadow map; on WebGL1 without
 | `Space` | jump (hold for a higher jump); `Space` again in the air jumps once more |
 | `Shift` | on the ground (held): sprint; in the air (pressed): dash, once per jump |
 | right-drag, `Q` / `E`, `R` / `F` | turn the camera |
+| ☰ (on screen) | the menu: restart, autopilot, export the level, quit to the start screen |
 | mouse wheel | zoom |
 | `P` | autopilot: Mo plays the level by itself |
 | `Enter` | after the goal: the next level |
@@ -93,21 +94,60 @@ sun lights the scene and casts shadows (a shadow map; on WebGL1 without
 | `X` | the controlled hero's ability: Xiaozhu slams (in the air; breaks crates), Xiaomao spins (trips switches). Xiaomao also climbs a climbable wall automatically while running into it |
 | `C` | swap control between Xiaozhu and Xiaomao; the other follows |
 
+The page opens on a **start screen**: sign in (when the page is served by
+the game server, see below), pick a level, then **Play**, **Host this level**
+for a friend, or type a code and **Join**. *Load a level (.gltf)* takes a
+same-origin address or a pasted glTF document. The ☰ button in play opens
+the menu: resume, restart, autopilot, **Export level (.gltf)** (a download)
+and quit to the start screen. The game is paused while a screen is open.
+
 On a touch screen the page shows on-screen controls instead of the key
-list: a stick on the left to run, `JUMP` and `DASH` on the right (they act
-like `Space` and `Shift`, so tap `JUMP` again in the air for the second
-jump), ◀ ▶ to turn the camera, and small buttons for the autopilot (`P`),
-restart (↺), the next level (▶▶), the ability (`SLAM` / `SPIN`, like `X`)
-and `SWAP` (like `C`). The page is rendered by the game itself as an Oak
-view (`motes/forge-app/src/web.mo`); `web/index.html` is only the loader.
+list:
+
+- **the stick**: put your left thumb down anywhere in the lower-left of the
+  screen and the stick centres there. It is analog: a small tilt walks, a
+  full tilt runs (there is a dead zone, so a resting thumb does not creep);
+- **RUN** toggles running (lit while on); **JUMP** (tap again in the air for
+  the second jump), **DASH** (in the air), and the ability (**SLAM** /
+  **SPIN**, like `X`);
+- **drag the scene** with a finger to turn the camera;
+- **SWAP** (like `C`), **AUTO** (the autopilot) and ☰ at the top.
+
+The page is rendered by the game itself as an Oak view
+(`motes/forge-app/src/web.mo`); `web/index.html` is only the loader.
+
+### Levels as glTF files
+
+The six levels ship as glTF 2.0 files in `games/mo-venture/web/levels/`
+(`1.gltf` … `6.gltf`, plus `index.json`), which the page loads at start.
+They open in Blender or any glTF viewer: every platform is a node with a
+scaled cube, and the game data (platform kind, moving platforms' far end,
+sparks, checkpoints, the goal, the autopilot's route, the sky) sits in the
+nodes' and the scene's `extras`. Move or scale a platform node and the
+game follows. A glTF scene that never came from Mo Venture also loads: each
+mesh node becomes a platform the size of its bounds.
+
+```sh
+devenv shell -- monad run games/mo-venture-assets -- export-levels games/mo-venture/web/levels
+devenv shell -- monad run games/mo-venture-assets -- check games/mo-venture/web/levels
+devenv shell -- monad run games/mo-venture-assets -- export-hero piggy piggy.gltf
+devenv shell -- monad run games/mo-venture-assets -- import my-level.gltf
+```
+
+The levels in code (`src/level.mo`, `src/levels.mo`) stay the source the
+native playthrough tests use; `check` fails when the shipped files differ
+from them, and `scripts/web-smoke.sh` runs it. The format is
+`motes/forge-gltf` (static meshes, materials, node hierarchy, embedded
+buffers; no skins, animations or textures).
 
 Falling off sends Mo back to the last checkpoint. The HUD shows the level,
 sparks, time and falls.
 
 ### Play with two players
 
-The page has a co-op panel (bottom right). One player presses **Host** and
-reads out the four-letter code; the other types it and presses **Join**. The
+Both players sign in on the start screen. One picks a level and presses
+**Host this level**, then reads out the four-letter code shown in play; the
+other types it on their start screen and presses **Join**. The
 host's browser runs the game and ships what it sees; the guest sends its own
 controls and draws the host's world, so **player 2 is the companion** -- with
 a guest connected, the follow AI stops and that hero obeys the guest. `C`

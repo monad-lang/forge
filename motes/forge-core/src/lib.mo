@@ -20,7 +20,7 @@ pub use lib::ecs {
     Spawned, spawn, despawn,
     set_component, SetResult, insert_component, remove_component,
     entity_exists, entity_location, entity_row, archetype_at, archetype_of,
-    entity_pairs, components_of, get_component, get_component_named, has_component,
+    entity_pairs, components_of, get_component, get_component_named, has_component, has_component_named,
     ids_of_names, archetype_row_count,
     mark_changed, changed_since, last_changed_at, changed_since_named
 }

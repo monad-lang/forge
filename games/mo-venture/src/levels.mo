@@ -15,6 +15,7 @@
 use forge_math {Vec3, vec3}
 use lib::level {
     Level, level_new, level_puzzles, Plat, plat, mover, Way, way, n,
+    LevelSky, level_sky_new, level_with_sky,
     kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
     switch_at, gate_box,
     act_walk, act_jump, act_dash, act_double, act_double_dash, act_wait, act_ride,
@@ -179,4 +180,41 @@ pub def brick_yard : Level :=
 // ── The campaign ────────────────────────────────────────────────────
 
 /// The levels in order.
-pub def all_levels : List Level := [skyway, cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard]
+pub def all_levels : List Level :=
+    [ skyway,
+      level_with_sky cloud_steps sky_pale,
+      level_with_sky drift_docks sky_dusk,
+      level_with_sky sun_spire sky_golden,
+      level_with_sky vine_wall sky_green,
+      level_with_sky brick_yard sky_warm ]
+
+// ── Skies ───────────────────────────────────────────────────────────
+//
+// Each level after the Skyway (which keeps the noon sun) gets a mood: the
+// sun's direction and colour, and the hemisphere tints. The fog colour is
+// the page's sky (the app's clear colour), so the distance blends into it.
+
+/// High, white, soft: a bright overcast for the cloud level.
+def sky_pale : LevelSky :=
+    level_sky_new (vec3 0.25 0.95 (0.0 - 0.35)) (vec3 1.0 1.0 1.0)
+        (vec3 1.12 1.14 1.22) (vec3 0.86 0.86 0.92) 40.0 120.0
+
+/// Low and orange from the side: long shadows across the docks.
+def sky_dusk : LevelSky :=
+    level_sky_new (vec3 0.65 0.5 (0.0 - 0.3)) (vec3 1.0 0.76 0.56)
+        (vec3 0.92 0.86 1.12) (vec3 0.72 0.56 0.5) 35.0 110.0
+
+/// Late afternoon gold on the spire.
+def sky_golden : LevelSky :=
+    level_sky_new (vec3 (0.0 - 0.55) 0.75 (0.0 - 0.3)) (vec3 1.0 0.86 0.58)
+        (vec3 1.1 1.0 0.9) (vec3 0.82 0.66 0.46) 40.0 130.0
+
+/// Dappled green under the vines.
+def sky_green : LevelSky :=
+    level_sky_new (vec3 (0.0 - 0.2) 0.9 (0.0 - 0.6)) (vec3 0.95 1.0 0.86)
+        (vec3 0.94 1.1 0.94) (vec3 0.6 0.76 0.5) 30.0 100.0
+
+/// Warm brick light.
+def sky_warm : LevelSky :=
+    level_sky_new (vec3 0.4 0.85 (0.0 - 0.5)) (vec3 1.0 0.9 0.78)
+        (vec3 1.06 1.0 0.96) (vec3 0.82 0.62 0.5) 30.0 100.0

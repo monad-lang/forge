@@ -1,0 +1,32 @@
+[mote]
+name = "mo_venture_assets"
+version = "0.1.0"
+edition = "2026"
+
+# Mo Venture's asset tool (native): export the built-in levels and heroes
+# as glTF 2.0, check that the shipped level files match the code, and
+# validate a glTF level someone made.
+#
+#   devenv shell -- monad run games/mo-venture-assets -- export-levels games/mo-venture/web/levels
+#   devenv shell -- monad run games/mo-venture-assets -- check games/mo-venture/web/levels
+#   devenv shell -- monad run games/mo-venture-assets -- export-hero piggy piggy.gltf
+#   devenv shell -- monad run games/mo-venture-assets -- import some-level.gltf
+
+[[bin]]
+name = "mo-venture-assets"
+path = "src/main.mo"
+
+[dependencies.mo_venture]
+workspace = true
+
+[dependencies.forge_gltf]
+workspace = true
+
+[dependencies.forge_core]
+workspace = true
+
+[dependencies.forge_math]
+workspace = true
+
+[dependencies.forge_render]
+workspace = true

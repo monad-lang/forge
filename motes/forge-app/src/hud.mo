@@ -105,7 +105,11 @@ pub def world_set_hud (world : World) (h : Hud) : World :=
 
 /// Set one HUD entry.
 pub def hud_set (world : World) (k : String) (v : String) : World :=
-    world_set_hud world (hud_put (world_hud world) k v)
+    let h : Hud := world_hud world in
+    // Most entries are the same text frame after frame: skip the write (a
+    // query and a component write) when nothing changed.
+    if is_text (hud_lookup h k) v then world
+    else world_set_hud world (hud_put h k v)
 
 /// One HUD entry's text.
 pub def hud_get (world : World) (k : String) : Option String := hud_lookup (world_hud world) k

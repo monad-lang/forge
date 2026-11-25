@@ -48,6 +48,7 @@ pub use lib::material {
     texture_wrap, texture_is_linear, texture_repeats,
     Material, material_flat, material_unlit, material_textured, material_default, material_shader,
     material_tint, material_texture, material_is_unlit,
+    material_with_specular, material_specular, material_shininess,
     Assets, assets_empty, MeshAdded, MaterialAdded, TextureAdded,
     assets_add_mesh, assets_add_material, assets_add_texture,
     assets_mesh, assets_material, assets_texture, assets_mesh_ids, assets_texture_ids,
@@ -57,10 +58,10 @@ pub use lib::material {
 
 pub use lib::plan {
     DrawCall, draw_call_mesh, draw_call_shader, draw_call_tint, draw_call_texture,
-    draw_call_model, draw_call_unlit,
+    draw_call_model, draw_call_unlit, draw_call_specular, draw_call_shininess,
     FramePlan, plan_empty, plan_clears, plan_clear_color, plan_view, plan_projection,
     plan_view_projection, plan_draws, plan_draw_count, plan_skipped, plan_presents,
-    plan_light, plan_shadows, plan_light_view_projection, plan_casters,
+    plan_light, plan_shadows, plan_light_view_projection, plan_casters, plan_eye,
     resolve_draw, frame_plan, camera_screen_ray
 }
 
@@ -68,7 +69,9 @@ pub use lib::light {
     Light, light_sun, light_default, light_with_shadows, light_at, light_toward, light_color,
     light_intensity, light_ambient, light_shadows, light_focus, light_extent, light_depth,
     light_map_size, light_diffuse, light_texel, light_snapped_focus, light_view, light_projection,
-    light_view_projection, light_name, world_light_opt, world_light, world_set_light
+    light_view_projection, light_name, world_light_opt, world_light, world_set_light,
+    LightEnv, env_plain, env_new, env_sky, env_ground, env_fog, env_fog_near, env_fog_far,
+    env_has_fog, light_with_env, light_env, light_fit_bounds, light_cap_map, box_corners
 }
 
 pub use lib::pick {

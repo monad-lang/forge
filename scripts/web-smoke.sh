@@ -7,6 +7,7 @@
 #   devenv shell -- scripts/web-smoke.sh mo-venture # one app (or `demo`)
 #   devenv shell -- scripts/web-smoke.sh coop      # mo-venture 2-player, with a
 #                                                  # scripted broker socket
+#   devenv shell -- scripts/web-smoke.sh levels    # only: shipped .gltf levels == code
 #   NO_BUILD=1 scripts/web-smoke.sh                 # rerun on the last builds
 #   MONAD_SRC=/path/to/monad scripts/web-smoke.sh
 #
@@ -34,7 +35,28 @@ smoke() {
     done
 }
 
+# The shipped glTF levels (`games/mo-venture/web/levels`) must be exactly
+# what the code levels export: the native playthroughs test the code, the page
+# plays the files. `mo-venture-assets check` compares them. It is a member
+# build that reaches `web_wasm`, so the root lock is copied in for the build
+# and removed again (PLAN.md G2).
+levels_check() {
+    local tool="$root/target/mo-venture-assets"
+    if [ -z "${NO_BUILD:-}" ] || [ ! -x "$tool" ]; then
+        local copied=()
+        for d in games/mo-venture-assets games/mo-venture motes/forge-app motes/forge-webgl; do
+            if [ ! -e "$root/$d/mote.lock" ]; then cp "$root/mote.lock" "$root/$d/mote.lock"; copied+=("$root/$d/mote.lock"); fi
+        done
+        local status=0
+        (cd "$root" && monad build games/mo-venture-assets -o "$tool") || status=$?
+        for f in ${copied[@]+"${copied[@]}"}; do rm -f "$f"; done
+        [ "$status" -eq 0 ] || exit "$status"
+    fi
+    "$tool" check "$root/games/mo-venture/web/levels"
+}
+
 only="${1:-all}"
+if [ "$only" = all ] || [ "$only" = mo-venture ] || [ "$only" = levels ]; then levels_check; fi
 if [ "$only" = all ] || [ "$only" = demo ]; then smoke demo forge_webgl_smoke.mjs; fi
 if [ "$only" = all ] || [ "$only" = mo-venture ]; then smoke mo-venture mo_venture_smoke.mjs webgl1-nodepth; fi
 # The co-op smoke drives a scripted broker (`fake WebSocket` + a ticket fetch),

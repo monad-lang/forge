@@ -47,3 +47,7 @@ workspace = true
 # wire directly rather than through forge_app (G12).
 [dependencies.forge_online]
 workspace = true
+
+# glTF import/export of levels and heroes (`level_gltf.mo`).
+[dependencies.forge_gltf]
+workspace = true
