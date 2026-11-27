@@ -40,9 +40,10 @@ use forge_core::ecs {
 use forge_core::query {query_entities}
 use forge_math {Vec3, v3_zero, vec3, f64_abs, f64_sqrt, v3_add, v3_scale}
 use forge_app {
-    Input, CoopHooks, coop_hooks, coop_hooks_with_levels, coop_hooks_with_index, orbit_forward, orbit_right,
+    CoopHooks, coop_hooks, coop_hooks_with_levels, coop_hooks_with_index, orbit_forward, orbit_right,
     input_key_held, input_key_pressed, input_axis, world_input
 }
+use forge_app::input {Input}
 use lib::controls {keys_intent}
 
 /// The guest's intent lives in the component `mo.mo` reads

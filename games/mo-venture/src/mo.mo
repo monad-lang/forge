@@ -687,17 +687,17 @@ def step_mo (sc : Scene) (world : World) (e : Entity) : World :=
     step_sounds (juice w1 e s0 s1) e s0 s1
 
 #[terminating]
-def step_all (sc : Scene) (world : World) (es : List Entity) : World :=
+def mo_step_all (sc : Scene) (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
-        List.cons e rest => step_all sc (step_mo sc world e) rest
+        List.cons e rest => mo_step_all sc (step_mo sc world e) rest
     }
 
 /// Advance every Mo (the player and the companion) one step against `sc`.
 /// One scene serves both: the heroes do not collide with each other
 /// (`mo_move_mask`), so one hero's move does not stale the other's scene.
 pub def mo_move_in (sc : Scene) (world : World) : World :=
-    step_all sc world (query_entities world [mo_name, transform_name] [])
+    mo_step_all sc world (query_entities world [mo_name, transform_name] [])
 
 /// Advance every Mo one step (building the collision scene).
 pub def mo_move (world : World) : World := mo_move_in (collision_scene world) world

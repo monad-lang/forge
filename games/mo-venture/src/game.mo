@@ -39,9 +39,10 @@ use forge_animate {animate_step, tween_step}
 use forge_app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world, app_set_clear_color, app_set_light,
     CameraRig, Orbit, orbit_new, orbit_rig, orbit_with_limits, world_orbit_opt, app_add_orbit_camera,
-    world_orbit_follow, world_input, app_initial_world, Input, input_key_pressed, hud_set,
+    world_orbit_follow, world_input, app_initial_world, input_key_pressed, hud_set,
     orbit_forward, orbit_right
 }
+use forge_app::input {Input}
 use lib::level {
     Level, skyway, level_name, level_start, level_kill_y, LevelSky, level_sky, level_bounds,
     sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,

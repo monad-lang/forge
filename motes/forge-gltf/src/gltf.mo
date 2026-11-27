@@ -133,7 +133,7 @@ def at (s : Shared (List F64)) (i : I64) : F64 :=
     }
 
 #[terminating]
-def split_go (vs : List F64) (p : List F64) (u : List F64) (n : List F64) : Streams :=
+def split_vertices (vs : List F64) (p : List F64) (u : List F64) (n : List F64) : Streams :=
     match vs {
         List.empty => { pos := List.reverse p, uv := List.reverse u, nrm := List.reverse n : Streams },
         List.cons px r1 =>
@@ -144,7 +144,7 @@ def split_go (vs : List F64) (p : List F64) (u : List F64) (n : List F64) : Stre
             match pop r5 { Pair.pair nx r6 =>
             match pop r6 { Pair.pair ny r7 =>
             match pop r7 { Pair.pair nz rest =>
-                split_go rest (List.cons pz (List.cons py (List.cons px p))) (List.cons tv (List.cons tu u))
+                split_vertices rest (List.cons pz (List.cons py (List.cons px p))) (List.cons tv (List.cons tu u))
                     (List.cons nz (List.cons ny (List.cons nx n))) } } } } } } }
     }
 
@@ -181,7 +181,7 @@ def big : F64 := 1000000000000.0
 
 /// Add `m` as a one-primitive mesh drawn with material `material` (-1: none).
 pub def gltf_add_mesh (g : GltfOut) (name : String) (m : MeshData) (material : I64) : Added :=
-    let st : Streams := split_go (mesh_vertices m) List.empty List.empty List.empty in
+    let st : Streams := split_vertices (mesh_vertices m) List.empty List.empty List.empty in
     let b : Bounds3 := bounds_go st.pos { lo := vec3 big big big, hi := vec3 (0.0 - big) (0.0 - big) (0.0 - big) : Bounds3 } in
     let a_pos : Added := add_floats g st.pos 3 (Option.some (Pair.pair [b.lo.x, b.lo.y, b.lo.z] [b.hi.x, b.hi.y, b.hi.z])) in
     let a_nrm : Added := add_floats a_pos.g st.nrm 3 Option.none in

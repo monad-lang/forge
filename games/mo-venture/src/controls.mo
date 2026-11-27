@@ -13,9 +13,10 @@
 // automatically while pushing into it (`game.mo`, `mo.mo`).
 
 use forge_app {
-    Input, input_axis, input_key_held, input_key_pressed, world_input, Orbit, orbit_forward, orbit_right,
+    input_axis, input_key_held, input_key_pressed, world_input, Orbit, orbit_forward, orbit_right,
     input_stick_x, input_stick_y
 }
+use forge_app::input {Input}
 use forge_math {Vec3, vec3, v3_add, v3_scale}
 use lib::mo {Intent, intent, intent_ext}
 

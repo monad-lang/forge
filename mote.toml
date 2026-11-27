@@ -131,7 +131,15 @@ git = "https://github.com/monad-lang/monad.git"
 branch = "main"
 subdir = "motes/moose"
 
-# AT Protocol OAuth (bumped to the monad aaf39e36 pin in the upstream repo).
+# Leveled, structured logging (stderr/file sinks, plain or JSON lines). The
+# online broker logs requests and rejections through it.
+[workspace.dependencies.log]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/log"
+
+# AT Protocol OAuth. The upstream workspace tracks monad's main; its lock is
+# bumped in lockstep with this one so a single monad revision reaches both.
 [workspace.dependencies.atproto_common]
 git = "https://github.com/monad-lang/atproto-monad.git"
 branch = "main"

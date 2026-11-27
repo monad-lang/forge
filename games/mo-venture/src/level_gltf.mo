@@ -324,7 +324,7 @@ def world_box_go (m : Mat4) (lo : Vec3) (hi : Vec3) (i : I64) (a : Vec3) (b : Ve
         world_box_go m lo hi (i + 1) (vec3 (mn a.x w.x) (mn a.y w.y) (mn a.z w.z)) (vec3 (mx b.x w.x) (mx b.y w.y) (mx b.z w.z))
 
 #[terminating]
-def gather (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I64 Mat4)) (p : Parts) : Parts :=
+def gather_parts (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I64 Mat4)) (p : Parts) : Parts :=
     match ws {
         List.empty => p,
         List.cons pr rest =>
@@ -332,7 +332,7 @@ def gather (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I64 Mat4
                 Pair.pair i m0 =>
                     let m : Mat4 := m0 in
                     match List.get i (Shared.get nodes) {
-                        Option.none => gather g nodes rest p,
+                        Option.none => gather_parts g nodes rest p,
                         Option.some n0 =>
                             let n : NodeIn := n0 in
                             let tag : String := jv_str_or (node_extras n) "mo" "" in
@@ -340,7 +340,7 @@ def gather (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I64 Mat4
                                 if String.is_empty tag
                                 then (if node_mesh n >= 0 then take_mesh g p (node_mesh n) m else p)
                                 else take_tagged p tag (node_extras n) (mat4_translation m) (v3_scale (scale_of m) 0.5) in
-                            gather g nodes rest p1
+                            gather_parts g nodes rest p1
                     }
             }
     }
@@ -407,7 +407,7 @@ pub def level_of_gltf (text : String) : Result String Level :=
         Result.err e => Result.err e,
         Result.ok g0 =>
             let g : GltfIn := g0 in
-            let p : Parts := gather g (Shared.of (gltf_nodes g)) (List.reverse (gltf_world_matrices g)) parts_empty in
+            let p : Parts := gather_parts g (Shared.of (gltf_nodes g)) (List.reverse (gltf_world_matrices g)) parts_empty in
             let plats : Shared (List Plat) := Shared.of (List.reverse p.plats) in
             match List.first (Shared.get plats) {
                 Option.none => Result.err "the scene has no platforms (no mesh nodes)",

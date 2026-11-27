@@ -314,10 +314,10 @@ def step_one (dt : F64) (r : AnimRun) (e : Entity) : AnimRun :=
     }
 
 #[terminating]
-def step_all (dt : F64) (r : AnimRun) (es : List Entity) : AnimRun :=
+def animate_all (dt : F64) (r : AnimRun) (es : List Entity) : AnimRun :=
     match es {
         List.empty => r,
-        List.cons e rest => step_all dt (step_one dt r e) rest
+        List.cons e rest => animate_all dt (step_one dt r e) rest
     }
 
 /// One frame of every animator, by `dt` seconds.
@@ -326,7 +326,7 @@ pub def animate_by (dt : F64) (world : World) : World :=
     // literal in a non-final argument position does not parse as an argument.
     let start : AnimRun := { world := world, events := [] : AnimRun } in
     let es : List Entity := query_entities world [animator_name, transform_name] [] in
-    let r : AnimRun := step_all dt start es in
+    let r : AnimRun := animate_all dt start es in
     set_events r.world (List.reverse r.events)
 
 /// One frame of every animator, by the world clock's delta.
