@@ -56,6 +56,10 @@ pub use lib::hud {
 
 pub use lib::pick {pick_reach, world_pick}
 
+// The game's name -> SoundFx hook: `update` stays pure and returns
+// `Command.sound` values; the oak runtime plays them.
+pub use lib::sound {SoundHooks, sound_hooks_none, sound_hooks, sound_events, sound_fx}
+
 pub use lib::orbit {orbit_set_target, orbit_set_angles, follow_alpha, orbit_follow, world_orbit_follow}
 
 // The client's co-op decisions (roles, ticket URL, send rates, incoming

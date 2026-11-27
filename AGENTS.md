@@ -64,8 +64,11 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
     MONAD_HOME=<home> MONAD=<home>/downloads/<tag>/monad MONAD_SRC=../monad \
         scripts/web-build.sh mo-venture
 
-`init::math` (the elementary functions) is why the pin moved; a compiler and
-toolchain older than `0da9c1f6` do not have `F64.sqrt`/`sin`/`cos`/`abs`.
+`init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
+a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
+`abs`. The current pin `282912f5` (Web Audio, the `log` mote) has a matching
+nightly (`nightly-2026-11-27-282912f5`), so the `MONAD_HOME` workaround is
+only for a pin newer than the newest nightly.
 
 ## Monad idioms that save a failed compile
 
@@ -90,6 +93,12 @@ toolchain older than `0da9c1f6` do not have `F64.sqrt`/`sin`/`cos`/`abs`.
 - An unresolved `use` is only a warning (G4). Read `check` output for
   "unresolved module". Don't import types from transitive dependencies
   such as `web_event` (G9).
+- Whole-program test drivers resolve bare names across every loaded mote. Two
+  recursive helpers with the same name in different motes can make one call
+  the other's signature ("type mismatch ... found X in step_all"); give them
+  unique names. Likewise, when a bare type name exists in two loaded motes
+  (e.g. `Input` in `parsec::input` and `forge_app::input`), name the module:
+  `use forge_app::input {Input}`.
 - `StateT` over `ResultT` miscompiles `pure` (G1). Use `FallibleWorld`.
 - A system is `WorldM Id Unit` (pure). World resources (`Time`, `Input`)
   are singleton entities read with `world_time` / `world_input`.

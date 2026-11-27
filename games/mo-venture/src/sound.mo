@@ -11,7 +11,8 @@
 // slam, spin, crate_break, switch, gate_open, fall, zap, crumble, swap.
 
 use forge_core::ecs {World}
-use forge_app {hud_set, hud_get}
+use forge_app {hud_set, hud_get, SoundHooks, sound_hooks}
+use web_event::sound {SoundFx, Wave}
 
 // The queue is the HUD entry `sfx` (space-separated names). Keeping it in
 // the HUD resource rather than a new resource entity matters: a new entity in
@@ -50,3 +51,45 @@ pub def music_for (level_name : String) : String :=
     else if level_name == "Vine Wall" then "vines"
     else if level_name == "Brick Yard" then "bricks"
     else "skyway"
+
+/// The sounds an event name asks for. The old `audio.js` recipes swept
+/// frequency or filtered noise; `SoundFx` is an oscillator note or a
+/// lowpassed hit, so these are the closest shapes, not the originals.
+pub def sound_fx_for (name : String) : List SoundFx :=
+    if name == "jump" then
+        [SoundFx.beep Wave.square 440.0 0.22 90i64]
+    else if name == "double_jump" then
+        [SoundFx.beep Wave.square 620.0 0.20 80i64, SoundFx.beep Wave.sine 880.0 0.15 70i64]
+    else if name == "land" then
+        [SoundFx.hit 0.22 70i64 800.0]
+    else if name == "dash" then
+        [SoundFx.hit 0.16 110i64 2000.0]
+    else if name == "spark" then
+        [SoundFx.beep Wave.sine 1046.0 0.18 60i64]
+    else if name == "checkpoint" then
+        [SoundFx.beep Wave.triangle 660.0 0.22 110i64, SoundFx.beep Wave.triangle 990.0 0.18 120i64]
+    else if name == "goal" then
+        [SoundFx.beep Wave.triangle 523.0 0.25 120i64, SoundFx.beep Wave.triangle 659.0 0.25 120i64,
+         SoundFx.beep Wave.triangle 784.0 0.30 200i64]
+    else if name == "slam" then
+        [SoundFx.hit 0.35 150i64 500.0]
+    else if name == "spin" then
+        [SoundFx.beep Wave.sawtooth 300.0 0.15 120i64]
+    else if name == "crate_break" then
+        [SoundFx.hit 0.30 120i64 1200.0]
+    else if name == "switch" then
+        [SoundFx.beep Wave.square 500.0 0.18 70i64]
+    else if name == "gate_open" then
+        [SoundFx.beep Wave.triangle 220.0 0.24 220i64]
+    else if name == "fall" then
+        [SoundFx.beep Wave.sawtooth 440.0 0.20 200i64]
+    else if name == "zap" then
+        [SoundFx.hit 0.30 120i64 3000.0]
+    else if name == "crumble" then
+        [SoundFx.hit 0.20 100i64 600.0]
+    else if name == "swap" then
+        [SoundFx.beep Wave.sine 700.0 0.18 80i64]
+    else List.empty
+
+/// The page's hook: the HUD's `sfx` names -> their sounds.
+pub def mo_sound_hooks : SoundHooks := sound_hooks sound_fx_for

@@ -26,7 +26,7 @@ smoke() {
     local app="$1" script="$2" extra="${3:-}" out="$root/target/web/$1"
     [ -n "${NO_BUILD:-}" ] || "$root/scripts/web-build.sh" "$app"
     mkdir -p "$out/smoke"
-    for f in stub_dom.mjs stub_gl.mjs; do
+    for f in stub_dom.mjs stub_gl.mjs stub_audio.mjs; do
         git -C "$monad_src" show "${rev}:wasm/web/smoke/$f" > "$out/smoke/$f"
     done
     cp "$root/tests/web/$script" "$out/smoke/"
@@ -72,7 +72,7 @@ if [ "$only" = all ] || [ "$only" = coop ]; then
     [ -n "${NO_BUILD:-}" ] || "$root/scripts/web-build.sh" mo-venture
     out="$root/target/web/mo-venture"
     mkdir -p "$out/smoke"
-    for f in stub_dom.mjs stub_gl.mjs; do
+    for f in stub_dom.mjs stub_gl.mjs stub_audio.mjs; do
         git -C "$monad_src" show "${rev}:wasm/web/smoke/$f" > "$out/smoke/$f"
     done
     cp "$root/tests/web/coop_smoke.mjs" "$out/smoke/"

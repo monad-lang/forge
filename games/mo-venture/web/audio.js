@@ -1,24 +1,20 @@
-// Mo Venture's audio bridge: Web Audio, no asset files.
+// Mo Venture's music sequencer: Web Audio, no asset files.
 //
-// The game (wasm) has no audio API (monad's web_wasm has none; PLAN.md G27),
-// so it describes what to play on a hidden element the Oak view renders:
+// Sound effects are NOT here: the game's step writes names into its HUD
+// (`src/sound.mo`), `forge_app` maps them to `SoundFx` values, and oak's
+// runtime plays them (`Command.sound`). This module only sequences the
+// background music, reading the hidden element the Oak view renders:
 //
-//   <span id="forge-audio" data-seq data-sfx data-music data-paused
-//         data-sound data-music-on>
+//   <span id="forge-audio" data-music data-paused data-music-on>
 //
-// `data-seq` changes whenever a step produced sound events, listed in
-// `data-sfx` (space-separated: jump, land, spark, ...). `data-music` names
-// the track for the screen. This module watches the element and plays:
-// every sound effect is synthesized (oscillators, noise, envelopes) and the
-// music is a small step sequencer per level. See ../AUDIO.md for the design
-// and for the recorded assets that could replace these placeholders.
+// `data-music` names the track for the screen, `data-paused` is "1" off the
+// play screen, and `data-music-on` is the player's switch. See ../AUDIO.md.
 //
 // Browsers only start audio after a gesture, so the context is created on
 // the first pointer or key press (the start screen's Play is one).
 
 let ctx = null;
-let master, sfxBus, musicBus, noiseBuf;
-let lastSeq = null;
+let master, musicBus, noiseBuf;
 let current = null;           // the playing track's name
 let timer = null;             // the sequencer's tick
 let step = 0, nextTime = 0;
@@ -29,7 +25,6 @@ function ensure() {
     if (!AC) return false;
     ctx = new AC();
     master = ctx.createGain(); master.gain.value = 0.8; master.connect(ctx.destination);
-    sfxBus = ctx.createGain(); sfxBus.gain.value = 0.7; sfxBus.connect(master);
     musicBus = ctx.createGain(); musicBus.gain.value = 0.32; musicBus.connect(master);
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = noiseBuf.getChannelData(0);
@@ -37,63 +32,6 @@ function ensure() {
   }
   if (ctx.state === 'suspended') ctx.resume();
   return true;
-}
-
-// ── Building blocks ──
-function env(g, t, a, peak, dur) {
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + a);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-}
-function tone(type, f0, f1, dur, peak = 0.3, at = 0, bus = sfxBus) {
-  const t = ctx.currentTime + at;
-  const o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(f0, t);
-  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
-  env(g, t, 0.005, peak, dur);
-  o.connect(g).connect(bus);
-  o.start(t); o.stop(t + dur + 0.05);
-}
-function noise(dur, filter, f0, f1, peak = 0.3, at = 0, bus = sfxBus) {
-  const t = ctx.currentTime + at;
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-  s.buffer = noiseBuf; f.type = filter;
-  f.frequency.setValueAtTime(f0, t);
-  f.frequency.exponentialRampToValueAtTime(f1, t + dur);
-  env(g, t, 0.004, peak, dur);
-  s.connect(f).connect(g).connect(bus);
-  s.start(t); s.stop(t + dur + 0.05);
-}
-function arp(type, freqs, gap, dur, peak) {
-  freqs.forEach((f, i) => tone(type, f, f, dur, peak, i * gap));
-}
-
-// ── Sound effects ──
-const SFX = {
-  jump:        () => tone('square', 280, 560, 0.12, 0.12),
-  double_jump: () => { tone('square', 420, 840, 0.11, 0.11); tone('sine', 1680, 1680, 0.08, 0.06, 0.05); },
-  land:        () => { noise(0.07, 'lowpass', 900, 200, 0.18); tone('sine', 120, 60, 0.08, 0.2); },
-  dash:        () => noise(0.25, 'bandpass', 600, 3200, 0.22),
-  spark:       () => arp('sine', [1319, 1760], 0.05, 0.12, 0.16),
-  checkpoint:  () => arp('triangle', [523, 659, 784, 1047], 0.07, 0.25, 0.2),
-  goal:        () => { duck(1.6); arp('triangle', [523, 659, 784, 1047, 1319], 0.1, 0.5, 0.24); arp('sine', [262, 330, 392], 0.1, 0.9, 0.12); },
-  slam:        () => { tone('sine', 110, 40, 0.3, 0.35); noise(0.18, 'lowpass', 1200, 150, 0.25); },
-  spin:        () => { tone('triangle', 500, 1200, 0.18, 0.14); tone('triangle', 1200, 500, 0.18, 0.12, 0.12); },
-  crate_break: () => { noise(0.22, 'bandpass', 1800, 400, 0.3); tone('square', 180, 90, 0.12, 0.1); },
-  switch:      () => { tone('square', 880, 880, 0.04, 0.12); tone('square', 1320, 1320, 0.05, 0.1, 0.05); },
-  gate_open:   () => tone('sawtooth', 110, 440, 0.6, 0.12),
-  fall:        () => tone('sine', 700, 120, 0.5, 0.2),
-  zap:         () => { tone('sawtooth', 240, 120, 0.3, 0.16); noise(0.25, 'highpass', 3000, 6000, 0.12); },
-  crumble:     () => noise(0.45, 'lowpass', 700, 120, 0.3),
-  swap:        () => arp('square', [660, 990], 0.06, 0.07, 0.1),
-};
-
-function duck(seconds) {
-  const t = ctx.currentTime;
-  musicBus.gain.cancelScheduledValues(t);
-  musicBus.gain.setTargetAtTime(0.08, t, 0.05);
-  musicBus.gain.setTargetAtTime(0.32, t + seconds, 0.3);
 }
 
 // ── Music ──
@@ -167,11 +105,6 @@ function playMusic(name) {
 function read(el) {
   const d = el.dataset;
   if (!ctx) return;
-  if (d.seq !== lastSeq) {
-    const fresh = lastSeq !== null;
-    lastSeq = d.seq;
-    if (fresh && d.sound === '1') for (const name of (d.sfx || '').split(' ')) if (SFX[name]) SFX[name]();
-  }
   const wanted = d.musicOn === '1' ? (d.paused === '1' && d.music !== 'menu' ? null : d.music) : null;
   playMusic(wanted || null);
 }
@@ -182,7 +115,7 @@ function watch() {
 }
 new MutationObserver(watch).observe(document.body, {
   subtree: true, childList: true, attributes: true,
-  attributeFilter: ['data-seq', 'data-music', 'data-paused', 'data-sound', 'data-music-on'],
+  attributeFilter: ['data-music', 'data-paused', 'data-music-on'],
 });
 const unlock = () => { if (ensure()) watch(); };
 window.addEventListener('pointerdown', unlock, { capture: true });

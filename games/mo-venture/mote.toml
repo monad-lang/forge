@@ -51,3 +51,8 @@ workspace = true
 # glTF import/export of levels and heroes (`level_gltf.mo`).
 [dependencies.forge_gltf]
 workspace = true
+
+# `SoundFx`/`Wave`: the game's name -> sound mapping names them directly
+# (`sound.mo`); a re-export through forge_app would not cross motes (G12).
+[dependencies.web_event]
+workspace = true

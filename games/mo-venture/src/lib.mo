@@ -25,7 +25,10 @@ pub use lib::level {
     kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles
 }
 
-pub use lib::sound {world_sound, world_sounds, world_clear_sounds, music_for}
+pub use lib::sound {
+    world_sound, world_sounds, world_clear_sounds, music_for,
+    sound_fx_for, mo_sound_hooks
+}
 
 pub use lib::level_gltf {level_to_gltf, level_of_gltf}
 

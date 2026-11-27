@@ -7,7 +7,7 @@
 // holds the three thunks the web loader calls:
 //
 //     #[export "c"]
-//     def oak_mount : IO Unit := web_mount my_app my_rig
+//     def oak_mount : IO Unit := web_mount my_app my_rig coop_hooks sound_hooks
 //
 //     #[export "c"]
 //     def oak_dispatch_event (handler : I64) : IO Unit := web_dispatch handler
@@ -88,6 +88,7 @@ use lib::online {
 }
 use forge_online::net {NetMsg, WireIntent, net_encode, wire_neutral, wire_intent, coop_protocol, role_host, role_guest}
 use web_event::websocket {WsEvent, WsData, WsData.text_of}
+use web_event::sound {SoundFx}
 use json::json {Json, Json.parse, Json.get_object, Json.object_get, Json.get_str}
 use forge_webgl {
     WebGlRenderer, webgl_attach, webgl_submit, webgl_resize, webgl_client_size, Size2,
@@ -102,6 +103,7 @@ use lib::hud {Hud, world_hud, hud_lookup}
 use lib::stick {stick_radius, knob_of, StickOut, stick_value, stick_out_x, stick_out_y, stick_out_engaged}
 use lib::pace {Pace, pace, pace_step, pace_dt, pace_acc}
 use lib::pick {world_pick}
+use lib::sound {SoundHooks, sound_fx, sound_hooks_none}
 use lib::coop {
     CoopRole, Coop, coop_new, coop_role, coop_url, coop_notice, coop_state, coop_guest_intent,
     is_solo, is_host, is_guest, display_code, peer_gone, tick, state_due, intent_due, sent,
@@ -226,10 +228,9 @@ pub struct WebModel {
     /// The sign card the player closed (its title); cleared when no sign is
     /// near any more, so walking back opens it again.
     sign_closed : String,
-    /// Sound: a counter that changes whenever a step produced sound events
-    /// (the page's audio bridge watches it), and the two switches (kept in
-    /// localStorage).
-    audio_seq : I64,
+    /// The game's name -> `SoundFx` hook (the step's HUD `sfx` text becomes
+    /// `Command.sound`s) and the two switches (kept in localStorage).
+    sounds : SoundHooks,
     sound_on : Bool,
     music_on : Bool
 }
@@ -254,7 +255,7 @@ pub instance Copy WebModel {
     def copy (m : WebModel) : Pair WebModel WebModel := Pair.pair m m
 }
 
-def model_new_with (a : App) (rig : CameraRig) (css : String) (hooks : CoopHooks) : WebModel :=
+def model_new_with (a : App) (rig : CameraRig) (css : String) (hooks : CoopHooks) (sounds : SoundHooks) : WebModel :=
     { app := a, rig := rig, world := app_initial_world a, input := input_empty,
       last_ms := 0.0 - 1.0, acc := 0.0, renderer := Option.none, status := "", picked := 0 - 1,
       vw := 1.0, vh := 1.0, touch := false, setting_up := false, knob_x := 0.0, knob_y := 0.0,
@@ -269,20 +270,20 @@ def model_new_with (a : App) (rig : CameraRig) (css : String) (hooks : CoopHooks
       providers := List.empty, pending := List.empty,
       import_url := "", import_text := "", import_note := "", export_href := "", level_asked := [0],
       atp := online_idle, xchg := xchg_idle, atp_form := false, atp_handle := "", atp_note := "",
-      atp_name := "", atp_scope := "", auto_ok := false, sign_closed := "", audio_seq := 0,
-      sound_on := true, music_on := true : WebModel }
+      atp_name := "", atp_scope := "", auto_ok := false, sign_closed := "",
+      sounds := sounds, sound_on := true, music_on := true : WebModel }
 
 /// The mounted model. The stylesheet is static (two fixed themes), so it is
 /// built here, once, rather than in `view` on every render.
-def model_new (a : App) (rig : CameraRig) (hooks : CoopHooks) : WebModel :=
+def model_new (a : App) (rig : CameraRig) (hooks : CoopHooks) (sounds : SoundHooks) : WebModel :=
     model_new_with a rig
-        (String.concat (Ui.stylesheet_auto Ui.Theme.light Ui.Theme.dark) forge_css) hooks
+        (String.concat (Ui.stylesheet_auto Ui.Theme.light Ui.Theme.dark) forge_css) hooks sounds
 
 /// The tick's program needs an init value it never uses (the mounted model
 /// is in oak's state; `Runtime.tick` reads only update/view/subscriptions).
 /// Keep it cheap: no app or level construction.
 def model_blank : WebModel :=
-    model_new_with app_new (camera_rig v3_zero v3_zero 1.0) "" coop_hooks_none
+    model_new_with app_new (camera_rig v3_zero v3_zero 1.0) "" coop_hooks_none sound_hooks_none
 
 // ── Messages ────────────────────────────────────────────────────────
 
@@ -648,9 +649,16 @@ def stepped_pair (m : WebModel) (world : World) (vw : F64) (vh : F64)
     let m2 : WebModel := { m1 with world := coop_world m1 m1.world } in
     let h : Hud := world_hud m2.world in
     let m3 : WebModel :=
-        { m2 with audio_seq := (if String.is_empty (hud_text h "sfx") then m2.audio_seq else m2.audio_seq + 1),
-                  sign_closed := (if String.is_empty (hud_text h "sign-title") then "" else m2.sign_closed) } in
-    coop_send m3
+        { m2 with sign_closed := (if String.is_empty (hud_text h "sign-title") then "" else m2.sign_closed) } in
+    // This step's sound names become pure `Command.sound`s; oak's runtime
+    // plays them after the patch. The co-op send is batched alongside.
+    let fxs : List SoundFx :=
+        if m3.sound_on then sound_fx m3.sounds (hud_text h "sfx") else List.empty in
+    let sound_cmd : Command WebFx WebMsg :=
+        Command.batch (List.map (fn (fx : SoundFx) => Command.sound fx) fxs) in
+    match coop_send m3 {
+        Pair.pair m4 coop_cmd => Pair.pair m4 (Command.batch [sound_cmd, coop_cmd])
+    }
 
 /// Fold this page's co-op state into the world: a host writes the guest's
 /// intent (which displaces the companion's follow AI), a guest copies the
@@ -1586,22 +1594,19 @@ def view (m : WebModel) : Oak.Node WebMsg :=
           status_node m,
           Html.span [Html.id_ "picked", Html.class_ ["forge-hidden"]]
               [Html.text (I64.to_string m.picked)],
-          audio_node m h,
+          music_node m h,
           (if m.screen == screen_start then start_screen m
            else if m.screen == screen_menu then menu_screen m
            else play_overlay m h) ]
 
-/// The audio bridge's input (`web/index.html` plays it): this step's sound
-/// events, a counter that changes whenever there are new ones, the music
-/// for the current screen and the two switches. Hidden.
-def audio_node (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
+/// The music bridge's input (`web/index.html`'s sequencer): the track for the
+/// current screen and the music switch. Sound effects are `Command.sound`
+/// values now, played by oak's Web Audio runtime. Hidden.
+def music_node (m : WebModel) (h : Hud) : Oak.Node WebMsg :=
     let music : String := if m.screen == screen_start then "menu" else hud_text h "music" in
     Html.span [ Html.id_ "forge-audio", Html.class_ ["forge-hidden"],
-                Html.attr "data-seq" (I64.to_string m.audio_seq),
-                Html.attr "data-sfx" (hud_text h "sfx"),
                 Html.attr "data-music" music,
                 Html.attr "data-paused" (if m.screen == screen_play then "0" else "1"),
-                Html.attr "data-sound" (if m.sound_on then "1" else "0"),
                 Html.attr "data-music-on" (if m.music_on then "1" else "0") ] List.empty
 
 /// A tutorial sign's card: open while the player is near a sign whose card
@@ -1922,8 +1927,9 @@ def web_host : Host IO WebFx WebMsg := Host.host run_fx
 // ── The program and the exports ─────────────────────────────────────
 
 /// The page as an Oak program over `a` and `rig` (mount only).
-pub def web_program (a : App) (rig : CameraRig) (hooks : CoopHooks) : Program WebModel WebMsg WebFx :=
-    Program.with_subs (model_new a rig hooks) update view subscriptions
+pub def web_program (a : App) (rig : CameraRig) (hooks : CoopHooks) (sounds : SoundHooks)
+    : Program WebModel WebMsg WebFx :=
+    Program.with_subs (model_new a rig hooks sounds) update view subscriptions
 
 /// The program a tick needs. `Runtime.tick` reads only update/view/
 /// subscriptions from it; the mounted model is in oak's state, so `init` is
@@ -1933,9 +1939,10 @@ pub def web_program_blank : Program WebModel WebMsg WebFx :=
     Program.with_subs model_blank update view subscriptions
 
 /// The `oak_mount` body. The hooks are the game's half of co-op (its state
-/// frame, its own intent); the demo passes `coop_hooks_none`.
-pub def web_mount (a : App) (rig : CameraRig) (hooks : CoopHooks) : IO Unit :=
-    Runtime.mount (web_program a rig hooks)
+/// frame, its own intent) and its name -> `SoundFx` mapping; the demo passes
+/// `coop_hooks_none` and `sound_hooks_none`.
+pub def web_mount (a : App) (rig : CameraRig) (hooks : CoopHooks) (sounds : SoundHooks) : IO Unit :=
+    Runtime.mount (web_program a rig hooks sounds)
 
 /// The `oak_dispatch_event` body.
 pub def web_dispatch (handler : I64) : IO Unit := Runtime.dispatch handler

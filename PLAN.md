@@ -1184,10 +1184,11 @@ Each engine phase lands with the game features that need it.
     program on the first frame that wants one and draws a full-screen
     triangle first, with depth off.
   - **Sound.** Each frame's events go into the HUD entry `sfx` (cleared first
-    every frame), and the music id into `music`. The page mirrors them on a
-    hidden `#forge-audio` element, and `web/audio.js` plays them: synthesized
-    effects and a step-sequencer loop per level. `AUDIO.md` is the sound
-    design.
+    every frame), and the music id into `music`. `forge_app` maps the names
+    through the game's `SoundHooks` (`src/sound.mo`) to pure `SoundFx` values;
+    oak's Web Audio runtime plays them (`Command.sound`). The music is still a
+    step-sequencer loop per level in `web/audio.js`, fed by the hidden
+    `#forge-audio` element. `AUDIO.md` is the sound design.
   - **Page.** The goal **ends the level**: `mo.banner` writes `won`,
     `has-next` and `stars` to the HUD, and the play systems (`think`, `move`,
     `signs`) stop, so Mo cannot run off the goal behind the card. The page
@@ -1448,11 +1449,13 @@ Recorded in full, with repros and the workarounds above, in
 | G24 | the `json` mote's reader silently truncates decimals: `Json.parse "[1.5, 2.25]"` then `Json.to_string` gives `[1,2]`, with no error (its `number_from_parts` builds an `int`; the `float` variant is never produced). Verified on the `aaf39e36` pin with a throwaway test in `motes/forge-online` | `forge-gltf` reads JSON itself (`lib::jv`): number lexemes go through std's `Parse.f64`; forge-online keeps its integer-only wire |
 | G25 | a name clash between a NEW type and an existing one in another mote (`forge_gltf.jv::Step` vs `forge_schedule.system::Step`) passes `monad check` and native tests, then breaks the wasm build's whole-program elaboration in an UNRELATED module: `forge_schedule.schedule::time_advance: cannot resolve { .. }`. Same family as G19; the error names neither clashing declaration. Verified with `scripts/web-build.sh mo-venture` on the `aaf39e36` pin | renamed to `JvStep` (and `forge-render`'s `Span` to `LightSpan`, which clashes with `fmt`'s) |
 | G26 | the wasm build accepts affine misuse the native check rejects: `web.mo` with a match-bound `r` used twice, a `msg : WebMsg` captured by two handlers, etc. built to a working `app.wasm`, while `monad test motes/forge-app` (which type-checks `web.mo`) reported "used 2 times but is affine". Verified on the `aaf39e36` pin | run the forge-app native tests (with the lock copies) after editing `web.mo`, not only the web build |
-| G27 | `web_wasm` has no audio API (no Web Audio, no `<audio>` control) | Mo Venture's game names its sound events in the HUD; the page mirrors them on a hidden element, and `web/audio.js` plays them with Web Audio |
+| G27 | `web_wasm` had no audio API (no Web Audio, no `<audio>` control) | **closed at `282912f5`**: `web_event` (`SoundFx`, `MediaCmd`, `Wave`), `web_wasm` (`Audio`, `MediaElement`), oak (`Command.sound`/`media`) and the `oak_wasm` runtime. Mo Venture's effects are `Command.sound` from `src/sound.mo`; `web/audio.js` keeps only the music sequencer |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge has not yet dropped those workarounds; that's the next cleanup. G4 now makes an unresolved `use` an error.
 
-The `0da9c1f6` pin (2026-11-25) carries `init::math`: `F64.sqrt`, `F64.sin`/`cos`/`atan2`, `F64.abs`/`min`/`max`/`clamp`, the rounding family, `F64.exp`/`ln`/`pow`, and `I64.to_f64`. It is pure Monad over the arithmetic natives, so it works natively and on wasm. Forge's `motes/forge-math/src/num.mo` is now a set of one-line aliases onto it (two keep a guard: `f64_sqrt` of a negative is 0, `f64_round` is ties-to-even). The newest published nightly (`nightly-2026-11-24-a668d7b`) predates `init::math`, while the lock is at `0da9c1f6`, and the compiler reads the ambient `init` from the active toolchain home; until the next nightly ships, builds need a compiler built from the checkout plus `MONAD_HOME` at a home whose active install is that checkout — see AGENTS.md.
+The `0da9c1f6` pin (2026-11-25) carries `init::math`: `F64.sqrt`, `F64.sin`/`cos`/`atan2`, `F64.abs`/`min`/`max`/`clamp`, the rounding family, `F64.exp`/`ln`/`pow`, and `I64.to_f64`. It is pure Monad over the arithmetic natives, so it works natively and on wasm. Forge's `motes/forge-math/src/num.mo` is now a set of one-line aliases onto it (two keep a guard: `f64_sqrt` of a negative is 0, `f64_round` is ties-to-even).
+
+The `282912f5` pin (2026-11-27) carries Web Audio and media control (G27): the pure `SoundFx`/`MediaCmd` vocabulary in `web_event`, the imperative `Audio`/`MediaElement` surface in `web_wasm`, `Command.sound`/`Command.media` in oak, and the `oak_wasm` runtime that plays them. Mo Venture uses `Command.sound` for effects and keeps `web/audio.js` only as the music sequencer. The pin also adds the `log` mote (used by the broker). `nightly-2026-11-27-282912f5` matches it, so the `MONAD_HOME` workaround above is no longer needed for this pin. The stricter whole-program qualifier in this nightly required explicit `forge_app::input` imports and unique recursive helper names in mo-venture; see the pin commit.
 
 ## TDD approach
 
