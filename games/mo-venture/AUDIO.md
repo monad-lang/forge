@@ -87,6 +87,11 @@ the render dependency-free; `decodeAudioData` and `<audio>` accept it
 everywhere. (22 kHz is enough for the chiptune material and halves the music
 size; the effects keep 44.1 kHz for the noise bursts.)
 
+The WAVs are stored in **Git LFS** (`.gitattributes`: `*.wav`), so the Git
+history holds ~150-byte pointers while the 3.4 MB of audio lives in the LFS
+store. Run `git lfs install` once and `git lfs pull` after cloning; without
+LFS the assets are pointer files and the page cannot play them.
+
 ```sh
 node scripts/render-audio.mjs            # rewrite the assets
 node scripts/render-audio.mjs --check    # fail if the files are stale

@@ -13,6 +13,9 @@ backend. `games/mo-venture` is an example game built on it. See
   static Boehm GC, and sets `MONAD_WEB_CC` for wasm builds. Run everything
   through `devenv shell -- <command>` or inside `devenv shell`.
 - The `monad` toolchain on `PATH`.
+- [Git LFS](https://git-lfs.com): Mo Venture's sound effects and music under
+  `games/mo-venture/web/audio/` are LFS objects. Run `git lfs install` once
+  and `git lfs pull` after cloning, or those files arrive as pointer text.
 - For the browser demo:
   - a **monad checkout** next to this repo (`../monad`, or point
     `MONAD_SRC` at it) that has the `web_wasm` commit pinned in
