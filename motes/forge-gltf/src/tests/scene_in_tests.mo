@@ -92,6 +92,23 @@ def test_a_matrix_node_decomposes : Bool :=
             }
     }
 
+// glTF 2.0 allows a document with nodes but no `scenes`; the importer falls
+// back to every node as a root, so a child is also listed there. It must be
+// spawned once (under its parent), not again as a root.
+def nodes_only_doc : String :=
+    String.concat_list
+        ["{\"asset\":{\"version\":\"2.0\"},",
+         "\"nodes\":[{\"name\":\"root\",\"children\":[1]},{\"name\":\"child\"}]}"]
+
+#[test]
+def test_a_nodes_only_document_imports_each_node_once : Bool :=
+    match import_of nodes_only_doc {
+        Option.none => false,
+        Option.some imp0 =>
+            let imp : GltfImport := imp0 in
+            List.length (import_nodes imp) == 2 && List.length (import_roots imp) == 1
+    }
+
 def warned_doc : String :=
     String.concat_list
         ["{\"asset\":{\"version\":\"2.0\"},\"scene\":0,",

@@ -14,7 +14,7 @@
 // and skipped, never silently ignored.
 
 use std::derive {}
-use std::list {List.filter}
+use std::list {List.filter, List.any}
 use init::copy {Copy}
 use init::clone {Clone}
 use forge_core::ecs {World, Entity, Spawned, empty_world}
@@ -227,6 +227,10 @@ def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List Mes
             if depth > 64
             then walk_go g all meshes mats rest parent_ix parent_e depth
                     { st with warns := warn_of "node tree deeper than 64; the rest was skipped" st.warns }
+            else if List.any (fn (v : I64) => v == ix) st.visited
+            then // Already spawned under an earlier root (a document without
+                 // `scenes` lists every node as a root, children included).
+                walk_go g all meshes mats rest parent_ix parent_e depth st
             else
                 match List.get ix (Shared.get all) {
                     Option.none =>
