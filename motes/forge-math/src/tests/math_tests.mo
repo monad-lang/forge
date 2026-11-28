@@ -8,6 +8,7 @@ use lib::{Vec3, vec3, v3_dot, v3_sub, v3_normalize,
           Quat, quat_identity, quat_from_axis_angle, quat_rotate, quat_slerp,
           Mat4, mat4_identity, mat4_mul, mat4_mul_vec4, mat4_transform_point,
           mat4_translate, mat4_scale, mat4_trs, mat4_perspective, mat4_look_at,
+          Mat4Trs, mat4_to_trs, mat4_max_diff,
           Vec4, vec4,
           Ray, ray, ray_at, AABB, aabb, Sphere, sphere,
           ray_intersects_aabb, ray_intersects_sphere, aabb_intersects_aabb}
@@ -24,6 +25,26 @@ def test_mvp_is_a_rigid_motion_at_identity : Bool :=
     let b : Vec3 := mat4_transform_point mvp (vec3 1.0 0.0 0.0) in
     let d : Vec3 := v3_sub b a in
     v3_dot d d > 0.0
+
+/// A model matrix decomposes back to a matrix that rebuilds it, including a
+/// mirrored (negative-determinant) scale.
+#[test]
+def test_mat4_decomposes_back_to_the_same_matrix : Bool :=
+    let t : Vec3 := vec3 1.0 2.0 3.0 in
+    let q : Quat := quat_from_axis_angle (vec3 0.0 1.0 0.0) 0.7 in
+    let s : Vec3 := vec3 2.0 0.5 3.0 in
+    let m : Mat4 := mat4_trs t q s in
+    let d : Mat4Trs := mat4_to_trs m in
+    mat4_max_diff m (mat4_trs d.translation d.rotation d.scale) < 0.0001
+
+#[test]
+def test_mat4_decomposes_a_mirrored_scale : Bool :=
+    let t : Vec3 := vec3 (0.0 - 1.0) 2.0 0.5 in
+    let q : Quat := quat_from_axis_angle (vec3 0.0 0.0 1.0) (0.0 - 0.4) in
+    let s : Vec3 := vec3 2.0 0.5 (0.0 - 3.0) in
+    let m : Mat4 := mat4_trs t q s in
+    let d : Mat4Trs := mat4_to_trs m in
+    mat4_max_diff m (mat4_trs d.translation d.rotation d.scale) < 0.0001
 
 #[test]
 def test_trs_places_a_point_at_the_translation : Bool :=

@@ -505,6 +505,39 @@ pub def gltf_scene_extras (g : GltfIn) : Jv :=
         Option.none => Jv.jnull
     }
 
+/// Material `i`'s name ("" when absent).
+pub def gltf_material_name (g : GltfIn) (i : I64) : String :=
+    match nth (jv_list_of g.doc "materials") i {
+        Option.none => "",
+        Option.some m => jv_str_or m "name" ""
+    }
+
+/// Does material `i` carry `KHR_materials_unlit`?
+pub def gltf_material_unlit (g : GltfIn) (i : I64) : Bool :=
+    match nth (jv_list_of g.doc "materials") i {
+        Option.none => false,
+        Option.some m =>
+            match jv_get m "extensions" {
+                Option.none => false,
+                Option.some e =>
+                    match jv_get e "KHR_materials_unlit" {
+                        Option.none => false,
+                        Option.some _ => true
+                    }
+            }
+    }
+
+/// Material `i`'s `roughnessFactor` (1.0 when absent).
+pub def gltf_material_roughness (g : GltfIn) (i : I64) : F64 :=
+    match nth (jv_list_of g.doc "materials") i {
+        Option.none => 1.0,
+        Option.some m =>
+            match jv_get m "pbrMetallicRoughness" {
+                Option.none => 1.0,
+                Option.some p => jv_num_or p "roughnessFactor" 1.0
+            }
+    }
+
 /// Material `i`'s base colour (white when absent).
 pub def gltf_material_color (g : GltfIn) (i : I64) : List F64 :=
     match nth (jv_list_of g.doc "materials") i {

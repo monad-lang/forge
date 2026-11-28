@@ -22,3 +22,11 @@ pub use lib::gltf {
 }
 
 pub use lib::world_io {world_to_gltf}
+
+pub use lib::scene_in {
+    GltfImportNode, import_node_index, import_node_entity, import_node_parent,
+    import_node_children, import_node_depth, import_node_name, import_node_mesh,
+    import_node_material, import_node_local, import_node_extras,
+    GltfImport, import_assets, import_world, import_roots, import_nodes, import_warnings,
+    gltf_to_world, gltf_warnings
+}

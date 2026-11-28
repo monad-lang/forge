@@ -10,8 +10,8 @@ use lib::vec {
     Vec3, vec3, v3_add, v3_dot, v3_cross, v3_scale, v3_normalize, v3_sub,
     Vec4, vec4, v4_add, v4_scale
 }
-use lib::quat {Quat, quat_from_axis_angle}
-use lib::num {f64_sin, f64_cos, f64_abs}
+use lib::quat {Quat, quat_from_axis_angle, quat_from_basis}
+use lib::num {f64_sin, f64_cos, f64_abs, f64_sqrt}
 
 // ── Mat3 ────────────────────────────────────────────────────────────
 
@@ -162,6 +162,33 @@ pub def mat4_rotate_axis_angle (axis : Vec3) (angle : F64) : Mat4 :=
 /// `T * R * S` -- the usual model matrix.
 pub def mat4_trs (t : Vec3) (q : Quat) (s : Vec3) : Mat4 :=
     mat4_mul (mat4_translate t) (mat4_mul (mat4_from_quat q) (mat4_scale s))
+
+/// A model matrix decomposed into translation, rotation and scale. A
+/// negative determinant is represented by a negative z scale and a flipped
+/// z axis in the rotation, so `mat4_trs t r s` rebuilds the original.
+#[derive Copy Clone Debug]
+pub struct Mat4Trs {
+    translation : Vec3,
+    rotation : Quat,
+    scale : Vec3
+}
+
+pub def mat4_to_trs (m : Mat4) : Mat4Trs :=
+    let cx : Vec3 := vec3 m.cx.x m.cx.y m.cx.z in
+    let cy : Vec3 := vec3 m.cy.x m.cy.y m.cy.z in
+    let cz : Vec3 := vec3 m.cz.x m.cz.y m.cz.z in
+    let sx : F64 := f64_sqrt (v3_dot cx cx) in
+    let sy : F64 := f64_sqrt (v3_dot cy cy) in
+    let sz : F64 := f64_sqrt (v3_dot cz cz) in
+    let ax : Vec3 := if sx > 0.0 then v3_scale cx (1.0 / sx) else vec3 1.0 0.0 0.0 in
+    let ay : Vec3 := if sy > 0.0 then v3_scale cy (1.0 / sy) else vec3 0.0 1.0 0.0 in
+    let az0 : Vec3 := if sz > 0.0 then v3_scale cz (1.0 / sz) else vec3 0.0 0.0 1.0 in
+    let det : F64 := v3_dot cx (v3_cross cy cz) in
+    let flipped : Bool := det < 0.0 in
+    let az : Vec3 := if flipped then v3_scale az0 (0.0 - 1.0) else az0 in
+    let sz2 : F64 := if flipped then 0.0 - sz else sz in
+    { translation := mat4_translation m, rotation := quat_from_basis ax ay az,
+      scale := vec3 sx sy sz2 : Mat4Trs }
 
 pub def mat4_transpose (m : Mat4) : Mat4 :=
     { cx := vec4 m.cx.x m.cy.x m.cz.x m.cw.x,

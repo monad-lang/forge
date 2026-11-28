@@ -29,7 +29,7 @@ pub use lib::vec {
 pub use lib::quat {
     Quat, quat, quat_identity, quat_conj, quat_length_sq, quat_length,
     quat_normalize, quat_mul, quat_vec, quat_rotate, quat_rotate_inv,
-    quat_from_axis_angle, quat_from_z_angle, quat_lerp, quat_slerp, quat_angle,
+    quat_from_axis_angle, quat_from_z_angle, quat_from_basis, quat_lerp, quat_slerp, quat_angle,
     quat_same_rotation
 }
 pub use lib::mat {
@@ -39,6 +39,7 @@ pub use lib::mat {
     mat4_translation, mat4_identity, mat4_mul_vec4, mat4_mul,
     mat4_transform_point, mat4_transform_dir, mat4_translate, mat4_scale,
     mat4_uniform_scale, mat4_from_quat, mat4_rotate_axis_angle, mat4_trs,
+    Mat4Trs, mat4_to_trs,
     mat4_transpose, mat4_perspective, mat4_orthographic, mat4_look_at,
     mat4_to_mat3, mat4_to_list, mat4_inverse, mat4_max_diff
 }

@@ -59,6 +59,39 @@ pub def quat_from_axis_angle (axis : Vec3) (angle : F64) : Quat :=
     let a : Vec3 := v3_normalize axis in
     { x := a.x * s, y := a.y * s, z := a.z * s, w := f64_cos half : Quat }
 
+/// The rotation whose local axes are the columns `x`, `y`, `z` of an
+/// orthonormal basis (Shepperd's method). Used to decompose a glTF matrix
+/// node; a non-orthonormal basis gives the closest rotation after a
+/// normalize, so callers should pass unit columns.
+pub def quat_from_basis (x : Vec3) (y : Vec3) (z : Vec3) : Quat :=
+    let m00 : F64 := x.x in
+    let m01 : F64 := y.x in
+    let m02 : F64 := z.x in
+    let m10 : F64 := x.y in
+    let m11 : F64 := y.y in
+    let m12 : F64 := z.y in
+    let m20 : F64 := x.z in
+    let m21 : F64 := y.z in
+    let m22 : F64 := z.z in
+    let tr : F64 := m00 + m11 + m22 in
+    let q : Quat :=
+        if tr > 0.0
+        then
+            let s : F64 := f64_sqrt (tr + 1.0) * 2.0 in
+            quat ((m21 - m12) / s) ((m02 - m20) / s) ((m10 - m01) / s) (0.25 * s)
+        else if m00 > m11 && m00 > m22
+        then
+            let s : F64 := f64_sqrt (1.0 + m00 - m11 - m22) * 2.0 in
+            quat (0.25 * s) ((m01 + m10) / s) ((m02 + m20) / s) ((m21 - m12) / s)
+        else if m11 > m22
+        then
+            let s : F64 := f64_sqrt (1.0 + m11 - m00 - m22) * 2.0 in
+            quat ((m01 + m10) / s) (0.25 * s) ((m12 + m21) / s) ((m02 - m20) / s)
+        else
+            let s : F64 := f64_sqrt (1.0 + m22 - m00 - m11) * 2.0 in
+            quat ((m02 + m20) / s) ((m12 + m21) / s) (0.25 * s) ((m10 - m01) / s) in
+    quat_normalize q
+
 pub def quat_from_z_angle (angle : F64) : Quat :=
     quat_from_axis_angle (vec3 0.0 0.0 1.0) angle
 
