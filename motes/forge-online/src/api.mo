@@ -63,10 +63,38 @@ pub def err_not_found : String := "not_found"
 
 pub def err_method_not_allowed : String := "method_not_allowed"
 
-/// `{"error":"<code>","message":"<short human text>"}`. The message is ours
-/// and intentionally vague about which internal check failed.
+/// `{"error":"<code>","message":"<short human text>"}`. The code is stable;
+/// the message names the failing check so a client (and an operator reading
+/// the log) can act on it.
 pub def error_json (code : String) (message : String) : String :=
     Json.to_string
         (Json.make_object_pairs
             [Pair.pair "error" (Json.make_str code),
              Pair.pair "message" (Json.make_str message)])
+
+def json_str_member (body : String) (key : String) : String :=
+    match Json.parse body {
+        Result.err _ => "",
+        Result.ok j =>
+            match Json.get_object j {
+                Result.err _ => "",
+                Result.ok o =>
+                    match Json.object_get key o {
+                        Option.none => "",
+                        Option.some v =>
+                            match Json.get_str v {
+                                Result.ok s => s,
+                                Result.err _ => ""
+                            }
+                    }
+            }
+    }
+
+/// The `message` member of an error body; `""` when the body is not the
+/// broker's JSON.
+pub def error_message_decode (body : String) : String :=
+    json_str_member body "message"
+
+/// The stable `error` code of an error body; `""` when absent.
+pub def error_code_decode (body : String) : String :=
+    json_str_member body "error"

@@ -160,12 +160,15 @@ def fetch_text (d : AtpDeps) (url : String) : IO (Result String String) := do {
         Result.ok u => do {
             let r <- OauthHttp.send_get d.http u Headers.empty;
             match r {
-                Result.err e => IO.pure (Result.err (OauthError.to_string e)),
+                Result.err e =>
+                    IO.pure (Result.err (String.concat "GET " (String.concat url
+                        (String.concat ": " (OauthError.to_string e))))),
                 Result.ok resp0 =>
                     let resp : Response := resp0 in
                     if resp.status == 200u16
                     then IO.pure (Result.ok (body_text resp))
-                    else IO.pure (Result.err "upstream request failed")
+                    else IO.pure (Result.err (String.concat "GET " (String.concat url
+                        (String.concat " -> HTTP " (U16.to_string resp.status)))))
             }
         }
     }

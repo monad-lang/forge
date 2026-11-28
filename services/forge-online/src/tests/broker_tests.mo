@@ -3,6 +3,9 @@
 // dev provider) with synthetic Requests.
 
 use init::clone {Clone}
+use std::ref {Ref, Ref.get, Ref.set}
+use log::level {LogLevel, LogLevel.name}
+use log::logger {Logger}
 use http::types {Body, Headers, Method, Request, Response, Uri}
 use moon::static_files {StaticConfig, Static.new_cache}
 use oauth::state {OauthStateStore.new}
@@ -11,11 +14,13 @@ use jsonwebtoken::verifier {JwtVerifier}
 use lib::atproto_verify {atp_deps_new}
 use forge_online::{
     Provider, Whoami, whoami_decode, whoami_csrf, whoami_identity, identity_subject,
-    path_providers, path_me, path_logout, path_dev_session, path_client_metadata
+    path_providers, path_me, path_logout, path_dev_session, path_client_metadata,
+    path_atproto_session
 }
 use lib::config {Config}
 use lib::session {forge_sessions_new}
 use lib::dispatch {AppState, dispatch, dispatch_t, coop_new, coop_tickets, coop_relay}
+use lib::obs {obs_quiet, obs_request, obs_reject, obs_level}
 use moon::handler_t {HandlerT}
 
 def test_config : Config :=
@@ -28,7 +33,7 @@ def test_config : Config :=
       steam_openid_url := "https://steamcommunity.com/openid/login",
       providers := [Provider.atproto, Provider.steam, Provider.dev] : Config }
 
-def make_state : IO (Option AppState) := do {
+def make_state_with (log : Logger) : IO (Option AppState) := do {
     let sr <- forge_sessions_new test_config;
     match sr {
         Result.err _ => IO.pure Option.none,
@@ -43,11 +48,24 @@ def make_state : IO (Option AppState) := do {
             let st : AppState :=
                 { cfg := test_config, sessions := sessions, states := states, atp := atp,
                   static_cfg := StaticConfig.default test_config.static_dir, cache := cache,
-                  relay := relay, tickets := tickets
+                  relay := relay, tickets := tickets, log := log
                   : AppState };
             IO.pure (Option.some st)
         }
     }
+}
+
+def make_state : IO (Option AppState) := make_state_with obs_quiet
+
+/// A logger whose lines collect in a ref, for asserting the observability
+/// output without a file.
+def capture_logger : IO (Pair Logger (Ref (List String))) := do {
+    let lines <- Ref.new (List.empty : List String);
+    let sink := fn (line : String) => do {
+        let ls <- Ref.get lines;
+        Ref.set lines (List.cons line ls)
+    };
+    IO.pure (Pair.pair (Logger.with_sink LogLevel.info sink) lines)
 }
 
 def uri_of (path : String) : Uri :=
@@ -222,3 +240,73 @@ def test_the_socket_route_refuses_an_unknown_ticket : IO Bool := do {
         }
     }
 }
+
+/// A signed-out `/api/me` logs the route and the reason, which is the point
+/// of the broker instrumentation: the page can show the same reason.
+#[test]
+def test_a_refused_me_is_logged : IO Bool := do {
+    let cap <- capture_logger;
+    match cap {
+        Pair.pair log lines => do {
+            let st_r <- make_state_with log;
+            match st_r {
+                Option.none => IO.pure false,
+                Option.some st => do {
+                    let res <- dispatch st (get path_me);
+                    let ls <- Ref.get lines;
+                    let all : String := String.concat_list ls;
+                    IO.pure (res.status == 401u16
+                        && String.contains all "route=/api/me"
+                        && String.contains all "reason=no session cookie")
+                }
+            }
+        }
+    }
+}
+
+/// A failed atproto exchange logs the exact `verify_exchange` reason; the
+/// page shows the same string.
+#[test]
+def test_a_refused_atproto_exchange_is_logged : IO Bool := do {
+    let cap <- capture_logger;
+    match cap {
+        Pair.pair log lines => do {
+            let st_r <- make_state_with log;
+            match st_r {
+                Option.none => IO.pure false,
+                Option.some st => do {
+                    let req : Request :=
+                        with_header (post path_atproto_session) origin_header test_config.public_origin;
+                    let res <- dispatch st req;
+                    let ls <- Ref.get lines;
+                    let all : String := String.concat_list ls;
+                    IO.pure (res.status == 401u16
+                        && String.contains all "reason=missing Authorization")
+                }
+            }
+        }
+    }
+}
+
+/// The request line carries method, path, status and elapsed milliseconds.
+#[test]
+def test_a_request_line_has_method_path_status_ms : IO Bool := do {
+    let cap <- capture_logger;
+    match cap {
+        Pair.pair log lines => do {
+            let _ <- obs_request log Method.POST "/api/example" 503u16 12i64;
+            let ls <- Ref.get lines;
+            let all : String := String.concat_list ls;
+            IO.pure (String.contains all "method=POST"
+                && String.contains all "path=/api/example"
+                && String.contains all "status=503"
+                && String.contains all "ms=12")
+        }
+    }
+}
+
+#[test]
+def test_obs_level_parses_names : Bool :=
+    LogLevel.name (obs_level "debug") == "DEBUG"
+        && LogLevel.name (obs_level "warn") == "WARN"
+        && LogLevel.name (obs_level "nonsense") == "INFO"

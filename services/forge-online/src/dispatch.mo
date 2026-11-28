@@ -6,6 +6,8 @@
 // exchange is wired in `atproto_verify.mo` (M2); until then it fails closed.
 
 use std::ref {Ref, Ref.get, Ref.set}
+use std::io {IO.current_time}
+use log::logger {Logger}
 use json::json {Json, Json.to_string, Json.make_str, Json.make_num_int, Json.make_object_pairs}
 use forge_online::{
     identity_subject, whoami_identity, minted_token, ticket_ttl_ms, path_ws_prefix,
@@ -33,6 +35,7 @@ use forge_online::{
 }
 use lib::config {Config, config_providers_info}
 use lib::atproto_verify {AtpDeps, verify_exchange}
+use lib::obs {obs_request, obs_reject}
 use lib::tickets {TicketSource, ticket_source_new, ticket_source_table, ticket_issue}
 use lib::relay {Relay, relay_new, relay_handler, now_ms}
 use moon::handler_t {HandlerT, HttpError}
@@ -57,7 +60,9 @@ pub struct AppState {
     /// The co-op relay: its room table and its live sockets.
     relay : Relay,
     /// The ticket table, shared with the relay (which consumes from it).
-    tickets : TicketSource
+    tickets : TicketSource,
+    /// Structured request/rejection logging (`FORGE_LOG_LEVEL`).
+    log : Logger
 }
 
 // Config is immutable and the rest are shared handle values; an identity copy
@@ -184,7 +189,10 @@ def providers (st : AppState) (_req : Request) : IO Response := do {
 def me (st : AppState) (req : Request) : IO Response := do {
     let loaded <- forge_sessions_load st.sessions req;
     match loaded {
-        Option.none => IO.pure (error_response 401u16 err_unauthorized "not signed in"),
+        Option.none => do {
+            let _ <- obs_reject st.log path_me err_unauthorized "no session cookie";
+            IO.pure (error_response 401u16 err_unauthorized "not signed in")
+        },
         Option.some sess0 => do {
             let sess : Session := sess0;
             let w <- forge_sessions_whoami st.sessions sess;
@@ -202,15 +210,24 @@ def me (st : AppState) (req : Request) : IO Response := do {
 
 def logout (st : AppState) (req : Request) : IO Response := do {
     if Bool.not (origin_ok st.cfg req)
-    then IO.pure (error_response 403u16 err_forbidden "cross-origin request")
+    then do {
+        let _ <- obs_reject st.log path_logout err_forbidden "cross-origin request";
+        IO.pure (error_response 403u16 err_forbidden "cross-origin request")
+    }
     else do {
         let loaded <- forge_sessions_load st.sessions req;
         match loaded {
-            Option.none => IO.pure (error_response 401u16 err_unauthorized "not signed in"),
+            Option.none => do {
+                let _ <- obs_reject st.log path_logout err_unauthorized "no session cookie";
+                IO.pure (error_response 401u16 err_unauthorized "not signed in")
+            },
             Option.some sess0 =>
                 let sess : Session := sess0 in
                 if Bool.not (forge_sessions_csrf_ok st.sessions sess req)
-                then IO.pure (error_response 403u16 err_invalid_csrf "bad CSRF token")
+                then do {
+                    let _ <- obs_reject st.log path_logout err_invalid_csrf "csrf token mismatch";
+                    IO.pure (error_response 403u16 err_invalid_csrf "bad CSRF token")
+                }
                 else do {
                     let cookies <- forge_sessions_sign_out st.sessions req;
                     IO.pure (with_cookie_pairs cookies (common_headers Response.no_content))
@@ -257,14 +274,21 @@ def dev_session (st : AppState) (req : Request) : IO Response :=
 /// M2 replaces this with the DPoP proof + token verification pipeline.
 def atproto_session (st : AppState) (req : Request) : IO Response := do {
     if Bool.not (origin_ok st.cfg req)
-    then IO.pure (error_response 403u16 err_forbidden "cross-origin request")
+    then do {
+        let _ <- obs_reject st.log path_atproto_session err_forbidden "cross-origin request";
+        IO.pure (error_response 403u16 err_forbidden "cross-origin request")
+    }
     else do {
         let auth : Option String := Headers.get "authorization" req.headers;
         let dpop : Option String := Headers.get "dpop" req.headers;
         let url : String := String.concat st.cfg.public_origin path_atproto_session;
         let verified <- verify_exchange st.atp url auth dpop;
         match verified {
-            Result.err e => IO.pure (error_response 401u16 err_invalid_token e),
+            Result.err e => do {
+                let logged : String := Clone.clone (Shared.of e);
+                let _ <- obs_reject st.log path_atproto_session err_invalid_token logged;
+                IO.pure (error_response 401u16 err_invalid_token e)
+            },
             Result.ok v => do {
                 let id : Identity := v.identity;
                 let signed <- forge_sessions_sign_in st.sessions id;
@@ -288,11 +312,17 @@ def atproto_session (st : AppState) (req : Request) : IO Response := do {
 def ws_ticket (st : AppState) (req : Request) : IO Response := do {
     let loaded <- forge_sessions_load st.sessions req;
     match loaded {
-        Option.none => IO.pure (error_response 401u16 err_unauthorized "not signed in"),
+        Option.none => do {
+            let _ <- obs_reject st.log path_ws_ticket err_unauthorized "no session cookie";
+            IO.pure (error_response 401u16 err_unauthorized "not signed in")
+        },
         Option.some sess0 =>
             let sess : Session := sess0 in
             if Bool.not (origin_ok st.cfg req)
-            then IO.pure (error_response 403u16 err_forbidden "cross-origin request")
+            then do {
+                let _ <- obs_reject st.log path_ws_ticket err_forbidden "cross-origin request";
+                IO.pure (error_response 403u16 err_forbidden "cross-origin request")
+            }
             else do {
                 let w <- forge_sessions_whoami st.sessions sess;
                 match w {
@@ -381,10 +411,15 @@ def request_of_ctx (ctx : Ctx) : Request :=
     { method := Ctx.method ctx, uri := uri, headers := hs, version := HttpVersion.http1_1,
       body := Body.bytes bytes, params := List.empty : Request }
 
-/// The ordinary dispatcher as a `HandlerT` (nothing inside it upgrades).
+/// The ordinary dispatcher as a `HandlerT` (nothing inside it upgrades),
+/// with one JSON log line per request.
 def plain_handler (st : AppState) : HandlerT IO Response :=
     HandlerT.mk (fn (ctx : Ctx) => do {
+        let start <- IO.current_time;
         let res <- dispatch st (request_of_ctx ctx);
+        let finish <- IO.current_time;
+        let ms : I64 := I64.sub finish start;
+        let _ <- obs_request st.log (Ctx.method ctx) (Ctx.path ctx) res.status ms;
         IO.pure (Result.ok res)
     })
 

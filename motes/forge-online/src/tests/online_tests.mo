@@ -13,7 +13,7 @@ use lib::{
     providers_info_encode, providers_info_decode,
     path_providers, path_me, path_logout, path_atproto_session, path_client_metadata,
     provider_start_path, provider_callback_path,
-    err_unauthorized, error_json
+    err_unauthorized, error_json, error_message_decode, error_code_decode
 }
 
 def provider_is (a : Provider) (b : Provider) : Bool :=
@@ -163,3 +163,14 @@ def test_error_json_shape : Bool :=
     let body : String := error_json err_unauthorized "no session" in
     String.contains body "\"error\":\"unauthorized\""
         && String.contains body "\"message\":\"no session\""
+
+#[test]
+def test_error_body_decodes : Bool :=
+    let body : String := error_json "invalid_token" "the proof htu is not this endpoint" in
+    error_code_decode body == "invalid_token"
+        && error_message_decode body == "the proof htu is not this endpoint"
+
+#[test]
+def test_a_non_error_body_decodes_to_empty : Bool :=
+    error_message_decode "not json" == ""
+        && error_code_decode "{\"path\":\"/api/ws/x\"}" == ""

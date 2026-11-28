@@ -73,7 +73,10 @@ use forge_core::ecs {World, Entity, entity_id, empty_world}
 use forge_math {v3_zero}
 use forge_render {Camera, FramePlan, Picked, camera_screen_ray, pick_entity}
 use forge_render {Assets}
-use forge_online::api {path_ws_ticket, path_me, path_providers, path_logout, provider_start_path}
+use forge_online::api {
+    path_ws_ticket, path_me, path_providers, path_logout, provider_start_path,
+    error_message_decode
+}
 use forge_online::identity {
     Provider, provider_name, provider_of, provider_label, Whoami, whoami_decode, whoami_identity, whoami_csrf,
     identity_display, providers_info_decode, providers_list, ProvidersInfo, providers_client_name, providers_scope
@@ -315,8 +318,9 @@ pub type WebMsg {
     ticket_started (req : RequestId),
     /// The socket object is ready to store (from the effect).
     socket_opened (w : WebSocket),
-    /// The ticket came back: `url` is the socket URL, `""` for a refusal.
-    coop_ticket (url : String),
+    /// The ticket came back: `url` is the socket URL (`""` for a refusal),
+    /// and `reason` says why the refusal happened ("" on success).
+    coop_ticket (url : String) (reason : String),
     /// The ticket request is still pending: poll it again next frame.
     poll_again,
     /// The player wants to host.
@@ -779,12 +783,15 @@ def coop_code_ok (c : Coop) : Bool :=
 def coop_code_note (c : Coop) : Coop :=
     if coop_code_ok c then c else with_notice c bad_code_notice
 
-/// The ticket came back: `url` is the socket URL, `""` for a refusal.
-def coop_ticket (m : WebModel) (url : String) : Pair WebModel (Command WebFx WebMsg) :=
+/// The ticket came back: `url` is the socket URL, `""` for a refusal;
+/// `reason` is the broker's message (or "" when a fetch failed).
+def coop_ticket (m : WebModel) (url : String) (reason : String) : Pair WebModel (Command WebFx WebMsg) :=
     let m1 : WebModel := { m with ticket_req := Option.none } in
     if String.length url == 0
     then
-        let m2 : WebModel := { m1 with coop := failed m1.coop "could not get a co-op ticket (are you signed in?)" } in
+        let why : String :=
+            if String.is_empty reason then "the ticket request failed" else reason in
+        let m2 : WebModel := { m1 with coop := failed m1.coop (String.concat "could not get a co-op ticket: " why) } in
         settled m2
     else
         let m2 : WebModel := { m1 with coop := with_url m1.coop url } in
@@ -911,7 +918,7 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
         WebMsg.net_closed reason => coop_closed m reason,
         WebMsg.ticket_started req => settled (with_ticket m req),
         WebMsg.socket_opened w => settled (with_socket m w),
-        WebMsg.coop_ticket url => coop_ticket m url,
+        WebMsg.coop_ticket url why => coop_ticket m url why,
         WebMsg.poll_again => settled m,
         WebMsg.coop_host => coop_host m,
         WebMsg.coop_code code => settled (with_code_typed m code),
@@ -1126,6 +1133,11 @@ def drop_kind (ps : List (Pair String RequestId)) (kind : String) : List (Pair S
 
 def drop_pending (m : WebModel) (kind : String) : WebModel := { m with pending := drop_kind m.pending kind }
 
+/// The broker's `message` for a failed request, else the bare HTTP status.
+def error_reason (status : I64) (body : String) : String :=
+    let msg : String := error_message_decode body in
+    if String.is_empty msg then String.concat "status " (I64.to_string status) else msg
+
 /// A finished request. `/api/me`: 200 is a session, 401 is signed out (then
 /// the providers are fetched for the sign-in buttons), anything else means
 /// no broker answers here (a plain static server): offline, solo only.
@@ -1140,11 +1152,11 @@ def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : P
     else if kind == "atp-session" then
         (if status == 200
          then Pair.pair (signed_in_atp m body) (Command.perform WebFx.clean_url)
-         else settled { m with atp_note := String.concat "The game server did not accept the sign-in (status " (String.concat (I64.to_string status) ")"), atp_form := true })
+         else settled { m with atp_note := String.concat "The game server did not accept the sign-in: " (error_reason status body), atp_form := true })
     else if String.starts_with "level:" kind then settled (shipped_level m kind status body)
     else if kind == "import" then
         (if status == 200 then settled (imported m body)
-         else settled { m with import_note := String.concat "Could not fetch that address (status " (String.concat (I64.to_string status) ")") })
+         else settled { m with import_note := String.concat "Could not fetch that address: " (error_reason status body) })
     else if kind == "logout" then
         Pair.pair { m with me_state := me_signed_out, me_name := "", csrf := "" }
             (Command.perform (WebFx.fetch_begin "providers" path_providers 0 ""))
@@ -1809,14 +1821,15 @@ def ticket_url (origin : String) (body : String) : String :=
 def poll_ticket_effect (req : RequestId) : IO (Option WebMsg) := do {
     let state <- Fetch.poll req;
     if state == 0i64 then IO.pure (Option.some (WebMsg.poll_again))
-    else if Bool.not (state == 1i64) then IO.pure (Option.some (WebMsg.coop_ticket ""))
+    else if Bool.not (state == 1i64) then IO.pure (Option.some (WebMsg.coop_ticket "" "the ticket request failed"))
     else do {
         let status <- Fetch.status req;
-        if Bool.not (status == 200i64) then IO.pure (Option.some (WebMsg.coop_ticket ""))
+        let body <- Fetch.read req 4096i64;
+        if Bool.not (status == 200i64)
+        then IO.pure (Option.some (WebMsg.coop_ticket "" (error_reason status body)))
         else do {
             let origin <- Window.origin;
-            let body <- Fetch.read req 4096i64;
-            IO.pure (Option.some (WebMsg.coop_ticket (ticket_url origin body)))
+            IO.pure (Option.some (WebMsg.coop_ticket (ticket_url origin body) ""))
         }
     }
 }

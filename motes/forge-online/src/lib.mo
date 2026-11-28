@@ -25,7 +25,7 @@ pub use lib::api {
     err_invalid_request, err_unauthorized, err_forbidden, err_invalid_csrf,
     err_invalid_dpop_proof, err_invalid_token, err_identity_mismatch,
     err_provider_unavailable, err_rate_limited, err_not_found, err_method_not_allowed,
-    error_json
+    error_json, error_message_decode, error_code_decode
 }
 
 pub use lib::net {
