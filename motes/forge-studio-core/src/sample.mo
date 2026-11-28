@@ -1,8 +1,8 @@
 // forge-studio: the built-in sample scene and plugin.
 //
 // The sample is generated with the writer, so the writer and the importer
-// are exercised against each other; the same text is committed at
-// `motes/forge-studio/web/samples/hello.gltf` for the page smoke.
+// are exercised against each other. The web app loads this text directly
+// ("Sample"); there is no separate sample file to drift from it.
 
 use std::derive {}
 use forge_gltf::gltf {

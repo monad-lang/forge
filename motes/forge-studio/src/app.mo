@@ -254,7 +254,10 @@ def apply_document (m : StudioModel) (d : StudioDocument) (source : String) : St
 
 def fetched (m : StudioModel) (status : I64) (body : String)
     : Pair StudioModel (Command StudioFx StudioMsg) :=
-    if status == 200
+    if status < 0
+    then settled { m with pending := Option.none, status := "failed",
+                   error := "the fetch failed (network error or CORS)" }
+    else if status == 200
     then
         match studio_document_of_gltf m.url body {
             Result.err e =>
@@ -300,8 +303,18 @@ def pointer_model (m : StudioModel) (kind : String) (x : F64) (y : F64) (button 
         else input_pointer_move x y in
     { m with input := input_apply m.input ev }
 
+/// Focusing the URL field takes the keyboard away from the camera; release
+/// every held key and button so a drag that predates the focus stops.
+def typing_model (m : StudioModel) (on : Bool) : StudioModel :=
+    if on
+    then { m with typing := true, input := input_apply m.input input_focus_lost }
+    else { m with typing := false }
+
 def key_model (m : StudioModel) (code : String) (down : Bool) : StudioModel :=
-    if m.typing then m
+    // A key pressed while the URL field has focus belongs to the field, but
+    // its `keyup` must still clear the game's held-key state (the press that
+    // started a camera move may predate the focus).
+    if m.typing && down then m
     else
         let ev : InputEvent := if down then input_key_down code else input_key_up code in
         { m with input := input_apply m.input ev }
@@ -329,7 +342,7 @@ def on_frame (m : StudioModel) (t : F64) : Pair StudioModel (Command StudioFx St
                         [Command.after_render (StudioFx.step r m.app m.rig m.world m.input 0.0)]))
         }
     else
-        let dt : F64 := f64_clamp 0.0 0.05 (t - m.last_ms) in
+        let dt : F64 := f64_clamp 0.0 0.05 ((t - m.last_ms) / 1000.0) in
         match m.renderer {
             Option.none =>
                 if m.setting_up
@@ -395,7 +408,7 @@ def update (m : StudioModel) (msg : StudioMsg)
         StudioMsg.wheel dy mode =>
             settled { m with input := input_apply m.input (input_wheel (input_wheel_pixels dy mode)) },
         StudioMsg.key code down => settled (key_model m code down),
-        StudioMsg.typing on => settled { m with typing := on },
+        StudioMsg.typing on => settled (typing_model m on),
         StudioMsg.blur => settled { m with input := input_apply m.input input_focus_lost },
         StudioMsg.toggle_plugin name on =>
             settled { m with registry :=
@@ -448,7 +461,7 @@ def fetch_begin_effect (url : String) : IO (Option StudioMsg) := do {
 def fetch_poll_effect (req : RequestId) : IO (Option StudioMsg) := do {
     let state <- Fetch.poll req;
     if state == 0i64 then IO.pure Option.none
-    else if Bool.not (state == 1i64) then IO.pure (Option.some (StudioMsg.fetched 0i64 ""))
+    else if Bool.not (state == 1i64) then IO.pure (Option.some (StudioMsg.fetched (0i64 - 1i64) ""))
     else do {
         let status <- Fetch.status req;
         let body <- Fetch.read req 4000000i64;
@@ -467,8 +480,13 @@ def run_fx (fx : StudioFx) : IO (Option StudioMsg) :=
 
 // ── Event helpers ───────────────────────────────────────────────────
 
-def pointer_msg (kind : String) ({ offset_x, offset_y, button, .. } : WebEvent) : StudioMsg :=
-    StudioMsg.pointer kind offset_x offset_y button
+// A touch drag turns the camera, like the game's touch look: the orbit-nav
+// camera orbits on the secondary button, so a finger reports that button
+// (a tap still selects).
+def pointer_msg (kind : String) ({ offset_x, offset_y, button, pointer_type, .. } : WebEvent)
+    : StudioMsg :=
+    let b : I64 := if pointer_type == "touch" then 2 else button in
+    StudioMsg.pointer kind offset_x offset_y b
 
 def click_msg ({ offset_x, offset_y, .. } : WebEvent) : StudioMsg :=
     StudioMsg.click offset_x offset_y
@@ -497,8 +515,8 @@ def studio_css : String :=
         ".studio-kv{display:flex;justify-content:space-between;gap:10px;padding:1px 0;border-bottom:1px solid #1d222d}",
         ".studio-kv span:first-child{color:#8b95a7}",
         "#studio-statusbar{grid-column:1/4;grid-row:3;display:flex;gap:14px;align-items:center;padding:2px 10px;background:#1b1f2a;border-top:1px solid #2b3140;font-size:12px;color:#9aa4b5;overflow:hidden}",
-        "#studio-error{color:#ff9a9a}",
-        "#studio-notice{color:#e8c76a}",
+        "#studio-error{position:absolute;left:12px;top:12px;padding:4px 8px;background:#3a1d1d;border:1px solid #6b3030;border-radius:4px;color:#ff9a9a}",
+        "#studio-notice{position:absolute;left:12px;top:44px;padding:4px 8px;background:#2a2416;border:1px solid #5c4c22;border-radius:4px;color:#e8c76a}",
         "#studio-loading{position:absolute;left:12px;top:12px;padding:4px 8px;background:#1b1f2a;border:1px solid #2b3140;border-radius:4px}",
         "#studio-plugins{position:fixed;right:12px;top:52px;width:300px;background:#1b1f2a;border:1px solid #2b3140;border-radius:6px;padding:10px;z-index:5}",
         "#studio-plugins ul{list-style:none;margin:4px 0;padding:0}",
@@ -672,7 +690,7 @@ def statusbar (m : StudioModel) : Oak.Node StudioMsg :=
           Html.span [Html.id_ "studio-selected"] [Html.text (I64.to_string m.selected)],
           Html.span [Html.id_ "studio-camera", Html.attr "data-eye" (fmt3 (orbit_eye o)),
                      Html.attr "data-distance" (F64.to_string (orbit_distance o))] List.empty,
-          Html.span [Html.id_ "studio-plugins"] [Html.text active_names],
+          Html.span [Html.id_ "studio-active-plugins"] [Html.text active_names],
           Html.span [Html.id_ "studio-tools"] [Html.text tool_list],
           Html.span [Html.id_ "studio-warnings"] [Html.text warnings] ]
 
