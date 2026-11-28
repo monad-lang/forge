@@ -18,7 +18,7 @@
 // a collider, so clicking picks by `forge_collide` raycast and records the
 // entity id in the model (`WebMsg.click`); the HUD and the page are an Oak view.
 //
-// Run it in a browser: `devenv shell -- scripts/web-serve.sh`, then open
+// Run it in a browser: `devenv shell -- monad script web-serve`, then open
 // http://localhost:8080 (README.md, "Run the demo in a browser").
 
 use std::derive {}

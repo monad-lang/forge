@@ -377,9 +377,9 @@ games/
 └── mo-venture/                    # the example game (targets = ["web"]; bin mo-venture-web)
     ├── src/{tune,level,mo,look,rules,controls,bot,game}.mo, main.mo, tests/
     └── web/index.html
-scripts/web-build.sh [app]         # wasm build + host JS into target/web/<app>
-scripts/web-serve.sh [app]         # build + serve for a browser (README.md)
-scripts/web-smoke.sh [app]         # build + stub-GL smoke in Node, per app
+monad script web-build [app]       # wasm build + host JS into target/web/<app>
+monad script web-serve [app]       # build + serve for a browser (README.md)
+monad script web-smoke [app]       # build + stub-GL smoke in Node, per app
 tests/web/forge_webgl_smoke.mjs, mo_venture_smoke.mjs, studio_smoke.mjs
 web/                               # index.html + floor texture for the demo
 ```
@@ -410,11 +410,11 @@ forge-app 15 (8 `app`, 2 `plugin`, 5 cross-module). `ecs.mo` alone also reports 
 -w` 48 files, 0 errors (forge-webgl and `forge_app::web` included);
 `monad test -w` **312/312** — forge-core 47, forge-math 91, forge-schedule
 42, forge-scene 15, forge-reactive 35, forge-render 60, forge-app 22.
-`scripts/web-smoke.sh`: the demo builds for `wasm32-unknown-unknown` and
+`monad script web-smoke`: the demo builds for `wasm32-unknown-unknown` and
 passes the stub-GL smoke in webgl2, webgl1 and no-WebGL modes.
 After web input (same day): forge-app **37/37** (+14 `input.mo`, +1
 `app_frame_input`), so 327 in all; the other motes are unchanged. The
-smoke also asserts the keyboard move, and `scripts/web-serve.sh` serves
+smoke also asserts the keyboard move, and `monad script web-serve` serves
 `app.wasm` as `application/wasm`.
 
 **`monad check` is not the gate.** Of the failures that had to be fixed here,
@@ -815,7 +815,7 @@ As built (2026-11-17):
    cylinder and a spinning cap over a textured floor. Parity is structural
    (both backends consume the commands `frame_plan` resolves) and asserted
    natively (`test_soft_recording_and_plan_agree`); on the web side
-   `scripts/web-smoke.sh` builds the bin for `wasm32-unknown-unknown` and
+   `monad script web-smoke` builds the bin for `wasm32-unknown-unknown` and
    runs `tests/web/forge_webgl_smoke.mjs` over monad's `stub_dom`/`stub_gl`
    in webgl2, webgl1 and no-WebGL modes.
 
@@ -843,13 +843,13 @@ As built (2026-11-17):
    canvas suppresses its context menu. The demo's WASD is camera-relative
    (`orbit_forward`/`orbit_right`); the smoke asserts that and that a drag
    and the wheel change the view while an idle frame repeats exactly.
-8. **Browser run.** `scripts/web-serve.sh` builds into `target/web/` (via
-   `scripts/web-build.sh`, shared with the smoke) with `web/index.html` and
+8. **Browser run.** `monad script web-serve` builds into `target/web/` (via
+   `monad script web-build`, shared with the smoke) with `web/index.html` and
    a generated checker `forge-floor.png`, and serves it on localhost.
    README.md has the instructions.
 
 **Not done:** a manual check in a real browser (no browser in this
-environment); `scripts/web-serve.sh` is the way to do it.
+environment); `monad script web-serve` is the way to do it.
 
 ### Phase 10: forge-collide — collision detection (P7) — **done**
 
@@ -1083,14 +1083,14 @@ Each engine phase lands with the game features that need it.
       one frame per tick, because oak applies subscriptions only at mount;
       a browser `fetch` resolves between frames, so the ticket is a
       per-frame state machine, never an effect loop.
-    - **End-to-end**: `scripts/web-smoke.sh coop` plays the broker with a
+    - **End-to-end**: `monad script web-smoke coop` plays the broker with a
       scripted `WebSocket` and a stubbed `/api/ws-ticket`, and checks that a
       guest's intent moves the companion (the discriminator against the
       follow AI), that `welcome` shows the code, that state frames carry
       integers inside the wire's bound, and that `left` ends the session and
       stops sending.
   - **Still ahead:** enemies, a run cycle. Two real browsers over
-    `scripts/serve-online.sh` remains a manual check (see README).
+    `monad script serve-online` remains a manual check (see README).
 
 - **v5: mobile, speed, shading, glTF levels and a start screen (2026-11-25).**
   - **Speed.** The mo-venture smoke (Node, stub GL) went from 193–257
@@ -1192,7 +1192,7 @@ Each engine phase lands with the game features that need it.
     every frame), and the music id into `music`. The hidden `#forge-audio`
     element mirrors them, and `web/audio.js` plays the matching files under
     `web/audio/`: an effects WAV per event and a four-bar loop per level.
-    `scripts/render-audio.mjs` renders them from the old synth recipes
+    `monad script render-audio` renders them from the old synth recipes
     (sweeps, filtered noise, arpeggios, ducking); `AUDIO.md` is the sound
     design.
   - **Page.** The goal **ends the level**: `mo.banner` writes `won`,
@@ -1435,7 +1435,7 @@ Recorded in full, with repros and the workarounds above, in
 | G4 | an unresolved `use` is only a warning (`check` says 0 errors) | the stale `use lib::schedule` is fixed |
 | G5 | `web_wasm`'s GL enums have no `Copy` (the `Node` half is fixed: web_wasm declares `Copy Node` since monad `b0fe09df`) | enums rebuilt per use |
 | G6 | the web loader contract is oak-named and single-app (`Keep`) | forge exports `oak_mount`/`oak_dispatch_event`/a no-op `oak_tick` |
-| G7 | web host JS and stubs are not shipped to consumers; the loader generator and the wasm build need undocumented env | `scripts/web-smoke.sh` reads them from a monad checkout at the pin; `devenv.nix` sets `MONAD_WEB_CC` |
+| G7 | web host JS and stubs are not shipped to consumers; the loader generator and the wasm build need undocumented env | `monad script web-smoke` reads them from a monad checkout at the pin; `devenv.nix` sets `MONAD_WEB_CC` |
 | G8 | no `I64` -> `F64` in `init` | ✅ FIXED: `init::math` (monad `92f56d8e`, pin `0da9c1f6`) has `I64.to_f64`, `F64.sqrt`/`sin`/`cos`/`abs`/`round`/`floor`/…; forge-math's `f64_of_i64` and friends delegate |
 | G9 | `web_event`'s `WebEvent` cannot be named through `web_wasm`; trying breaks field access | one `WebEvent.current` getter per field in `forge_app::web` |
 | G10 | no prefix `!` on `Bool` (misleading "expected '('") | `Bool.not` |
@@ -1447,15 +1447,16 @@ Recorded in full, with repros and the workarounds above, in
 | G16 | a PRIVATE `def` in one mote clashes with a `pub def` of the same name imported from another: with `a::controller` holding a private `clip` and `b::animator` a public one, a third mote's `use b {clip}` then `clip x` fails with "`clip` is referenced from c::look but declared in b::animator, a::controller -- add an explicit `use <module> {clip}`", even though the `use` is explicit. Verified on `nightly-2026-11-21-4916d8fa`; renaming the private def fixes it. The same family as the private-struct clash (`Run`) met in Phase 11 | forge-collide's helper is `clip_along`; forge-animate's internal struct is `AnimRun` |
 | G17 | a user type named like a prelude type loses its constructor qualifier: with `pub type Signal (A : Type) { mk (x : A) }`, `match s { Signal.mk x => x }` fails with "ambiguous constructor `mk`: could resolve to either `std.derive::CopyNames` or `sys.sys::Stat`" (`sys::Signal` exists). Regressed between `b0fe09df` and `4916d8fa`; verified on `nightly-2026-11-21-4916d8fa`; renaming the type to `Sig` fixes the repro | forge-reactive's constructor is `Signal.signal_mk` |
 | G18 | `#[derive Copy]` on a large struct (~16+ fields) explodes test-driver IR codegen: `test: elaborate`/`check` are fast, then `test: ir` never appears (27 fields: >120 s). `#[derive Clone]` alone is fine; an explicit identity `Copy` is 3 s. Verified on `nightly-2026-11-22-aaf39e36` | explicit identity `Copy` instances (`Pair.pair x x`) for Mo Venture's large structs; `game_tests` 41/41 and the playthroughs 9/9 |
-| G19 | two loaded modules declare the same bare type name (`forge_core::commands::Command` and `oak::app::Command`), so the wasm build's whole-program scope resolves neither: `monad check` passes, but the build reports `forge_app.web::on_frame`/`update` "cannot resolve `{ .. }`" and `oak_wasm` "ambiguous constructor `none`". Reproduced with `scripts/web-build.sh mo-venture` on `nightly-2026-11-22-aaf39e36` | forge-core's type is `WorldCommand`; the build and all four `web-smoke` modes pass |
+| G19 | two loaded modules declare the same bare type name (`forge_core::commands::Command` and `oak::app::Command`), so the wasm build's whole-program scope resolves neither: `monad check` passes, but the build reports `forge_app.web::on_frame`/`update` "cannot resolve `{ .. }`" and `oak_wasm` "ambiguous constructor `none`". Reproduced with `monad script web-build mo-venture` on `nightly-2026-11-22-aaf39e36` | forge-core's type is `WorldCommand`; the build and all four `web-smoke` modes pass |
 | G20 | a `do` block whose result type is a non-`Unit` `IO` cannot contain a `let x : T := v in` statement: `def f (n : String) : IO Role := do { let x : String := n in IO.pure (Role.idle x) }` fails to parse with "expected '('" at the `do {`. It parses with `let x <- IO.pure n;` instead, and a `let ... in` outside a `do` block is fine. Verified on `nightly-2026-11-22-aaf39e36`. The error names the `do` brace, not the offending `let`, so the message points at the wrong line | forge-online's `relay.mo` binds every `let` in a `do` with `<-` (or hoists it into its own helper) |
 | G21 | `#[derive]` with no argument list is not rejected as a bad attribute: it silently produces no instance, and the first *use* of the type in a `do` block then reports "expected '('" at that use. Verified on `nightly-2026-11-22-aaf39e36` | always spell the list (`#[derive Copy Clone]` plus the `use std::derive` macros), or write the identity instance by hand |
 | G22 | `#[derive Copy]` fails on any struct with a *generic* field: `cannot derive Copy for a generic type`. `#[derive Copy Clone]` on a struct holding a `String` is fine, so the failure is about the derive's own codegen, not the field | forge-online's `relay.mo` writes `pub instance Copy Id` by hand |
 | G23 | a `struct` whose name shadows a prelude/`init` type (`pub struct Id { raw : String }`) type-checks, then fails to ELABORATE at the first field access on a `<-`-bound value: `let id <- ConnId.next r; relay_register r (id.raw) conn` reports "cannot resolve `{ .. }`: the matched value's type isn't known here". `monad check` passes; only `monad test` (or a build) reaches elaboration. Same family as G17, one layer down: there the *constructor* became ambiguous, here the *field* loses its type. Verified on `nightly-2026-11-22-aaf39e36` | renamed to `ConnId` and read it through a getter (`ConnId.raw_of`), with the value passed as a typed parameter |
 | G24 | the `json` mote's reader silently truncates decimals: `Json.parse "[1.5, 2.25]"` then `Json.to_string` gives `[1,2]`, with no error (its `number_from_parts` builds an `int`; the `float` variant is never produced). Verified on the `aaf39e36` pin with a throwaway test in `motes/forge-online` | `forge-gltf` reads JSON itself (`lib::jv`): number lexemes go through std's `Parse.f64`; forge-online keeps its integer-only wire |
-| G25 | a name clash between a NEW type and an existing one in another mote (`forge_gltf.jv::Step` vs `forge_schedule.system::Step`) passes `monad check` and native tests, then breaks the wasm build's whole-program elaboration in an UNRELATED module: `forge_schedule.schedule::time_advance: cannot resolve { .. }`. Same family as G19; the error names neither clashing declaration. Verified with `scripts/web-build.sh mo-venture` on the `aaf39e36` pin | renamed to `JvStep` (and `forge-render`'s `Span` to `LightSpan`, which clashes with `fmt`'s) |
+| G25 | a name clash between a NEW type and an existing one in another mote (`forge_gltf.jv::Step` vs `forge_schedule.system::Step`) passes `monad check` and native tests, then breaks the wasm build's whole-program elaboration in an UNRELATED module: `forge_schedule.schedule::time_advance: cannot resolve { .. }`. Same family as G19; the error names neither clashing declaration. Verified with `monad script web-build mo-venture` on the `aaf39e36` pin | renamed to `JvStep` (and `forge-render`'s `Span` to `LightSpan`, which clashes with `fmt`'s) |
 | G26 | the wasm build accepts affine misuse the native check rejects: `web.mo` with a match-bound `r` used twice, a `msg : WebMsg` captured by two handlers, etc. built to a working `app.wasm`, while `monad test motes/forge-app` (which type-checks `web.mo`) reported "used 2 times but is affine". Verified on the `aaf39e36` pin | run the forge-app native tests (with the lock copies) after editing `web.mo`, not only the web build |
 | G27 | `web_wasm` had no audio API (no Web Audio, no `<audio>` control) | **closed at `282912f5`**: `web_event` (`SoundFx`, `MediaCmd`, `Wave`), `web_wasm` (`Audio`, `MediaElement`), oak (`Command.sound`/`media`) and the `oak_wasm` runtime. Mo Venture still plays rendered asset files through `web/audio.js` (preload, overlapping effects, looping tracks and the goal duck are page-side); the engine vocabulary is available to other apps |
+| G28 | a `pub type` whose constructor shares its name (`pub type RtcPeer { rtc_peer }`) resolves when its own mote is checked alone, but in a whole-WORKSPACE run (`monad test -w`) `web_wasm`'s `rtc.mo` reports "cannot find `RtcPeer` in `web_wasm::types`" for a type that IS declared there (line 59). `monad check scripts`/`monad test motes/forge-app` pass; only the workspace-wide build trips it. Pre-existing at the `757167d` pin: reproduced with the whole migration stashed. Same whole-program family as G19/G25 | not caused by this repo; a pin bump is the fix. Note it here so a future `test -w` failure is not mistaken for a regression, and prefer `monad test <mote>` (plus `monad test scripts`) while the pin is old |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge has not yet dropped those workarounds; that's the next cleanup. G4 now makes an unresolved `use` an error.
 
@@ -1479,8 +1480,8 @@ The web side has no native tests (a native binary cannot link WebGL
 externs); it is gated by a wasm build plus the stub-GL smoke:
 
 ```bash
-devenv shell -- scripts/web-smoke.sh     # needs a monad checkout (MONAD_SRC, default ../monad)
-devenv shell -- scripts/web-serve.sh     # same build, served at http://localhost:8080
+devenv shell -- monad script web-smoke      # needs a monad checkout (MONAD_SRC, default ../monad)
+devenv shell -- monad script web-serve      # same build, served at http://localhost:8080
 ```
 
 **Keep the monad pin current.** `mote.toml` tracks `branch = "main"` of
@@ -1520,7 +1521,7 @@ when executed. Keep every transformer-stack path exercised by a test.
 - [x] Light: forge-render `Light` resource (`set_light` command, `plan_light`, per-fragment lighting in forge-webgl, `material_unlit`), shadow box (`light_view_projection`, texel-snapped) and `plan_casters`; forge-webgl shadow map (lazy depth texture + framebuffer + depth program, depth pass with polygon offset, 3x3 PCF on unit 1, falls back to lit-only)
 - [x] Mo Venture v2: mid-air jump, reliable taps, gem fix, movers, juice, sun and shadows, campaign of four levels, on-screen touch controls
 - [x] Mo Venture v3: Xiaozhu and Xiaomao as companions (swap control), climb, spin and slam abilities, crates/switches/gates, Vine Wall and Brick Yard, the page as an Oak program
-- [x] Mo Venture v4: two players over a WebSocket — the wire, the broker relay, the game seam and the page; `web-smoke.sh coop` drives host and guest through a scripted broker
+- [x] Mo Venture v4: two players over a WebSocket — the wire, the broker relay, the game seam and the page; `monad script web-smoke coop` drives host and guest through a scripted broker
 - [ ] Phase 12: forge-physics (rigid bodies, sequential-impulse solver over a generic `Constraint` class, joints, sleeping, render interpolation, deterministic step, character controller)
 - [x] Forge Studio M0/M1 (`motes/forge-studio-core`, `motes/forge-studio`): a generic glTF scene importer, a hierarchy/inspector/viewport web viewer with orbit/pan/zoom and picking, and a host-owned Loom-style plugin registry with a Scene info plugin. Editing/save and the native/Canopy version are later milestones (`motes/forge-studio/PLAN.md`).
-- [x] Web input: `forge_app::input` (`Input` resource, `app_frame_input`) + keyboard/pointer/wheel listeners in `forge_app::web`; demo WASD movement; browser run setup (`scripts/web-serve.sh`, `web/`, README.md)
+- [x] Web input: `forge_app::input` (`Input` resource, `app_frame_input`) + keyboard/pointer/wheel listeners in `forge_app::web`; demo WASD movement; browser run setup (`monad script web-serve`, `web/`, README.md)

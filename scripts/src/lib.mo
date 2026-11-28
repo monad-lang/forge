@@ -1,0 +1,64 @@
+// forge_scripts: the build and tooling scripts, as native modules.
+//
+//   scripts/web-build.mo      wasm build into target/web/<app>/
+//   scripts/web-serve.mo      build, then serve the page on localhost
+//   scripts/web-smoke.mo      build, then drive the page in Node over stub GL
+//   scripts/serve-online.mo   build, then serve page + auth API from the broker
+//   scripts/render-audio.mo   render Mo Venture's WAV assets
+//   scripts/lock-rev.mo       print a mote's pinned commit from mote.lock
+//
+// Each is a `[[script]]` in the workspace root's mote.toml, run by name:
+//
+//     devenv shell -- monad script web-smoke mo-venture
+//
+// The entry points are thin. The logic and its tests live here, in a real
+// mote, because a single-file script is never covered by `monad check -w`.
+//
+// The modules are split by what they know, and the split is what keeps the six
+// entry points from repeating each other:
+//
+//   args         reading a command line (the first positional, `--flags`)
+//   repo         where the checkout is, which compiler, env, child processes
+//   apps         the app table (mote, bin, page) every web script names
+//   lock         a pinned commit out of mote.lock
+//   web          the wasm build, the G2 lock dance, the build-unless-NO_BUILD step
+//   smoke        the stub-GL harnesses, the mode loop, the levels check
+//   audio::      the WAV writer, the oscillators, the noise, the track tables
+//   audio_assets the asset table over `audio::`, which render-audio renders
+//
+// The re-exports name the mote (`forge_scripts::lock`), not a bare `lock`: a
+// one-segment `use` is read relative to the importing file, so it would mean
+// this module's own sibling only by accident of position.
+//
+// Nothing imports this file: each entry point `use`s the module it needs
+// (`forge_scripts::web`, `forge_scripts::smoke`, ...), so a script's
+// dependency is a one-line fact. This list is the mote's index, and
+// `monad check` verifies every name in it.
+
+pub use forge_scripts::args {first_arg_or, has_flag, selects}
+
+pub use forge_scripts::lock {
+    LockEntry, lock_rev_for, lock_monad_rev, lock_atproto_rev, lock_monad_rev_at,
+}
+
+pub use forge_scripts::apps {
+    App, app_demo, app_mo_venture, app_studio, all_apps, app_of, app_names,
+}
+
+pub use forge_scripts::repo {
+    say, say_err, fail_as, repo_root, repo_root_or, monad_bin, monad_src, at,
+    env_or, env_flag, run_in, status_ok, keep_first,
+}
+
+pub use forge_scripts::web {
+    BuildRequest, build_request, out_dir, lock_copy_targets, web_build,
+    pinned_rev, copy_locks, remove_locks, with_lock_copies,
+    build_unless_no_build, stage_smoke_stubs,
+}
+
+pub use forge_scripts::smoke {
+    modes_for, smoke_app, smoke_coop, smoke_no_autopilot, levels_check,
+    levels_lock_targets,
+}
+
+pub use forge_scripts::audio_assets {audio_dir, render_all, tracked_files}

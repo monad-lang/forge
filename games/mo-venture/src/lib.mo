@@ -1,7 +1,7 @@
 // Mo Venture: forge's example game, a 3D platformer starring Mo. This is
 // the game logic, native and tested; the web bin is `main.mo`.
 //
-// Run it: `devenv shell -- scripts/web-serve.sh mo-venture`.
+// Run it: `devenv shell -- monad script web-serve mo-venture`.
 
 pub use lib::tune {Tune, tune, mo_radius, mo_half_height, mo_stand}
 

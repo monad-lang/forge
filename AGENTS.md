@@ -16,8 +16,13 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 | typecheck all | `monad check -w` | ~5–10 min, run in background |
 | test all (the real gate) | `monad test -w` | ~10+ min, run in background |
 | one mote, fast | copy the lock in first (below) | ~2–3 min |
-| wasm build + Node smoke | `scripts/web-smoke.sh [demo\|mo-venture]` | ~3 min per app |
-| serve the demo / the game | `scripts/web-serve.sh [mo-venture]` (port 8080) | |
+| typecheck / test the scripts | `monad check scripts`, `monad test scripts` | seconds / ~1 min |
+| wasm build + Node smoke | `monad script web-smoke [demo\|mo-venture\|studio\|coop\|levels]` | ~3 min per app |
+| serve the demo / the game | `monad script web-serve [mo-venture\|studio]` (port 8080) | |
+| wasm build only | `monad script web-build [demo\|mo-venture\|studio]` | ~2 min |
+| page + auth broker | `monad script serve-online [mo-venture]` | |
+| re-render the audio assets | `monad script render-audio` (`-- --check` to verify) | ~2 min |
+| print a pinned commit | `monad script lock-rev [mote]` | seconds |
 | update the monad pin | `monad update` | seconds |
 
 - **`monad check` passing is not enough.** Some failures only show up in
@@ -39,12 +44,70 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 - When polling a background job, don't `pkill -f 'monad ...'` or `pgrep`
   a pattern that matches your own shell's command line.
 
+## The scripts
+
+The build and tooling scripts are `[[script]]` entries in the root
+`mote.toml`, not shell files:
+
+    devenv shell -- monad script web-smoke mo-venture
+
+A script's own file (`scripts/web-smoke.mo`) is a thin argv wrapper. The logic
+and its tests live in the `forge_scripts` mote under `scripts/`, which the
+scripts reach through `[script-dependencies.<name>.forge_scripts]`.
+
+- **`monad check -w` does not cover the scripts.** `scripts/` is not a
+  `motes/*`/`games/*`/`services/*` member, so the workspace-wide check skips
+  it; run `monad check scripts` and `monad test scripts`.
+- **`monad script` passes `--` through**: `monad script render-audio --
+  --check`, because the flag would otherwise be read as the script runner's.
+- The root workspace is **virtual** (no `[mote]` table), so a script declared
+  there has no dependency closure of its own beyond `init`/`std`. That is why
+  the shared logic lives in the `forge_scripts` mote.
+
+### What each module owns
+
+`scripts/src/` is split by what a module *knows*, so an entry point adds only
+the part specific to it:
+
+| Module | Owns |
+|---|---|
+| `args.mo` | reading a command line: `first_arg_or`, `has_flag`, `selects` |
+| `repo.mo` | checkout root, `$MONAD`/`$MONAD_SRC`/`$PORT`, env flags, `run_in`, `fail_as`, `keep_first` |
+| `apps.mo` | the app table (`demo`, `mo-venture`, `studio` -> mote, bin, page) |
+| `lock.mo` | one pinned commit out of `mote.lock`, by mote name |
+| `web.mo` | the wasm build, the G2 lock dance (`with_lock_copies`), `build_unless_no_build` |
+| `smoke.mo` | the stub-GL harnesses, the GL-mode loop, the levels check |
+| `audio/` | the WAV writer, oscillators, noise, the track tables |
+| `audio_assets.mo` | the asset table over `audio/`: which effects and loops, their rates, and the write-or-check step `render-audio` runs |
+| `lib.mo` | the mote's index: one `pub use` per module, so `monad check` verifies every name |
+
+The rules that fall out of that split, and are worth keeping:
+
+- **One app-name default per script, never per step.** `first_arg_or "demo"`
+  (or `"mo-venture"` for `serve-online`, `"all"` for `web-smoke`) is the whole
+  argv contract; a script takes at most one positional.
+- **Builds go through `build_unless_no_build`.** It wraps `web_build` *and*
+  honours `NO_BUILD`; a caller never spells `web_build` plus an env check of
+  its own, which is how the three copies' "unknown app" messages had already
+  drifted apart. It answers the *exit code*, not just a message: an unknown
+  app is a usage error (`2`) and a build that ran and failed answers its own
+  status (`1`). The shell got that from `set -e` plus `web-build.sh`'s
+  `exit 2`, so the returned code is part of the contract.
+- **A member build that reaches `web_wasm` wraps its child in
+  `with_lock_copies`** (PLAN.md G2). Never `cp` + `rm` by hand: the removal is
+  the half that gets forgotten, and a forgotten copy is a lock that would be
+  committed.
+- **`fail_as "label" message code`** is the one way a script reports a failure,
+  so every message keeps its `web-build:`/`web-serve:` prefix.
+- **A multi-step script folds with `keep_first`**, so it reports the first
+  failure and not the last step's status.
+
 ## Keep the monad pin current
 
 `mote.toml` tracks monad's `main` (and now atproto-monad's `main`, which
 tracks monad's); `mote.lock` pins the commits. Run `monad update` when
 starting work. If `git_commit` in `mote.lock` changes, check that commit out
-in `../monad`, re-run `monad test -w` and `scripts/web-smoke.sh`, and commit
+in `../monad`, re-run `monad test -w` and `monad script web-smoke`, and commit
 the lock.
 
 Nightlies lag `main`, and a compiler only accepts a lock at its own commit.
@@ -62,7 +125,7 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 `~/.monad/cache` so the git motes still resolve. Then:
 
     MONAD_HOME=<home> MONAD=<home>/downloads/<tag>/monad MONAD_SRC=../monad \
-        scripts/web-build.sh mo-venture
+        monad script web-build mo-venture
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
@@ -75,18 +138,32 @@ only for a pin newer than the newest nightly.
 - **Affine by default.** A binder of a non-`Copy` type can be used once.
   - For persistent structs, write an identity instance:
     `instance Copy T { def copy (x : T) : Pair T T := Pair.pair x x }`.
+    A hand-written instance does **not** resolve from another module; a struct
+    that is read many times in one body has to be destructured once or its
+    fields bound to locals first.
   - `#[derive Copy Clone]` needs `use std::derive {}`; enums need the
     derive macros by name (`use std::derive {derive_copy, derive_clone}`).
   - A `<-`-bound value stays affine even when annotated (G3). Pass it to a
     helper with a typed parameter.
   - A value bound by a match arm (`Option.some x`) is reused after
     rebinding it: `let x : T := x0`.
-  - `List` is not `Copy`: write helpers that make one pass over it.
-- Write `==` and `+`, not `I64.beq`/`String.beq`/`I64.add`. Negate with
-  `Bool.not (e)`; there is no prefix `!` (G10).
+  - `List` is not `Copy`: write helpers that make one pass over it, or
+    `Clone.clone (Shared.of xs)` for a repeated read.
+- `==` and `+` work for `String`/`I64` in expression position; prefer them in
+  new code, but the prelude's `I64.beq`/`String.beq`/`I64.add` are what most of
+  this repo (and so the scripts) already uses, so either is fine in a match
+  guard or an `if` condition. Negate with `Bool.not (e)`; there is no prefix
+  `!` (G10).
 - `List.get idx list` takes the index first.
+- A `match` needs its scrutinee in parentheses (`match (x) {`) on the
+  right-hand side of a `let` / `:=`.
+- A `def` body that is a `let` chain uses `in`; a `do { }` block uses `;`.
+  Mixing them is the commonest parse failure.
 - No field access on a call result (`(f x).field` is "unknown variable
   'field'", G11). Bind it with `let`, or use a getter.
+- `U8.of n` type-checks but does **not** convert; use `(n : U8)`, and mask
+  first (`I64.and n 255`) so an out-of-range value cannot wrap.
+- `String.slice s start len` takes a LENGTH, not an end index.
 - `pub use` re-exports work within a mote but not across motes (G12): a
   game must depend on, and `use`, the mote that declares a type
   (`use forge_math {Vec3}`), even if `forge_app` re-exports it.
@@ -98,7 +175,7 @@ only for a pin newer than the newest nightly.
   the other's signature ("type mismatch ... found X in step_all"); give them
   unique names. Likewise, when a bare type name exists in two loaded motes
   (e.g. `Input` in `parsec::input` and `forge_app::input`), name the module:
-  `use forge_app::input {Input}`.
+  `use forge_app::input {Input}`. A bare `ok` collides with `Result.ok`.
 - `StateT` over `ResultT` miscompiles `pure` (G1). Use `FallibleWorld`.
 - A system is `WorldM Id Unit` (pure). World resources (`Time`, `Input`)
   are singleton entities read with `world_time` / `world_input`.
@@ -116,6 +193,9 @@ only for a pin newer than the newest nightly.
   engine types from their own motes (G12).
 - Collision is `forge-collide` (shapes, GJK/EPA, broad phase, queries,
   events, `move_and_slide`). Its tests are the fast loop (~30 s).
+- A module file cannot share a name with a directory in the same folder:
+  `audio.mo` next to `audio/` fails to load, and the error is reported
+  misleadingly. Name the aggregator differently (`audio_assets.mo`).
 
 ## Shell
 

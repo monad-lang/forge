@@ -1,0 +1,22 @@
+[mote]
+name = "forge_scripts"
+version = "0.1.0"
+edition = "2026"
+
+# The build and tooling scripts, as native modules instead of shell.
+#
+# This mote holds no `[[script]]` entries of its own: the scripts are declared
+# at the workspace root (`/mote.toml`), which is a VIRTUAL root with no
+# `[mote]` table, and each one depends on this mote through
+# `[script-dependencies.<name>.forge_scripts]`. Keeping the logic here rather
+# than in each `scripts/*.mo` is what makes it testable: a script file is a
+# single-file binary that `monad check -w` never sees, while a member mote's
+# modules are checked, tested and documented like any other.
+#
+# `scripts/` is not a `motes/*`/`games/*`/`services/*` member, so this mote is
+# reached by path: run `monad check scripts` (and `monad test scripts`) to
+# cover it. `init` and `std` are ambient -- every mote has them without
+# declaring them -- so there are no dependencies to list at all.
+
+[lib]
+path = "src/lib.mo"

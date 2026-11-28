@@ -3,7 +3,7 @@
 // The game does not play audio; it says what HAPPENED this frame, by name,
 // and the page plays `web/audio/sfx/<name>.wav` (`web/audio.js`, fed through
 // `forge_app::web`'s hidden `#forge-audio` element). The files are rendered
-// by `scripts/render-audio.mjs`; AUDIO.md is the sound design. The queue is
+// by `monad script render-audio`; AUDIO.md is the sound design. The queue is
 // cleared at the start of every frame (`mo.sound.clear` is the first system),
 // so after a step it holds exactly that step's events.
 //

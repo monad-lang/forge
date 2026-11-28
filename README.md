@@ -48,12 +48,12 @@ devenv shell -- monad update     # move mote.lock to upstream main's head
 
 If the commit changed, check it out in the monad checkout
 (`git_commit` in `mote.lock`), run `monad test -w` and
-`scripts/web-smoke.sh`, and commit `mote.lock`.
+`monad script web-smoke`, and commit `mote.lock`.
 
 ## Play Mo Venture
 
 ```sh
-devenv shell -- scripts/web-serve.sh mo-venture
+devenv shell -- monad script web-serve mo-venture
 ```
 
 Then open <http://localhost:8080>. The web build needs a nightly with
@@ -135,7 +135,7 @@ checkpoint. The levels float in a starry space sky.
 **Sound**: the game's step names its effects and the page plays the matching
 files under `games/mo-venture/web/audio/` (an effect WAV per event, a
 four-bar loop per level). The files are rendered by
-`scripts/render-audio.mjs`, which captures the old synthesizer's recipes;
+`scripts/src/audio/`, which captures the old synthesizer's recipes;
 `web/audio.js` mixes them. Switch effects or music off in the ☰ menu. The
 sound design, the asset list and regeneration are in
 [`games/mo-venture/AUDIO.md`](games/mo-venture/AUDIO.md).
@@ -163,7 +163,7 @@ devenv shell -- monad run games/mo-venture-assets -- import my-level.gltf
 
 The levels in code (`src/level.mo`, `src/levels.mo`) stay the source the
 native playthrough tests use; `check` fails when the shipped files differ
-from them, and `scripts/web-smoke.sh` runs it. The format is
+from them, and `monad script web-smoke` runs it. The format is
 `motes/forge-gltf` (static meshes, materials, node hierarchy, embedded
 buffers; no skins, animations or textures).
 
@@ -185,7 +185,7 @@ origin, because the co-op socket is authorised by a single-use ticket from
 `GET /api/ws-ticket`:
 
 ```sh
-devenv shell -- scripts/serve-online.sh mo-venture   # the broker, page and API
+devenv shell -- monad script serve-online mo-venture   # the broker, page and API
 ```
 
 Then open <http://127.0.0.1:8080> in two windows (a second browser profile or
@@ -203,12 +203,12 @@ forge's frame loop.
 ## Run the demo in a browser
 
 ```sh
-devenv shell -- scripts/web-serve.sh
+devenv shell -- monad script web-serve
 ```
 
 Then open <http://localhost:8080>.
 
-The script builds into `target/web/demo/` (`scripts/web-build.sh`) and serves
+The script builds into `target/web/demo/` (`monad script web-build`) and serves
 that directory on localhost. Set `PORT=9000` to change the port, or
 `NO_BUILD=1` to serve the last build again without rebuilding. Open the page
 through the server: ES modules and WebAssembly do not load from `file://`.
@@ -238,8 +238,8 @@ Loom-style plugin registry with a Scene info panel. It loads the built-in
 sample immediately, or a glTF URL from the same origin.
 
 ```sh
-devenv shell -- scripts/web-serve.sh studio     # http://localhost:8080
-devenv shell -- scripts/web-smoke.sh studio
+devenv shell -- monad script web-serve studio     # http://localhost:8080
+devenv shell -- monad script web-smoke studio
 ```
 
 The core (`motes/forge-studio-core`) is pure and native-tested; the web app
@@ -259,7 +259,7 @@ bridge plan.
 ### Without a browser
 
 ```sh
-devenv shell -- scripts/web-smoke.sh
+devenv shell -- monad script web-smoke
 ```
 
 This runs the same builds and then drives both apps in Node against monad's
@@ -270,9 +270,9 @@ running and jumping by key and the autopilot climbing the stairs. For Studio
 it checks the sample hierarchy, selection, orbit/pan/zoom and the plugin
 toggle. All then run long and fail if the wasm memory passes a ceiling
 (`HEAP_CEILING_MIB`; `LONG_FRAMES` sets the length).
-`scripts/web-smoke.sh <app>` runs one app.
+`monad script web-smoke <app>` runs one app.
 
-`scripts/web-smoke.sh coop` (or `all`, which ends with it) plays the broker
+`monad script web-smoke coop` (or `all`, which ends with it) plays the broker
 for a two-player session: a scripted `WebSocket` and a stubbed
 `/api/ws-ticket`, then Host, hello, `welcome`, state frames at the wire's
 rate, a guest intent that must move the companion, and `left`. It runs once

@@ -10,7 +10,7 @@
 //   monad run services/forge-online
 //
 // Development:
-//   scripts/serve-online.sh mo-venture
+//   devenv shell -- monad script serve-online mo-venture
 //   open http://127.0.0.1:8080
 
 use std::io {IO.println}

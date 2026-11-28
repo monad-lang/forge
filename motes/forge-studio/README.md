@@ -6,11 +6,11 @@ and milestones.
 ## Run
 
 ```sh
-devenv shell -- scripts/web-serve.sh studio   # http://localhost:8080
-devenv shell -- scripts/web-smoke.sh studio   # Node stub-DOM/GL smoke
+devenv shell -- monad script web-serve studio   # http://localhost:8080
+devenv shell -- monad script web-smoke studio   # Node stub-DOM/GL smoke
 ```
 
-Build alone: `scripts/web-build.sh studio` → `target/web/studio/`.
+Build alone: `monad script web-build studio` → `target/web/studio/`.
 
 ## Controls
 

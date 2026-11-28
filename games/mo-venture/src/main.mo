@@ -2,7 +2,7 @@
 // exports the web loader calls; the game is `lib::game` and the page (the
 // canvas, HUD and touch controls) is an Oak program in `forge_app::web`.
 //
-//   devenv shell -- scripts/web-serve.sh mo-venture   # http://localhost:8080
+//   devenv shell -- monad script web-serve mo-venture   # http://localhost:8080
 
 use forge_app::web {web_mount, web_dispatch, web_tick}
 use lib::level {skyway}

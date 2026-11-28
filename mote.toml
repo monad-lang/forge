@@ -5,6 +5,65 @@ members = [
   "services/*",
 ]
 
+# ─── Scripts ────────────────────────────────────────────────────────────
+#
+# The build and tooling scripts are `[[script]]` entries, not shell files:
+#
+#     devenv shell -- monad script web-smoke mo-venture
+#     devenv shell -- monad script web-serve            # the demo
+#
+# This is a VIRTUAL workspace root (no `[mote]` table), so a script here has no
+# dependency closure of its own beyond `init`/`std`. The shared logic therefore
+# lives in the `forge_scripts` mote under `scripts/`, reached through
+# `[script-dependencies.<name>]`; each `scripts/*.mo` is a thin argv wrapper
+# over it. That mote is not a `motes/*`/`games/*`/`services/*` member, so
+# `monad check -w` does not cover it -- run `monad check scripts` and
+# `monad test scripts`.
+
+[[script]]
+name = "web-build"
+path = "scripts/web-build.mo"
+
+[script-dependencies.web-build.forge_scripts]
+path = "scripts"
+
+[[script]]
+name = "web-serve"
+path = "scripts/web-serve.mo"
+
+[script-dependencies.web-serve.forge_scripts]
+path = "scripts"
+
+[[script]]
+name = "web-smoke"
+path = "scripts/web-smoke.mo"
+
+[script-dependencies.web-smoke.forge_scripts]
+path = "scripts"
+
+[[script]]
+name = "serve-online"
+path = "scripts/serve-online.mo"
+
+[script-dependencies.serve-online.forge_scripts]
+path = "scripts"
+
+[[script]]
+name = "render-audio"
+path = "scripts/render-audio.mo"
+
+[script-dependencies.render-audio.forge_scripts]
+path = "scripts"
+
+[[script]]
+name = "lock-rev"
+path = "scripts/lock-rev.mo"
+
+[script-dependencies.lock-rev.forge_scripts]
+path = "scripts"
+
+# ─── Workspace dependencies ─────────────────────────────────────────────
+
 [workspace.dependencies.forge_app]
 path = "motes/forge-app"
 
