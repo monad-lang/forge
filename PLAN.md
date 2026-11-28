@@ -355,19 +355,24 @@ forge/
     │       ├── lib.mo
     │       ├── shaders.mo        # GLSL ES 1.00 flat + textured
     │       └── renderer.mo       # WebGlRenderer: programs, uploads, submit
-    └── forge-app/                # App builder, plugins, IO main loop
-        ├── mote.toml             # targets = ["web"]; bin forge-app-web
-        └── src/
-            ├── lib.mo
-            ├── app.mo            # App, app_frame / app_frame_dt, CameraRig
-            ├── plugin.mo
-            ├── input.mo          # Input: keyboard/pointer state as a world resource
-            ├── orbit.mo          # Orbit camera driven by Input; follow; CameraRig resource
-            ├── hud.mo            # HUD key -> text resource, mirrored to data-hud-* on the web
-            ├── pick.mo           # world_pick: collider raycast, else mesh bounds
-            ├── web.mo            # forge_app::web: browser frame driver (web-only)
-            ├── main.mo           # demo bin
-            └── tests/app_tests.mo
+    ├── forge-app/                # App builder, plugins, IO main loop
+    │   ├── mote.toml             # targets = ["web"]; bin forge-app-web
+    │   └── src/
+    │       ├── lib.mo
+    │       ├── app.mo            # App, app_frame / app_frame_dt, CameraRig
+    │       ├── plugin.mo
+    │       ├── input.mo          # Input: keyboard/pointer state as a world resource
+    │       ├── orbit.mo          # Orbit camera driven by Input; follow; editor nav
+    │       ├── hud.mo            # HUD key -> text resource, mirrored to data-hud-* on the web
+    │       ├── pick.mo           # world_pick: collider raycast, else mesh bounds
+    │       ├── web.mo            # forge_app::web: browser frame driver (web-only)
+    │       ├── main.mo           # demo bin
+    │       └── tests/app_tests.mo
+    ├── forge-studio-core/        # platform-neutral studio document + plugins (native)
+    │   └── src/{document,importer,registry,sample}.mo, tests/
+    └── forge-studio/             # the web editor (targets = ["web"]; bin forge-studio-web)
+        ├── src/{app,main,lib}.mo
+        └── web/index.html
 games/
 └── mo-venture/                    # the example game (targets = ["web"]; bin mo-venture-web)
     ├── src/{tune,level,mo,look,rules,controls,bot,game}.mo, main.mo, tests/
@@ -375,7 +380,7 @@ games/
 scripts/web-build.sh [app]         # wasm build + host JS into target/web/<app>
 scripts/web-serve.sh [app]         # build + serve for a browser (README.md)
 scripts/web-smoke.sh [app]         # build + stub-GL smoke in Node, per app
-tests/web/forge_webgl_smoke.mjs, tests/web/mo_venture_smoke.mjs
+tests/web/forge_webgl_smoke.mjs, mo_venture_smoke.mjs, studio_smoke.mjs
 web/                               # index.html + floor texture for the demo
 ```
 
@@ -1516,4 +1521,5 @@ when executed. Keep every transformer-stack path exercised by a test.
 - [x] Mo Venture v3: Xiaozhu and Xiaomao as companions (swap control), climb, spin and slam abilities, crates/switches/gates, Vine Wall and Brick Yard, the page as an Oak program
 - [x] Mo Venture v4: two players over a WebSocket — the wire, the broker relay, the game seam and the page; `web-smoke.sh coop` drives host and guest through a scripted broker
 - [ ] Phase 12: forge-physics (rigid bodies, sequential-impulse solver over a generic `Constraint` class, joints, sleeping, render interpolation, deterministic step, character controller)
+- [x] Forge Studio M0/M1 (`motes/forge-studio-core`, `motes/forge-studio`): a generic glTF scene importer, a hierarchy/inspector/viewport web viewer with orbit/pan/zoom and picking, and a host-owned Loom-style plugin registry with a Scene info plugin. Editing/save and the native/Canopy version are later milestones (`motes/forge-studio/PLAN.md`).
 - [x] Web input: `forge_app::input` (`Input` resource, `app_frame_input`) + keyboard/pointer/wheel listeners in `forge_app::web`; demo WASD movement; browser run setup (`scripts/web-serve.sh`, `web/`, README.md)

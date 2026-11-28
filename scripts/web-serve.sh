@@ -3,6 +3,7 @@
 #
 #   devenv shell -- scripts/web-serve.sh               # the demo, http://localhost:8080
 #   devenv shell -- scripts/web-serve.sh mo-venture    # the example game
+#   devenv shell -- scripts/web-serve.sh studio        # the glTF editor
 #   PORT=9000 devenv shell -- scripts/web-serve.sh
 #   NO_BUILD=1 scripts/web-serve.sh mo-venture         # serve the last build
 #

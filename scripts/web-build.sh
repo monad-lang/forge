@@ -8,8 +8,9 @@
 #   devenv shell -- scripts/web-build.sh mo-venture    # the example game
 #   MONAD_SRC=/path/to/monad scripts/web-build.sh
 #
-# Apps:  demo        motes/forge-app,   bin forge-app-web,   page web/
-#        mo-venture  games/mo-venture,  bin mo-venture-web,  page games/mo-venture/web/
+# Apps:  demo        motes/forge-app,    bin forge-app-web,    page web/
+#        mo-venture  games/mo-venture,   bin mo-venture-web,   page games/mo-venture/web/
+#        studio      motes/forge-studio, bin forge-studio-web, page motes/forge-studio/web/
 #
 # The web host JS is NOT shipped with the toolchain or with the `web_wasm`
 # git dependency, so it comes from a monad checkout (`MONAD_SRC`, default
@@ -29,9 +30,10 @@ monad_src="${MONAD_SRC:-$root/../monad}"
 monad_bin="${MONAD:-monad}"
 app="${1:-demo}"
 case "$app" in
-    demo)       mote=motes/forge-app;  bin=forge-app-web;  page="$root/web" ;;
-    mo-venture) mote=games/mo-venture; bin=mo-venture-web; page="$root/games/mo-venture/web" ;;
-    *) echo "web-build: unknown app '$app' (demo, mo-venture)" >&2; exit 2 ;;
+    demo)       mote=motes/forge-app;    bin=forge-app-web;    page="$root/web" ;;
+    mo-venture) mote=games/mo-venture;   bin=mo-venture-web;   page="$root/games/mo-venture/web" ;;
+    studio)     mote=motes/forge-studio; bin=forge-studio-web; page="$root/motes/forge-studio/web" ;;
+    *) echo "web-build: unknown app '$app' (demo, mo-venture, studio)" >&2; exit 2 ;;
 esac
 out="$root/target/web/$app"
 

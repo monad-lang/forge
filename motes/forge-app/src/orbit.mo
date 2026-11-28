@@ -24,7 +24,8 @@ use forge_core::ecs {World, Entity, Spawned, spawn, empty_world, insert_componen
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM}
 use forge_math {
-    Vec3, vec3, v3_add, v3_scale, v3_sub, v3_length, f64_sin, f64_cos, f64_clamp, f64_abs
+    Vec3, vec3, v3_add, v3_scale, v3_sub, v3_length, v3_normalize, v3_cross,
+    f64_sin, f64_cos, f64_clamp, f64_abs
 }
 use forge_schedule {update_s, world_time, time_delta}
 use lib::app {App, CameraRig, camera_rig, app_add_system}
@@ -118,6 +119,48 @@ pub def orbit_update (o : Orbit) (i : Input) (dt : F64) : Orbit :=
     let scale : F64 := f64_clamp 0.2 5.0 (1.0 + input_wheel_delta i * orbit_zoom_speed) in
     let distance : F64 := f64_clamp o.min_distance o.max_distance (o.distance * scale) in
     orbit_mk o.target yaw pitch distance o.fovy o.min_distance o.max_distance
+
+/// Pan speed: target units per drag pixel per world unit of distance.
+pub def orbit_pan_speed : F64 := 0.0015
+
+/// Move the orbit's target in the camera's screen plane: `dx`/`dy` are a
+/// drag in pixels. The eye follows the target, so the scene slides with the
+/// pointer.
+pub def orbit_pan (o : Orbit) (dx : F64) (dy : F64) : Orbit :=
+    let eye : Vec3 := orbit_eye o in
+    let fwd : Vec3 := v3_normalize (v3_sub o.target eye) in
+    let right : Vec3 := v3_normalize (v3_cross fwd (vec3 0.0 1.0 0.0)) in
+    let up : Vec3 := v3_normalize (v3_cross right fwd) in
+    let k : F64 := o.distance * orbit_pan_speed in
+    let delta : Vec3 :=
+        v3_add (v3_scale right (0.0 - dx * k)) (v3_scale up (dy * k)) in
+    orbit_set_target o (v3_add o.target delta)
+
+/// The orbit with its distance scaled by this frame's wheel.
+pub def orbit_zoom (o : Orbit) (i : Input) : Orbit :=
+    let scale : F64 := f64_clamp 0.2 5.0 (1.0 + input_wheel_delta i * orbit_zoom_speed) in
+    orbit_mk o.target o.yaw o.pitch
+        (f64_clamp o.min_distance o.max_distance (o.distance * scale)) o.fovy
+        o.min_distance o.max_distance
+
+/// Editor navigation: secondary drag (or touch look) rotates, middle drag
+/// pans the target, the wheel zooms, Q/E and R/F rotate. The primary button
+/// stays free for picking.
+pub def orbit_nav_update (o : Orbit) (i : Input) (dt : F64) : Orbit :=
+    if input_button_held i button_middle
+    then orbit_pan (orbit_zoom o i) (input_delta_x i) (input_delta_y i)
+    else orbit_update o i dt
+
+pub def orbit_nav_step (initial : Orbit) (world : World) : World :=
+    publish world
+        (orbit_nav_update (orbit_or world initial) (world_input world)
+            (time_delta (world_time world)))
+
+pub def orbit_nav_system (initial : Orbit) : WorldM Id Unit := WorldM.modify (orbit_nav_step initial)
+
+/// `app_add_orbit_camera` with editor navigation (middle-drag pans).
+pub def app_add_orbit_nav_camera (a : App) (initial : Orbit) : App :=
+    app_add_system a "forge.orbit" update_s (orbit_nav_system initial)
 
 /// The same orbit around a new target.
 pub def orbit_set_target (o : Orbit) (target : Vec3) : Orbit :=
@@ -262,6 +305,33 @@ def test_secondary_drag_rotates : Bool :=
     let o : Orbit := orbit_update o0 i 0.016 in
     // 50 px right: yaw -0.4; 20 px up: pitch -0.16
     near o.yaw (0.0 - 0.4) && near o.pitch (0.0 - 0.16)
+
+#[test]
+def test_middle_drag_pans_without_rotating : Bool :=
+    let i : Input :=
+        input_apply_all input_empty
+            [input_pointer_move 100.0 100.0, input_pointer_down button_middle 100.0 100.0,
+             input_pointer_move 150.0 120.0] in
+    let o : Orbit := orbit_nav_update o0 i 0.016 in
+    let t : Vec3 := orbit_target o in
+    near (orbit_yaw o) 0.0 && near (orbit_pitch o) 0.0
+        && t.x < 0.0 && t.y > 0.0 && near (orbit_distance o) 10.0
+
+#[test]
+def test_secondary_drag_still_rotates_in_nav : Bool :=
+    let i : Input :=
+        input_apply_all input_empty
+            [input_pointer_move 100.0 100.0, input_pointer_down button_secondary 100.0 100.0,
+             input_pointer_move 150.0 80.0] in
+    near (orbit_yaw (orbit_nav_update o0 i 0.016)) (0.0 - 0.4)
+
+#[test]
+def test_nav_wheel_zooms_while_panning : Bool :=
+    let i : Input :=
+        input_apply_all input_empty
+            [input_pointer_move 100.0 100.0, input_pointer_down button_middle 100.0 100.0,
+             input_wheel 100.0] in
+    near (orbit_distance (orbit_nav_update o0 i 0.016)) 11.5
 
 #[test]
 def test_primary_drag_does_not_rotate : Bool :=

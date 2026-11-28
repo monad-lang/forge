@@ -4,7 +4,7 @@
 #
 #   devenv shell -- scripts/web-smoke.sh            # both apps: webgl2, webgl1, none
 #                                                   # (+ webgl1-nodepth for mo-venture: no shadow maps)
-#   devenv shell -- scripts/web-smoke.sh mo-venture # one app (or `demo`)
+#   devenv shell -- scripts/web-smoke.sh mo-venture # one app (or `demo`, `studio`)
 #   devenv shell -- scripts/web-smoke.sh coop      # mo-venture 2-player, with a
 #                                                  # scripted broker socket
 #   devenv shell -- scripts/web-smoke.sh levels    # only: shipped .gltf levels == code
@@ -58,6 +58,9 @@ levels_check() {
 only="${1:-all}"
 if [ "$only" = all ] || [ "$only" = mo-venture ] || [ "$only" = levels ]; then levels_check; fi
 if [ "$only" = all ] || [ "$only" = demo ]; then smoke demo forge_webgl_smoke.mjs; fi
+if [ "$only" = all ] || [ "$only" = studio ]; then
+    smoke studio studio_smoke.mjs
+fi
 if [ "$only" = all ] || [ "$only" = mo-venture ]; then
     smoke mo-venture mo_venture_smoke.mjs webgl1-nodepth
     # On a real host the developer's autopilot (AUTO, P) is not offered.

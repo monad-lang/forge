@@ -1,0 +1,40 @@
+[mote]
+name = "forge_studio"
+version = "0.1.0"
+edition = "2026"
+
+# Forge Studio, web-first: an Oak view over `forge_studio_core`, drawing the
+# imported scene with forge-webgl. The future native app reuses the core.
+targets = ["web"]
+
+[[bin]]
+name = "forge-studio-web"
+path = "src/main.mo"
+
+[dependencies.forge_studio_core]
+workspace = true
+
+[dependencies.forge_app]
+workspace = true
+
+# Named directly by the viewport (G12).
+[dependencies.forge_core]
+workspace = true
+
+[dependencies.forge_math]
+workspace = true
+
+[dependencies.forge_render]
+workspace = true
+
+[dependencies.forge_webgl]
+workspace = true
+
+[dependencies.web_wasm]
+workspace = true
+
+[dependencies.oak]
+workspace = true
+
+[dependencies.oak_wasm]
+workspace = true
