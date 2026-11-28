@@ -1,0 +1,22 @@
+[mote]
+name = "forge_physics"
+version = "0.1.0"
+edition = "2026"
+
+# Rigid-body physics (Phase 12): bodies from colliders, a fixed-step
+# semi-implicit Euler integrator, persistent contact manifolds and a
+# sequential-impulse solver. Native and pure; the web side gets thin glue.
+[dependencies.forge_core]
+workspace = true
+
+[dependencies.forge_math]
+workspace = true
+
+[dependencies.forge_scene]
+workspace = true
+
+[dependencies.forge_schedule]
+workspace = true
+
+[dependencies.forge_collide]
+workspace = true
