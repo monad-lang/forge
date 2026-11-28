@@ -31,7 +31,6 @@ import { imports } from '../web.js';
 import { host } from '../web_runtime.js';
 import { installDocument, body, fail, stub } from './stub_dom.mjs';
 import { installGl, glStub } from './stub_gl.mjs';
-import { installAudio, audioStub } from './stub_audio.mjs';
 
 const path = process.argv[2];
 const mode = process.argv[3] || 'webgl2';
@@ -41,7 +40,6 @@ if (!path) {
 }
 
 installDocument();
-installAudio();
 // The page asks who is signed in (`/api/me`) and loads the shipped levels
 // (`/levels/<n>.gltf`) at start. There is no broker here: `/api/me` is a
 // 404 (the start screen says "offline"), and the level files are served
@@ -140,6 +138,25 @@ host.start_ticks(instance);
 // Setup is the first frame's `after_render` effect (`oak_mount` only builds
 // the DOM), so the WebGL context and its programs exist after one tick.
 frame();
+
+// ── audio assets ──
+// `web/audio.js` fetches these by name; the build must carry every rendered
+// file (scripts/render-audio.mjs) as a WAV.
+const SFX = ['jump', 'double_jump', 'land', 'dash', 'spark', 'checkpoint', 'goal',
+  'slam', 'spin', 'crate_break', 'switch', 'gate_open', 'fall', 'zap', 'crumble', 'swap'];
+const TRACKS = ['menu', 'skyway', 'clouds', 'docks', 'spire', 'vines', 'bricks'];
+const audioDir = join(dirname(path), 'audio');
+for (const [dir, names] of [['sfx', SFX], ['music', TRACKS]]) {
+  for (const name of names) {
+    const file = join(audioDir, dir, `${name}.wav`);
+    if (!existsSync(file)) fail(`missing audio asset ${file}`);
+    const bytes = readFileSync(file);
+    if (bytes.subarray(0, 4).toString() !== 'RIFF' || bytes.subarray(8, 12).toString() !== 'WAVE') {
+      fail(`audio asset ${file} is not a WAV`);
+    }
+    if (bytes.length < 44 + 64) fail(`audio asset ${file} is empty`);
+  }
+}
 
 if (mode === 'none') {
   // The failure is reported as a message the next batch folds in.
@@ -269,14 +286,11 @@ window.fire('keyup', { code: 'Space', key: ' ' });
 frames(40);
 const [, yDown] = pos();
 if (!(yUp > y0 + 0.8)) fail(`Space lifted Mo only to y ${yUp}`);
-// Sound: the jump's `Command.sound` reached the Web Audio stub (an
-// oscillator started), and the music element names the Skyway's track.
+// Sound: the jump and the landing reached the audio bridge's element.
 {
   const a = byId('forge-audio');
+  if (!a || !(Number(a.attrs['data-seq']) >= 1)) fail(`the audio element saw no sound events (data-seq ${a && a.attrs['data-seq']})`);
   if (a.attrs['data-music'] !== 'skyway') fail(`the music for the Skyway is ${JSON.stringify(a.attrs['data-music'])}`);
-  const ctx = audioStub.contexts[0];
-  if (!ctx) fail('the jump started no Web Audio context');
-  if (!ctx.oscillators.some((o) => o.started)) fail('the jump started no oscillator');
 }
 if (!(Math.abs(yDown - y0) < 0.05)) fail(`after the jump Mo is at y ${yDown}, want back on the ground`);
 

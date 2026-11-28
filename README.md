@@ -129,10 +129,12 @@ climbing, slam, spin, crumbling ground, hazard bars). **Crumbling ground**
 bars** (glowing red) shuttle across the path and send you back to the last
 checkpoint. The levels float in a starry space sky.
 
-**Sound**: the game's step names its effects, `forge_app` maps them to
-`SoundFx` values, and oak's Web Audio runtime plays them (`Command.sound`).
-A music loop per level is still sequenced by `web/audio.js`; switch each off
-in the ☰ menu. The sound design and suggestions for recorded assets are in
+**Sound**: the game's step names its effects and the page plays the matching
+files under `games/mo-venture/web/audio/` (an effect WAV per event, a
+four-bar loop per level). The files are rendered by
+`scripts/render-audio.mjs`, which captures the old synthesizer's recipes;
+`web/audio.js` mixes them. Switch effects or music off in the ☰ menu. The
+sound design, the asset list and regeneration are in
 [`games/mo-venture/AUDIO.md`](games/mo-venture/AUDIO.md).
 
 The page is rendered by the game itself as an Oak view
