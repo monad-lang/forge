@@ -35,6 +35,9 @@ path = "motes/forge-animate"
 [workspace.dependencies.forge_gltf]
 path = "motes/forge-gltf"
 
+[workspace.dependencies.forge_studio_core]
+path = "motes/forge-studio-core"
+
 [workspace.dependencies.mo_venture]
 path = "games/mo-venture"
 
