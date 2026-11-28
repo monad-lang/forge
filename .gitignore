@@ -27,6 +27,7 @@ plans
 
 # Agents
 .opencode
+.claude/worktrees
 
 # Python bytecode from the one-off migration scripts in scripts/
 __pycache__/
