@@ -25,10 +25,7 @@ pub use lib::level {
     kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles
 }
 
-pub use lib::sound {
-    world_sound, world_sounds, world_clear_sounds, music_for,
-    sound_fx_for, mo_sound_hooks
-}
+pub use lib::sound {world_sound, world_sounds, world_clear_sounds, music_for}
 
 pub use lib::level_gltf {level_to_gltf, level_of_gltf}
 
@@ -52,7 +49,7 @@ pub use lib::look {
     Looks, Loaded, loaded_assets, loaded_looks, load, Spark, spark_name, Post, post_name,
     Goal, goal_name, Spin, spin_name, spawn_mo, level_world, spawn_level, clear_level, sun_name,
     dress_mo, redress_mo, spawn_mo_as, spawn_level_as,
-    box_name, switch_name, gate_name, box_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble
+    box_name, switch_name, gate_name, crate_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble
 }
 
 pub use lib::rules {

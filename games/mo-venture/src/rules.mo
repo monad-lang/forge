@@ -26,7 +26,7 @@ use init::clone {Clone}
 use lib::sound {world_sound}
 use lib::level {Level, Switch, Gate, switch_gate, gate_pos, gate_half, gate_id, Sign, sign_at, sign_title, sign_body}
 use lib::look {
-    Post, post_name, spark_name, goal_name, box_name, switch_name, gate_name, box_half,
+    Post, post_name, spark_name, goal_name, box_name, switch_name, gate_name, crate_half,
     hazard_name, Crumble, crumble_name, sign_name
 }
 use lib::mo {
@@ -213,7 +213,7 @@ def gate_scale (g : Gate) : Vec3 := v3_scale (gate_half g) 2.0
 /// A broken box pops like a spark (it shrinks away and is despawned).
 def break_box (world : World) (e : Entity) : World :=
     let w1 : World := world_sound (remove_component (remove_component world e box_name) e collider_name) "crate_break" in
-    set_tween w1 e (tween_then (tween_scale (v3_scale box_half 2.0) (vec3 0.05 0.05 0.05) 0.18 Easing.quad_out)
+    set_tween w1 e (tween_then (tween_scale (v3_scale crate_half 2.0) (vec3 0.05 0.05 0.05) 0.18 Easing.quad_out)
                                    TweenEnd.end_despawn)
 
 /// An opened gate sinks away the same way.

@@ -226,10 +226,12 @@ def brick_plats : List Plat :=
       plat 0.0 (n 0.5) (n 8.0) 3.0 0.5 4.0 kind_grass,       // corridor, z -12..-4
       plat 0.0 (n 0.5) (n 18.0) 3.0 0.5 6.0 kind_stone ]     // second yard, z -24..-12
 
-/// Ground points of the crate wall (each box is 1.4 x 2.4 x 1.2).
+/// Ground points of the crate wall (each box is 2.2 x 3.6 x 1.2). Three
+/// side by side span 6.6, wider than the 6-wide corridor, so there is no
+/// walk-around; the height is above the jump-plus-dash reach.
 def brick_boxes : List Vec3 :=
-    [ vec3 (n 1.2) 0.0 (n 4.0), vec3 0.0 0.0 (n 4.0), vec3 1.2 0.0 (n 4.0),
-      vec3 (n 1.2) 0.0 (n 15.0), vec3 0.0 0.0 (n 15.0), vec3 1.2 0.0 (n 15.0) ]
+    [ vec3 (n 2.2) 0.0 (n 4.0), vec3 0.0 0.0 (n 4.0), vec3 2.2 0.0 (n 4.0),
+      vec3 (n 2.2) 0.0 (n 15.0), vec3 0.0 0.0 (n 15.0), vec3 2.2 0.0 (n 15.0) ]
 
 def brick_sparks : List Vec3 :=
     [ vec3 0.0 0.7 (n 0.5), vec3 0.0 0.7 (n 5.2), vec3 0.0 0.7 (n 9.0), vec3 0.0 0.7 (n 10.5),
@@ -248,16 +250,18 @@ def brick_route : List Way :=
       way 0.0 0.0 (n 22.0) act_walk ]
 
 def brick_signs : List Sign :=
-    [ sign 1.9 0.0 (n 1.6) "Slam" "Crates are too tall to jump. As Xiaozhu (the piggy), jump and press SLAM (X) in the air to smash down through them.",
-      sign 1.9 0.0 (n 5.6) "Spin" "Gates open from switches. As Xiaomao (the kitty), stand next to the switch and press SPIN (X). SWAP (C) changes hero." ]
+    [ sign 1.9 0.0 (n 1.6) "Slam" "The crate wall fills the path and is too tall to jump. As Xiaozhu (the piggy), jump and press SLAM (X) in the air to smash down through them.",
+      sign 1.9 0.0 (n 5.6) "Spin" "The gate fills the path. As Xiaomao (the kitty), stand next to the switch and press SPIN (X). SWAP (C) changes hero." ]
 
+// Both gates are 6.2 wide and 4 tall: the corridor is 6 wide and the jump
+// tops out near 3.1, so the switch is the only way past each one.
 pub def brick_yard : Level :=
     level_obstacles
         (level_puzzles
             (level_new "Brick Yard" brick_plats brick_sparks [vec3 0.0 0.0 (n 1.0), vec3 0.0 0.0 (n 5.0)]
                        (vec3 0.0 0.0 (n 22.0)) (vec3 0.0 0.0 1.5) (n 8.0) brick_route)
             List.empty brick_boxes [switch_at 0.0 0.0 (n 6.0) 1, switch_at 0.0 0.0 (n 17.0) 2]
-            [gate_box 0.0 2.0 (n 7.0) 1.5 2.0 0.3 1, gate_box 0.0 2.0 (n 18.0) 1.5 2.0 0.3 2])
+            [gate_box 0.0 2.0 (n 7.0) 3.1 2.0 0.3 1, gate_box 0.0 2.0 (n 18.0) 3.1 2.0 0.3 2])
         List.empty brick_signs
 
 // ── The campaign ────────────────────────────────────────────────────

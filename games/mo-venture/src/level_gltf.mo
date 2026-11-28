@@ -34,6 +34,7 @@ use lib::level {
     kind_crumble, Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
     level_obstacles
 }
+use lib::look {crate_half}
 
 // ── Export ──────────────────────────────────────────────────────────
 
@@ -177,7 +178,7 @@ def route_jv (r : List Way) : Jv :=
 pub def level_to_gltf (lv : Level) : String :=
     let g1 : GltfOut := put_plats base_doc lv.plats "plat" 0 in
     let g2 : GltfOut := put_plats g1 lv.climbs "climb" 0 in
-    let g3 : GltfOut := put_points g2 lv.boxes "box" mat_box (vec3 1.4 2.4 1.2) 0 in
+    let g3 : GltfOut := put_points g2 lv.boxes "box" mat_box (v3_scale crate_half 2.0) 0 in
     let g4 : GltfOut := put_switches g3 lv.switches 0 in
     let g5 : GltfOut := put_gates g4 lv.gates 0 in
     let g6 : GltfOut := put_points g5 lv.sparks "spark" mat_spark (vec3 0.32 0.32 0.32) 0 in

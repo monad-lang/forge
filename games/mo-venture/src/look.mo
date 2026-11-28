@@ -395,12 +395,14 @@ pub def switch_name : String := "mo.switch"
 /// A gate a switch opens. Carries a `Gate`.
 pub def gate_name : String := "mo.gate"
 
-/// A box's half extents: 1.4 wide, 2.4 tall, 1.2 deep -- too tall to jump.
-pub def box_half : Vec3 := vec3 0.7 1.2 0.6
+/// A box's half extents: 2.2 wide, 3.6 tall, 1.2 deep. Three side by side
+/// wall off the 6-wide corridor, and 3.6 is above the ~3.1 a double jump
+/// plus the air dash can reach -- the slam is the only way through.
+pub def crate_half : Vec3 := vec3 1.1 1.8 0.6
 
 /// A crate at ground point `p`: a wooden cube with a solid collider.
 def spawn_box (lk : Looks) (w : World) (p : Vec3) : World :=
-    let half : Vec3 := box_half in
+    let half : Vec3 := crate_half in
     let centre : Vec3 := v3_add p (vec3 0.0 half.y 0.0) in
     let e : Spawned := shown w centre quat_identity (v3_scale half 2.0) lk.cube lk.wood in
     insert_component (set_collider e.world e.entity (collider (shape_box half))) e.entity box_name (Any.any true)
