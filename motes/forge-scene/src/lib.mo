@@ -7,7 +7,7 @@
 // `entity_global`, `entity_parent`) that unbox them.
 
 pub use lib::scene {
-    Transform, transform_identity, transform_new, transform_from_translation,
+    NodeTransform, transform_identity, transform_new, transform_from_translation,
     transform_matrix, transform_translation,
     Parent, parent, parent_entity,
     GlobalTransform, global_transform, global_matrix, global_of_local,

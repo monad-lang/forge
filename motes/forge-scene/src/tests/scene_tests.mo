@@ -5,7 +5,7 @@
 // compares; everything here is exact enough for a 1e-4 tolerance.
 
 use lib::{
-    Transform, transform_identity, transform_from_translation,
+    NodeTransform, transform_identity, transform_from_translation,
     spawn_transform, spawn_transform_child, spawn_child_at,
     entity_transform, entity_global, entity_parent, entity_global_translation,
     all_transformed, transform_roots, children_of, propagate_transforms,
@@ -154,9 +154,9 @@ def test_moving_the_parent_moves_the_child_next_pass : Bool :=
 #[test]
 def test_scale_propagates_into_the_child_translation : Bool :=
     // A parent scaled by 2 puts a child with local offset (1,0,0) at (2,0,0).
-    let root_t : Transform :=
+    let root_t : NodeTransform :=
         { translation := vec3 0.0 0.0 0.0, rotation := quat_identity,
-          scale := vec3 2.0 2.0 2.0 : Transform } in
+          scale := vec3 2.0 2.0 2.0 : NodeTransform } in
     let root : Spawned := spawn_transform empty_world root_t in
     let child : Spawned := spawn_child_at root.world root.entity (vec3 1.0 0.0 0.0) in
     let world : World := propagate_transforms child.world in

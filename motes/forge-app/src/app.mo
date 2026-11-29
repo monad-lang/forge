@@ -42,7 +42,7 @@ use forge_schedule {
 }
 use forge_render {
     Renderer, headless_renderer, soft_renderer, renderer_recorded,
-    renderer_is_recording, camera_new, Camera, Color, color_clear,
+    renderer_is_recording, camera_new, Camera, RenderColor, color_clear,
     RenderCommand, extract, renderer_submit, renderer_present, camera_projection,
     camera_position,
     Assets, assets_empty, FramePlan, frame_plan, plan_draw_count, count_draws,
@@ -95,7 +95,7 @@ pub struct App {
     renderer : Renderer,
     initial : World,
     camera : Camera,
-    clear : Color,
+    clear : RenderColor,
     frames : I64,
     assets : Assets,
     fixed_delta : F64
@@ -124,7 +124,7 @@ pub def app_renderer (a : App) : Renderer := a.renderer
 
 pub def app_camera (a : App) : Camera := a.camera
 
-pub def app_clear_color (a : App) : Color := a.clear
+pub def app_clear_color (a : App) : RenderColor := a.clear
 
 pub def app_frame_budget (a : App) : I64 := a.frames
 
@@ -145,7 +145,7 @@ pub def app_set_renderer (a : App) (r : Renderer) : App := { a with renderer := 
 
 pub def app_set_camera (a : App) (c : Camera) : App := { a with camera := c }
 
-pub def app_set_clear_color (a : App) (c : Color) : App := { a with clear := c }
+pub def app_set_clear_color (a : App) (c : RenderColor) : App := { a with clear := c }
 
 pub def app_set_initial_world (a : App) (w : World) : App := { a with initial := w }
 

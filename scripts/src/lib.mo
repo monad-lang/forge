@@ -62,3 +62,8 @@ pub use forge_scripts::smoke {
 }
 
 pub use forge_scripts::audio_assets {audio_dir, render_all, tracked_files}
+
+pub use forge_scripts::native_app {
+    native_mote, native_bin, native_out, native_build_args, sdl_libdir, smoke_line,
+    native_smoke,
+}

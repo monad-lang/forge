@@ -64,7 +64,8 @@ use oak::events {
     Html.on_pointerup, Html.on_pointermove, Html.on_pointerleave, Html.on_pointercancel,
     Html.on_submit_prevent, Html.on_wheel
 }
-use oak::app {Command, Host, Program}
+use oak::app {Command, Host, OakProgram, Program.with_subs}
+use oak {OakCommand}
 use oak_wasm::program {Runtime.mount, Runtime.dispatch, Runtime.tick}
 use oak_ui::theme {Ui.Theme}
 use oak_ui::css {Ui.stylesheet_auto}
@@ -632,7 +633,7 @@ def with_socket (m : WebModel) (w : WebSocket) : WebModel :=
     { m with socket := Option.some w }
 
 /// A model change with nothing to do.
-def settled (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def settled (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     Pair.pair m Command.none
 
 /// A frame just stepped.
@@ -646,7 +647,7 @@ def settled (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
 ///
 /// `input_end_frame` runs first, so a press is reported exactly once.
 def stepped_pair (m : WebModel) (world : World) (vw : F64) (vh : F64)
-    : Pair WebModel (Command WebFx WebMsg) :=
+    : Pair WebModel (OakCommand WebFx WebMsg) :=
     let m1 : WebModel :=
         { m with world := world, vw := vw, vh := vh, input := input_end_frame m.input } in
     let m2 : WebModel := { m1 with world := coop_world m1 m1.world } in
@@ -680,7 +681,7 @@ def guest_frame_text (c : Coop) : String :=
     }
 
 /// Age the session by one frame and send what this page owes the peer.
-def coop_send (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_send (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let aged : WebModel := { m with coop := tick m.coop } in
     if is_solo (coop_role aged.coop)
     then settled aged
@@ -698,7 +699,7 @@ def coop_send (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
 
 /// Send `text` on `socket`, or nothing when there is no socket (a session that
 /// has ended must not keep writing).
-def send_cmd (socket : Option WebSocket) (text : String) : Command WebFx WebMsg :=
+def send_cmd (socket : Option WebSocket) (text : String) : OakCommand WebFx WebMsg :=
     match socket {
         Option.none => Command.none,
         Option.some w => Command.perform (WebFx.send_text w text)
@@ -730,7 +731,7 @@ def has_ticket (r : Option RequestId) : Bool :=
     }
 
 /// The host: ask the broker for a ticket.
-def coop_host (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_host (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     if coop_busy m
     then settled m
     else Pair.pair { m with wants_host := true } (Command.perform WebFx.ticket)
@@ -742,17 +743,17 @@ def with_code_typed (m : WebModel) (code : String) : WebModel :=
 
 /// The guest submitted the typed code: validate it, then open a socket (asking
 /// for a ticket first if there is none).
-def coop_join (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_join (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let m2 : WebModel := { m with coop := coop_code_note m.coop } in
     if Bool.not (coop_code_ok m2.coop) then settled m2
     else if coop_busy m2 then settled m2
     else coop_open_for m2
 
 /// Leave deliberately.
-def coop_leave (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_leave (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let m1 : WebModel :=
         { m with coop := end_session m.coop, socket := Option.none, wants_host := false } in
-    let cmd : Command WebFx WebMsg :=
+    let cmd : OakCommand WebFx WebMsg :=
         (match m.socket {
             Option.none => Command.none,
             Option.some w => Command.perform (WebFx.send_text w (net_encode (NetMsg.left "you left the game")))
@@ -760,7 +761,7 @@ def coop_leave (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
     Pair.pair m1 cmd
 
 /// Open a socket for the code the player typed, asking for a ticket if needed.
-def coop_open_for (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_open_for (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let url : String := coop_url m.coop in
     if String.length url == 0 then Pair.pair m (Command.perform WebFx.ticket)
     else Pair.pair m (Command.perform (WebFx.open_socket url))
@@ -777,7 +778,7 @@ def coop_code_note (c : Coop) : Coop :=
 
 /// The ticket came back: `url` is the socket URL, `""` for a refusal;
 /// `reason` is the broker's message (or "" when a fetch failed).
-def coop_ticket (m : WebModel) (url : String) (reason : String) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_ticket (m : WebModel) (url : String) (reason : String) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let m1 : WebModel := { m with ticket_req := Option.none } in
     if String.length url == 0
     then
@@ -792,7 +793,7 @@ def coop_ticket (m : WebModel) (url : String) (reason : String) : Pair WebModel 
 /// The socket opened: say hello, and then create or join if the player has
 /// already asked to. (`host` is "asked for a ticket and not joining"; `guest`
 /// is "typed a code".) The relay requires `hello` first, either way.
-def coop_open (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_open (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
     match m.socket {
         Option.none => settled m,
         Option.some w => coop_open_with m w
@@ -801,9 +802,9 @@ def coop_open (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
 /// Say hello on the open socket `w`, then `create` (a host) or `join <code>`
 /// (a guest). `w` arrives as a typed parameter: a `<-`-free binder cannot be
 /// read twice inside one `do`-shaped expression.
-def coop_open_with (m : WebModel) (w : WebSocket) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_open_with (m : WebModel) (w : WebSocket) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let hello_text : String := hello m.coop "" in
-    let opening : Command WebFx WebMsg := Command.perform (WebFx.send_text w hello_text) in
+    let opening : OakCommand WebFx WebMsg := Command.perform (WebFx.send_text w hello_text) in
     if m.wants_host
     then do_open_with m opening w create_msg
     else
@@ -813,18 +814,18 @@ def coop_open_with (m : WebModel) (w : WebSocket) : Pair WebModel (Command WebFx
         }
 
 /// Say hello and then the room message (`create` or `join <code>`).
-def do_open_with (m : WebModel) (hello_cmd : Command WebFx WebMsg) (w : WebSocket) (text : String)
-    : Pair WebModel (Command WebFx WebMsg) :=
+def do_open_with (m : WebModel) (hello_cmd : OakCommand WebFx WebMsg) (w : WebSocket) (text : String)
+    : Pair WebModel (OakCommand WebFx WebMsg) :=
     Pair.pair m (Command.batch [ hello_cmd, Command.perform (WebFx.send_text w text) ])
 
 /// A text frame from the socket: fold it into the session model. The world is
 /// touched in `stepped_pair`, after the step (see the comment there).
-def coop_net (m : WebModel) (text : String) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_net (m : WebModel) (text : String) : Pair WebModel (OakCommand WebFx WebMsg) :=
     settled { m with coop := received m.coop text }
 
 /// The socket went away: back to solo with the reason showing, and the world
 /// back to the follow AI.
-def coop_closed (m : WebModel) (reason : String) : Pair WebModel (Command WebFx WebMsg) :=
+def coop_closed (m : WebModel) (reason : String) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let why : String := if String.length reason == 0 then "the connection closed" else reason in
     let m1 : WebModel :=
         { m with coop := failed m.coop why, socket := Option.none, ticket_req := Option.none,
@@ -838,17 +839,17 @@ def coop_closed (m : WebModel) (reason : String) : Pair WebModel (Command WebFx 
 /// patched DOM. One socket frame per frame is enough at the wire's 15-20 Hz
 /// and keeps the effect total bounded (a `drain` that answers every queued
 /// event can re-enter the fold without ever yielding).
-def frame_net_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
+def frame_net_cmds (m : WebModel) : List (OakCommand WebFx WebMsg) :=
     List.append (ticket_cmd m) (pump_cmds m.socket)
 
 /// The ticket poll for this frame, while a request is in flight.
-def ticket_cmd (m : WebModel) : List (Command WebFx WebMsg) :=
+def ticket_cmd (m : WebModel) : List (OakCommand WebFx WebMsg) :=
     match m.ticket_req {
         Option.none => List.empty,
         Option.some req => [ Command.after_render (WebFx.poll_ticket req) ]
     }
 
-def pump_cmds (socket : Option WebSocket) : List (Command WebFx WebMsg) :=
+def pump_cmds (socket : Option WebSocket) : List (OakCommand WebFx WebMsg) :=
     match socket {
         Option.none => List.empty,
         Option.some w => [ Command.after_render (WebFx.pump w) ]
@@ -856,7 +857,7 @@ def pump_cmds (socket : Option WebSocket) : List (Command WebFx WebMsg) :=
 
 /// One poll per frame for every request in flight.
 #[terminating]
-def fetch_poll_cmds (ps : List (Pair String RequestId)) : List (Command WebFx WebMsg) :=
+def fetch_poll_cmds (ps : List (Pair String RequestId)) : List (OakCommand WebFx WebMsg) :=
     match ps {
         List.empty => List.empty,
         List.cons p rest =>
@@ -865,8 +866,8 @@ def fetch_poll_cmds (ps : List (Pair String RequestId)) : List (Command WebFx We
             }
     }
 
-def on_frame (m : WebModel) (t : F64) : Pair WebModel (Command WebFx WebMsg) :=
-    let net : List (Command WebFx WebMsg) :=
+def on_frame (m : WebModel) (t : F64) : Pair WebModel (OakCommand WebFx WebMsg) :=
+    let net : List (OakCommand WebFx WebMsg) :=
         List.append (frame_net_cmds m) (List.append (fetch_poll_cmds m.pending) (online_cmds m)) in
     match m.renderer {
         Option.none =>
@@ -889,7 +890,7 @@ def on_frame (m : WebModel) (t : F64) : Pair WebModel (Command WebFx WebMsg) :=
             else Pair.pair { m with last_ms := t, acc := pace_acc p } (Command.batch net)
     }
 
-def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) :=
+def update (m : WebModel) (msg : WebMsg) : Pair WebModel (OakCommand WebFx WebMsg) :=
     match msg {
         WebMsg.frame t => on_frame m t,
         WebMsg.ready r touch auto_ok => settled (ready_model m r touch auto_ok),
@@ -965,8 +966,8 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (Command WebFx WebMsg) 
 // ── atproto ─────────────────────────────────────────────────────────
 
 /// One step per frame of whichever sign-in machine is running.
-def online_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
-    let a : List (Command WebFx WebMsg) := if online_busy m.atp then [Command.after_render (WebFx.atp_step m.atp)] else List.empty in
+def online_cmds (m : WebModel) : List (OakCommand WebFx WebMsg) :=
+    let a : List (OakCommand WebFx WebMsg) := if online_busy m.atp then [Command.after_render (WebFx.atp_step m.atp)] else List.empty in
     let s : I64 := xchg_stage m.xchg in
     if s == 1 || s == 2 then List.cons (Command.after_render (WebFx.xchg_step m.xchg)) a else a
 
@@ -974,7 +975,7 @@ def online_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
 
 /// What a game page asks for at mount: who is signed in, and the shipped
 /// level files. A page without levels (the demo) asks for nothing.
-def game_page_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
+def game_page_cmds (m : WebModel) : List (OakCommand WebFx WebMsg) :=
     let n : I64 := List.length (coop_level_names m.hooks m.world) in
     if n == 0 then List.empty
     else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""), level_fetch_cmd 0,
@@ -982,7 +983,7 @@ def game_page_cmds (m : WebModel) : List (Command WebFx WebMsg) :=
            Command.after_render WebFx.load_prefs ]
 
 /// The shipped level `i`: `levels/<i+1>.gltf`.
-def level_fetch_cmd (i : I64) : Command WebFx WebMsg :=
+def level_fetch_cmd (i : I64) : OakCommand WebFx WebMsg :=
     Command.after_render (WebFx.fetch_begin (String.concat "level:" (I64.to_string i))
                                             (String.concat_list ["/levels/", I64.to_string (i + 1), ".gltf"]) 0 "")
 
@@ -995,7 +996,7 @@ def asked (xs : List I64) (i : I64) : Bool :=
 
 /// Pick level `i` on the start screen; its shipped file is fetched the
 /// first time.
-def pick_level (m : WebModel) (i : I64) : Pair WebModel (Command WebFx WebMsg) :=
+def pick_level (m : WebModel) (i : I64) : Pair WebModel (OakCommand WebFx WebMsg) :=
     if asked m.level_asked i then settled { m with level_pick := i }
     else Pair.pair { m with level_pick := i, level_asked := List.cons i m.level_asked } (level_fetch_cmd i)
 
@@ -1058,8 +1059,8 @@ def start_playing (m : WebModel) : WebModel :=
     { m with world := coop_select_level m.hooks m.world m.level_pick, screen := screen_play, typing := false }
 
 /// Join from the start screen: the host's world will arrive; play shows it.
-def join_from_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
-    let joined : Pair WebModel (Command WebFx WebMsg) := coop_join m in
+def join_from_start (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
+    let joined : Pair WebModel (OakCommand WebFx WebMsg) := coop_join m in
     match joined {
         Pair.pair m10 cmd =>
             let m1 : WebModel := m10 in
@@ -1068,8 +1069,8 @@ def join_from_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
     }
 
 /// Back to the start screen; a co-op session ends.
-def quit_to_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
-    let left : Pair WebModel (Command WebFx WebMsg) :=
+def quit_to_start (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
+    let left : Pair WebModel (OakCommand WebFx WebMsg) :=
         if is_solo (coop_role m.coop) then settled m else coop_leave m in
     match left {
         Pair.pair m10 cmd =>
@@ -1082,7 +1083,7 @@ def quit_to_start (m : WebModel) : Pair WebModel (Command WebFx WebMsg) :=
 
 /// A provider's button: atproto opens the handle form (the login runs in
 /// this page), dev goes to the broker's dev route (`lib::signin`).
-def sign_in (m : WebModel) (p : String) : Pair WebModel (Command WebFx WebMsg) :=
+def sign_in (m : WebModel) (p : String) : Pair WebModel (OakCommand WebFx WebMsg) :=
     match sign_in_action p "player" {
         SignIn.sign_in_atproto => settled { m with atp_form := true, atp_note := "" },
         SignIn.sign_in_go path => Pair.pair m (Command.perform (WebFx.navigate path)),
@@ -1090,7 +1091,7 @@ def sign_in (m : WebModel) (p : String) : Pair WebModel (Command WebFx WebMsg) :
     }
 
 /// One login step came back.
-def atp_turned (m : WebModel) (t : AtpTurn) : Pair WebModel (Command WebFx WebMsg) :=
+def atp_turned (m : WebModel) (t : AtpTurn) : Pair WebModel (OakCommand WebFx WebMsg) :=
     let m1 : WebModel := { m with atp := turn_state t } in
     match turn_next t {
         AtpNext.next_wait => settled m1,
@@ -1102,7 +1103,7 @@ def atp_turned (m : WebModel) (t : AtpTurn) : Pair WebModel (Command WebFx WebMs
 
 /// One exchange step came back: stage 3 hands its request to the fetch
 /// poller (its answer arrives as `fetched "atp-session"`).
-def xchg_turned (m : WebModel) (x : Xchg) : Pair WebModel (Command WebFx WebMsg) :=
+def xchg_turned (m : WebModel) (x : Xchg) : Pair WebModel (OakCommand WebFx WebMsg) :=
     if xchg_stage x == 3 then
         (match xchg_request x {
             Option.some req => settled { m with xchg := xchg_idle, pending := List.cons (Pair.pair "atp-session" req) m.pending },
@@ -1133,7 +1134,7 @@ def error_reason (status : I64) (body : String) : String :=
 /// A finished request. `/api/me`: 200 is a session, 401 is signed out (then
 /// the providers are fetched for the sign-in buttons), anything else means
 /// no broker answers here (a plain static server): offline, solo only.
-def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : Pair WebModel (Command WebFx WebMsg) :=
+def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : Pair WebModel (OakCommand WebFx WebMsg) :=
     if kind == "me" then
         (if status == 200 then settled (signed_in m body)
          else if status == 401 then
@@ -1935,14 +1936,14 @@ def web_host : Host IO WebFx WebMsg := Host.host run_fx
 // ── The program and the exports ─────────────────────────────────────
 
 /// The page as an Oak program over `a` and `rig` (mount only).
-pub def web_program (a : App) (rig : CameraRig) (hooks : CoopHooks) : Program WebModel WebMsg WebFx :=
+pub def web_program (a : App) (rig : CameraRig) (hooks : CoopHooks) : OakProgram WebModel WebMsg WebFx :=
     Program.with_subs (model_new a rig hooks) update view subscriptions
 
 /// The program a tick needs. `Runtime.tick` reads only update/view/
 /// subscriptions from it; the mounted model is in oak's state, so `init` is
 /// never used after `Runtime.mount`. A blank, cheap model keeps the app and
 /// the level out of the per-frame path.
-pub def web_program_blank : Program WebModel WebMsg WebFx :=
+pub def web_program_blank : OakProgram WebModel WebMsg WebFx :=
     Program.with_subs model_blank update view subscriptions
 
 /// The `oak_mount` body. The hooks are the game's half of co-op (its state

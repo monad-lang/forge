@@ -1,7 +1,7 @@
 // forge-gltf: a generic glTF scene -> forge `Assets` + `World` importer.
 //
 // The game-specific `level_of_gltf` reads `extras.mo` tags into a `Level`;
-// this one keeps the glTF scene's shape: every node becomes a `Transform`
+// this one keeps the glTF scene's shape: every node becomes a `NodeTransform`
 // entity (parented the way the document says), every first-primitive mesh is
 // added to `Assets` once, and every material becomes a flat (or unlit)
 // forge material. Node extras are carried in the returned metadata so a
@@ -20,7 +20,7 @@ use init::clone {Clone}
 use forge_core::ecs {World, Entity, Spawned, empty_world}
 use forge_math {Mat4, Mat4Trs, mat4_to_trs}
 use forge_scene {
-    Transform, transform_new, spawn_transform, spawn_transform_child, set_name,
+    NodeTransform, transform_new, spawn_transform, spawn_transform_child, set_name,
     propagate_transforms
 }
 use forge_render {
@@ -241,7 +241,7 @@ def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List Mes
                         let n : NodeIn := n0 in
                         let root : Bool := is_root (copy_opt_i64 parent_ix) in
                         let tr : Mat4Trs := mat4_to_trs (node_local n) in
-                        let t : Transform := transform_new tr.translation tr.rotation tr.scale in
+                        let t : NodeTransform := transform_new tr.translation tr.rotation tr.scale in
                         let sp : Spawned :=
                             match copy_opt_entity parent_e {
                                 Option.none => spawn_transform st.world t,

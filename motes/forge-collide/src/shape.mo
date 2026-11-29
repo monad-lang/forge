@@ -7,7 +7,7 @@
 // direction) and its `shape_margin`.
 //
 // A `Pose` is a rigid placement: a position and three orthonormal axes. It
-// is built from an entity's `Transform` (roots) or `GlobalTransform`
+// is built from an entity's `NodeTransform` (roots) or `GlobalTransform`
 // (children); scale is ignored, because shapes carry their own sizes.
 
 use std::derive {}
@@ -18,7 +18,7 @@ use forge_math {
     Quat, quat_rotate, quat_from_axis_angle, Mat4, mat4_col_x, mat4_col_y, mat4_col_z, mat4_translation,
     Vec4, AABB, aabb, f64_abs, f64_min, f64_max
 }
-use forge_scene {Transform, entity_transform, entity_global, has_parent}
+use forge_scene {NodeTransform, entity_transform, entity_global, has_parent}
 
 // ── Pose ────────────────────────────────────────────────────────────
 
@@ -272,7 +272,7 @@ pub def entity_collider (world : World) (e : Entity) : Option Collider :=
 pub def set_collider (world : World) (e : Entity) (c : Collider) : World :=
     insert_component world e collider_name (Any.any c)
 
-/// The entity's rigid pose: its local `Transform` for a root (current this
+/// The entity's rigid pose: its local `NodeTransform` for a root (current this
 /// frame), its propagated `GlobalTransform` for a child.
 pub def entity_pose (world : World) (e : Entity) : Pose :=
     if has_parent world e
@@ -283,7 +283,7 @@ pub def entity_pose (world : World) (e : Entity) : Pose :=
         }
     else
         match entity_transform world e {
-            Option.some t0 => let t : Transform := t0 in pose_new t.translation t.rotation,
+            Option.some t0 => let t : NodeTransform := t0 in pose_new t.translation t.rotation,
             Option.none => pose_identity
         }
 

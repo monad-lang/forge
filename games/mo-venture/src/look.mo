@@ -1,7 +1,7 @@
 // Mo Venture: what things look like, and spawning a level into a world.
 //
 // Three unit meshes (a cube, a sphere, a cylinder) are scaled per entity by
-// its `Transform`; colliders carry their own sizes, so a platform's box
+// its `NodeTransform`; colliders carry their own sizes, so a platform's box
 // collider and its scaled cube always agree because both come from the
 // same `Plat`.
 //
@@ -21,7 +21,7 @@ use forge_animate {
     LoopMode, set_animator
 }
 use forge_render {
-    Color, color_rgb, Assets, assets_empty, MeshAdded, MaterialAdded, assets_add_mesh, assets_add_material,
+    RenderColor, color_rgb, Assets, assets_empty, MeshAdded, MaterialAdded, assets_add_mesh, assets_add_material,
     mesh_cube, mesh_sphere, mesh_cylinder, material_flat, material_unlit, material_with_specular, MeshHandle, MaterialHandle, MeshComponent,
     mesh_component, set_mesh
 }

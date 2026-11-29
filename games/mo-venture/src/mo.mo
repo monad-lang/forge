@@ -29,7 +29,7 @@ use forge_math {
     Vec3, vec3, v3_zero, v3_one, v3_add, v3_sub, v3_scale, v3_length, v3_normalize, v3_lerp,
     Quat, quat, Ray, ray, f64_sqrt, f64_max, f64_min, f64_abs
 }
-use forge_scene {Transform, transform_new, transform_name, entity_transform, find_named}
+use forge_scene {NodeTransform, transform_new, transform_name, entity_transform, find_named}
 use forge_animate {Easing, set_tween, tween_scale}
 use forge_schedule {world_time, time_delta}
 use forge_collide {
@@ -507,7 +507,7 @@ pub def clear_footing (world : World) (e : Entity) : World := set_footing world 
 
 pub def mo_position (world : World) (e : Entity) : Vec3 :=
     match entity_transform world e {
-        Option.some t0 => let t : Transform := t0 in t.translation,
+        Option.some t0 => let t : NodeTransform := t0 in t.translation,
         Option.none => v3_zero
     }
 
@@ -515,7 +515,7 @@ pub def mo_position (world : World) (e : Entity) : Vec3 :=
 pub def place_mo (world : World) (e : Entity) (p : Vec3) (facing : Vec3) : World :=
     match entity_transform world e {
         Option.some t0 =>
-            let t : Transform := t0 in
+            let t : NodeTransform := t0 in
             insert_component world e transform_name (Any.any (transform_new p (yaw_quat facing) t.scale)),
         Option.none => world
     }

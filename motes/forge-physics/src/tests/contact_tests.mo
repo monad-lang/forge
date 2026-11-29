@@ -17,7 +17,7 @@ use forge_math {
     f64_sin, f64_cos
 }
 use forge_scene {
-    Transform, transform_new, transform_identity, transform_from_translation,
+    NodeTransform, transform_new, transform_identity, transform_from_translation,
     entity_transform, transform_translation
 }
 use forge_collide {

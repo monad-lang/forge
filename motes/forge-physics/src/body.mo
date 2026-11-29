@@ -1,7 +1,7 @@
 // forge-physics: rigid bodies.
 //
 // A body keeps the solver state (mass properties, velocities, material and
-// sleep state); its pose lives in the entity's `Transform`. Mass and diagonal
+// sleep state); its pose lives in the entity's `NodeTransform`. Mass and diagonal
 // inertia are derived from the collider's shape and a density, so a game can
 // attach physics to an entity that already has a `Collider`.
 //
@@ -18,7 +18,7 @@ use forge_math {
     Quat, quat, quat_mul, quat_normalize, quat_rotate, quat_rotate_inv
 }
 use forge_scene {
-    Transform, transform_identity, transform_from_translation, spawn_transform,
+    NodeTransform, transform_identity, transform_from_translation, spawn_transform,
     entity_transform, transform_name
 }
 use forge_collide {
@@ -251,8 +251,8 @@ pub def prev_pose_name : String := "forge.physics.prev_pose"
 def as_body (v : Any) : RigidBody :=
     match v { Any.any x => let b : RigidBody := x in b }
 
-def as_transform (v : Any) : Transform :=
-    match v { Any.any x => let t : Transform := x in t }
+def as_transform (v : Any) : NodeTransform :=
+    match v { Any.any x => let t : NodeTransform := x in t }
 
 /// An entity's body, if it has one.
 pub def entity_body (world : World) (e : Entity) : Option RigidBody :=
@@ -266,17 +266,17 @@ pub def set_body (world : World) (e : Entity) (b : RigidBody) : World :=
 
 /// The pose a body had at the start of the last fixed step (render
 /// interpolation).
-pub def entity_prev_transform (world : World) (e : Entity) : Option Transform :=
+pub def entity_prev_transform (world : World) (e : Entity) : Option NodeTransform :=
     match get_component_named world e prev_pose_name {
         Option.some v => Option.some (as_transform v),
         Option.none => Option.none
     }
 
-pub def set_prev_transform (world : World) (e : Entity) (t : Transform) : World :=
+pub def set_prev_transform (world : World) (e : Entity) (t : NodeTransform) : World :=
     insert_component world e prev_pose_name (Any.any t)
 
 /// Spawn an entity with a transform and a body (no collider).
-pub def spawn_rigid_body (world : World) (t : Transform) (b : RigidBody) : Spawned :=
+pub def spawn_rigid_body (world : World) (t : NodeTransform) (b : RigidBody) : Spawned :=
     let s : Spawned := spawn_transform world t in
     let w : World := set_body s.world s.entity b in
     let w2 : World := set_prev_transform w s.entity t in
@@ -284,7 +284,7 @@ pub def spawn_rigid_body (world : World) (t : Transform) (b : RigidBody) : Spawn
 
 /// Spawn an entity with a transform, a collider and a body derived from the
 /// collider's shape and `density`.
-pub def spawn_body (world : World) (t : Transform) (c : Collider) (density : F64) : Spawned :=
+pub def spawn_body (world : World) (t : NodeTransform) (c : Collider) (density : F64) : Spawned :=
     let b : RigidBody := body_from_collider c density in
     let s : Spawned := spawn_rigid_body world t b in
     let w : World := set_collider s.world s.entity c in
@@ -292,7 +292,7 @@ pub def spawn_body (world : World) (t : Transform) (c : Collider) (density : F64
 
 /// Spawn a static level collider (a plane, a wall) — a body is not needed,
 /// but giving it one keeps the solver's body lookup uniform.
-pub def spawn_static_collider (world : World) (t : Transform) (c : Collider) : Spawned :=
+pub def spawn_static_collider (world : World) (t : NodeTransform) (c : Collider) : Spawned :=
     let s : Spawned := spawn_rigid_body world t body_static in
     let w : World := set_collider s.world s.entity c in
     { world := w, entity := s.entity : Spawned }
@@ -308,17 +308,17 @@ pub def spawn_static_collider (world : World) (t : Transform) (c : Collider) : S
 pub struct BodyState {
     entity : Entity,
     body : RigidBody,
-    transform : Transform,
-    prev : Transform
+    transform : NodeTransform,
+    prev : NodeTransform
 }
 
 pub def state_entity (s : BodyState) : Entity := s.entity
 
 pub def state_body (s : BodyState) : RigidBody := s.body
 
-pub def state_transform (s : BodyState) : Transform := s.transform
+pub def state_transform (s : BodyState) : NodeTransform := s.transform
 
-pub def state_prev (s : BodyState) : Transform := s.prev
+pub def state_prev (s : BodyState) : NodeTransform := s.prev
 
 pub def state_position (s : BodyState) : Vec3 := s.transform.translation
 
@@ -327,7 +327,7 @@ pub def state_rotation (s : BodyState) : Quat := s.transform.rotation
 pub def state_with_body (s : BodyState) (b : RigidBody) : BodyState :=
     { s with body := b }
 
-pub def state_with_transform (s : BodyState) (t : Transform) : BodyState :=
+pub def state_with_transform (s : BodyState) (t : NodeTransform) : BodyState :=
     { s with transform := t }
 
 pub def state_with_position_rotation (s : BodyState) (p : Vec3) (q : Quat) : BodyState :=
@@ -355,7 +355,7 @@ def gather_go (world : World) (es : List Entity) (acc : List BodyState) : List B
                 Option.some b =>
                     match entity_transform world e {
                         Option.some t0 =>
-                            let t : Transform := t0 in
+                            let t : NodeTransform := t0 in
                             let st : BodyState :=
                                 { entity := e, body := b, transform := t, prev := t : BodyState } in
                             gather_go world rest (List.cons st acc),
@@ -365,7 +365,7 @@ def gather_go (world : World) (es : List Entity) (acc : List BodyState) : List B
             }
     }
 
-/// Every entity carrying both a `RigidBody` and a `Transform`.
+/// Every entity carrying both a `RigidBody` and a `NodeTransform`.
 pub def body_states (world : World) : BodyStates :=
     { items := gather_go world (query_entities world [body_name, transform_name] []) [] : BodyStates }
 

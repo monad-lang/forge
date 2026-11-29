@@ -41,31 +41,31 @@ pub def material_handle_id (h : MaterialHandle) : I64 := h.id
 
 /// Linear RGBA. `Copy`.
 #[derive Copy Clone Debug]
-pub struct Color {
+pub struct RenderColor {
     r : F64,
     g : F64,
     b : F64,
     a : F64
 }
 
-pub def color (r : F64) (g : F64) (b : F64) (a : F64) : Color :=
-    { r := r, g := g, b := b, a := a : Color }
+pub def color (r : F64) (g : F64) (b : F64) (a : F64) : RenderColor :=
+    { r := r, g := g, b := b, a := a : RenderColor }
 
-pub def color_rgb (r : F64) (g : F64) (b : F64) : Color := color r g b 1.0
+pub def color_rgb (r : F64) (g : F64) (b : F64) : RenderColor := color r g b 1.0
 
-pub def color_black : Color := color_rgb 0.0 0.0 0.0
+pub def color_black : RenderColor := color_rgb 0.0 0.0 0.0
 
-pub def color_white : Color := color_rgb 1.0 1.0 1.0
+pub def color_white : RenderColor := color_rgb 1.0 1.0 1.0
 
-pub def color_clear : Color := color 0.1 0.1 0.12 1.0
+pub def color_clear : RenderColor := color 0.1 0.1 0.12 1.0
 
-pub def color_r (c : Color) : F64 := c.r
+pub def color_r (c : RenderColor) : F64 := c.r
 
-pub def color_g (c : Color) : F64 := c.g
+pub def color_g (c : RenderColor) : F64 := c.g
 
-pub def color_b (c : Color) : F64 := c.b
+pub def color_b (c : RenderColor) : F64 := c.b
 
-pub def color_a (c : Color) : F64 := c.a
+pub def color_a (c : RenderColor) : F64 := c.a
 
 // ── Camera ──────────────────────────────────────────────────────────
 
@@ -95,14 +95,14 @@ pub def camera_view_projection (c : Camera) : Mat4 := mat4_mul c.projection c.vi
 /// input for a frame is a `List RenderCommand`.
 #[derive Copy Clone Debug]
 pub type RenderCommand {
-    clear_cmd (color : Color),
+    clear_cmd (color : RenderColor),
     set_camera_cmd (camera : Camera),
     draw_mesh_cmd (mesh : MeshHandle) (material : MaterialHandle) (model : Mat4),
     set_light_cmd (light : Light),
     present_cmd
 }
 
-pub def clear (c : Color) : RenderCommand := clear_cmd c
+pub def clear (c : RenderColor) : RenderCommand := clear_cmd c
 
 pub def set_camera (c : Camera) : RenderCommand := set_camera_cmd c
 
@@ -145,7 +145,7 @@ pub def count_draws (cmds : List RenderCommand) : I64 := count_draws_go cmds 0
 
 #[test]
 def test_color_components : Bool :=
-    let c : Color := color 0.25 0.5 0.75 1.0 in
+    let c : RenderColor := color 0.25 0.5 0.75 1.0 in
     let r : F64 := c.r in
     let g : F64 := c.g in
     let b : F64 := c.b in

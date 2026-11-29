@@ -1,6 +1,6 @@
 // forge-gltf: a forge world as a glTF scene.
 //
-// Every entity with a `Transform` becomes a node (TRS from the transform,
+// Every entity with a `NodeTransform` becomes a node (TRS from the transform,
 // children from `forge-scene`'s parent links); one with a `MeshComponent`
 // also gets a mesh. glTF puts the material on the mesh's primitive, so each
 // distinct (mesh, material) pair is written once and shared by every node
@@ -12,7 +12,7 @@ use std::map {HashMap, Map}
 use forge_core::ecs {World, Entity, entity_id}
 use forge_core::query {query_entities}
 use forge_math {Vec3, Quat}
-use forge_scene {Transform, transform_identity, transform_name, entity_transform, entity_parent}
+use forge_scene {NodeTransform, transform_identity, transform_name, entity_transform, entity_parent}
 use init::copy {Copy}
 use init::shared {Shared}
 use init::clone {Clone}
@@ -114,7 +114,7 @@ def write_entity (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (e 
             match mesh_pair {
                 Pair.pair acc20 mesh_ix =>
                     let acc2 : Acc := acc20 in
-                    let t : Transform := (match entity_transform world e { Option.some t0 => t0, Option.none => transform_default }) in
+                    let t : NodeTransform := (match entity_transform world e { Option.some t0 => t0, Option.none => transform_default }) in
                     let node : Jv := gltf_node (String.concat "entity " (U64.to_string (entity_id e))) mesh_ix
                                        t.translation t.rotation t.scale child_ix Jv.jnull in
                     let a : Added := gltf_add_node acc2.g node in
@@ -135,7 +135,7 @@ def write_all (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (es : 
                 }
         }
 
-def transform_default : Transform := transform_identity
+def transform_default : NodeTransform := transform_identity
 
 /// Every transformed entity of `world` as one glTF document, with `extras`
 /// on its scene (`Jv.jnull`: none).

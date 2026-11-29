@@ -10,7 +10,7 @@ future "heavy" native app can reuse the document, editing and plugin logic.
 |---|---|---|
 | Core | `motes/forge-studio-core` | pure, native-tested: `StudioDocument` (an imported glTF scene), node↔entity selection, mesh/material tables, the plugin registry and the built-in sample. |
 | Web display | `motes/forge-studio` | `targets = ["web"]`: an Oak view over the core, a stable `<canvas>` viewport, `forge-webgl` frames, orbit/pan/zoom and picking. |
-| Native display (later) | `motes/forge-studio-native` | a native bin over the same core. The intended substrate is **Canopy**, which is still a plan (`monad-plans/library-ideas/canopy.md`); until it exists there is no native window/display to build on. |
+| Native display | `motes/forge-studio-native` | a native bin over the same core. Canopy `Element` chrome in an SDL3 window; the 3D viewport is the next cut (`motes/forge-studio-native/PLAN.md`). |
 
 The display seam is forge's existing one: the core produces a `World` +
 `Assets`; `forge-render`'s `extract` → `frame_plan` is backend-neutral, and a
@@ -30,8 +30,10 @@ same studio state through Canopy's `Element`/`Primitive` tree.
 - **M2 — editing.** Transform gizmos, undo/redo, save/export `.gltf`, a
   command model over `StudioDocument` (the document is already values the
   core can rewrite). Not in this change.
-- **M3 — native heavy version.** A native bin over the core, using Canopy
-  when it lands (or a thin SDL3 shell before then). Not in this change.
+- **M3 — native heavy version (shell landed).** `motes/forge-studio-native`
+  now runs the M0/M1 chrome in a Canopy/SDL3 window. The 3D viewport, orbit and
+  picking are the next cut; see `motes/forge-studio-native/PLAN.md` for the
+  `FramePlan`/software-rasterizer and MLIR-kernel seam.
 
 ## Plugins
 
@@ -66,17 +68,19 @@ skins, morph targets, animations, interleaved views or external `.bin` files;
 multi-primitive meshes import their first primitive. Studio shows these as
 warnings in the Scene info panel/inspector rather than silently dropping them.
 
-Local file opening is a follow-up: `web_wasm` at this pin exposes file
-metadata but no `FileReader`/`Blob`/object-URL contents, so M0 loads a URL or
-the built-in sample. Adding a read-file extern would light up
-`Ui.file_input` without touching the core.
+Local file opening in the browser is a follow-up: `web_wasm` at this pin
+exposes file metadata but no `FileReader`/`Blob`/object-URL contents, so the
+web M0 loads a URL or the built-in sample. Adding a read-file extern would
+light up `Ui.file_input` without touching the core. The native display
+(`motes/forge-studio-native`) opens a path directly (argv or its Path field)
+and has a placeholder where the 3D viewport will be.
 
 ## Risks
 
 - The wasm heap is the limit for large scenes: the importer materialises F64
   vertex lists. The smoke keeps a 128 MiB ceiling and the sample is tiny.
-- Oak has no docking/split-pane framework; M0 uses a fixed CSS grid. A real
-  dock layout wants a layout mote (Canopy's `canopy_layout` is the intended
-  one) rather than one-off CSS.
+- Oak has no docking/split-pane framework; the web M0 uses a fixed CSS grid.
+  The native view uses fixed Canopy panes for the same reason. A real dock
+  layout still wants `canopy_layout` rather than one-off constraints.
 - Editing needs a stable node identity across saves; glTF node indices are
   stable within a document, which is what the selection stores.

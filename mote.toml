@@ -62,6 +62,16 @@ path = "scripts/lock-rev.mo"
 [script-dependencies.lock-rev.forge_scripts]
 path = "scripts"
 
+# The native Studio gate: build the Canopy binary and run its offscreen pixel
+# probe (`SDL_VIDEO_DRIVER=offscreen`), so a machine with no display still
+# proves the window laid out and painted.
+[[script]]
+name = "native-smoke"
+path = "scripts/native-smoke.mo"
+
+[script-dependencies.native-smoke.forge_scripts]
+path = "scripts"
+
 # ─── Workspace dependencies ─────────────────────────────────────────────
 
 [workspace.dependencies.forge_app]
@@ -99,6 +109,12 @@ path = "motes/forge-studio-core"
 
 [workspace.dependencies.forge_studio]
 path = "motes/forge-studio"
+
+# Forge Studio's native display: a Canopy `Element` view over the same
+# `forge_studio_core`, in an SDL3 window. Native-only; the web display stays
+# `motes/forge-studio`.
+[workspace.dependencies.forge_studio_native]
+path = "motes/forge-studio-native"
 
 [workspace.dependencies.mo_venture]
 path = "games/mo-venture"
@@ -149,6 +165,58 @@ git = "https://github.com/monad-lang/monad.git"
 # Keep current: `monad update` (README.md, "Keeping the monad pin current").
 branch = "main"
 subdir = "motes/web_wasm"
+
+# ─── Canopy: the native UI for Forge Studio ─────────────────────────────
+#
+# The same monad repository and pin as `web_wasm`. Each mote is a separate
+# git subdir because `mote.toml` has no way to name a mote family; a consumer
+# that names a Canopy type must depend on the declaring mote (G12). `sdl3` is
+# the C binding `canopy_desktop` presents through; its `[link]` table is what
+# puts `-lSDL3` on a native link, so nothing else in this workspace links it.
+[workspace.dependencies.canopy]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy"
+
+[workspace.dependencies.canopy_layout]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_layout"
+
+[workspace.dependencies.canopy_paint]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_paint"
+
+[workspace.dependencies.canopy_text]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_text"
+
+[workspace.dependencies.canopy_raster]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_raster"
+
+[workspace.dependencies.canopy_theme]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_theme"
+
+[workspace.dependencies.canopy_widgets]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_widgets"
+
+[workspace.dependencies.canopy_desktop]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/canopy_desktop"
+
+[workspace.dependencies.sdl3]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/sdl3"
 
 # Pure JSON, used by the online contract (`motes/forge-online`) and by the
 # auth broker. Same monad repository and pin as the web motes.

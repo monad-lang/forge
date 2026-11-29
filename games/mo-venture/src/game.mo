@@ -26,7 +26,7 @@ use forge_core::ecs {World, Entity, Spawned, spawn, insert_component, get_compon
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math {Vec3, vec3, v3_add, v3_scale, Quat, quat_mul, quat_from_axis_angle, f64_wrap_angle}
-use forge_scene {Transform, transform_new, transform_name, entity_transform}
+use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
 use forge_schedule {update_s, world_time, time_elapsed}
 use forge_render {
     color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
@@ -391,7 +391,7 @@ def place_sun (world : World) (p : Vec3) : World :=
             let at : Vec3 := v3_add p (v3_scale (light_toward (world_light world)) 70.0) in
             match entity_transform world e {
                 Option.some t0 =>
-                    let t : Transform := t0 in
+                    let t : NodeTransform := t0 in
                     insert_component world e transform_name (Any.any (transform_new at t.rotation t.scale)),
                 Option.none => world
             },
@@ -489,7 +489,7 @@ def spin_one (world : World) (t : F64) (e : Entity) : World :=
             let s : Spin := as_spin v in
             match entity_transform world e {
                 Option.some t0 =>
-                    let tr : Transform := t0 in
+                    let tr : NodeTransform := t0 in
                     // Wrapped: the clock grows without bound, the angle must not.
                     let q : Quat := quat_mul (quat_from_axis_angle (vec3 0.0 1.0 0.0) (f64_wrap_angle (t * s.speed))) s.tilt in
                     insert_component world e transform_name (Any.any (transform_new tr.translation q tr.scale)),

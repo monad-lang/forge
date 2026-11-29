@@ -1,9 +1,9 @@
 // forge-scene: local transforms, parent/child links, and the top-down
 // propagation pass.
 //
-// `Transform`/`GlobalTransform`/`Parent` are component VALUES, boxed into
+// `NodeTransform`/`GlobalTransform`/`Parent` are component VALUES, boxed into
 // forge-core's `Any` columns and recovered with a typed `let`
-// (`match v { Any.any x => let t : Transform := x in t }`) -- the only route
+// (`match v { Any.any x => let t : NodeTransform := x in t }`) -- the only route
 // from `Any` back to a concrete type, since `Any` erases it.
 //
 // The propagation pass is a pure `World -> World` function (the shape a
@@ -32,27 +32,27 @@ use forge_math::{
 
 /// Local transform: translation, rotation, scale. `Copy`.
 #[derive Copy Clone Debug]
-pub struct Transform {
+pub struct NodeTransform {
     translation : Vec3,
     rotation : Quat,
     scale : Vec3
 }
 
-pub def transform_identity : Transform :=
-    { translation := v3_zero, rotation := quat_identity, scale := v3_one : Transform }
+pub def transform_identity : NodeTransform :=
+    { translation := v3_zero, rotation := quat_identity, scale := v3_one : NodeTransform }
 
-pub def transform_new (t : Vec3) (r : Quat) (s : Vec3) : Transform :=
-    { translation := t, rotation := r, scale := s : Transform }
+pub def transform_new (t : Vec3) (r : Quat) (s : Vec3) : NodeTransform :=
+    { translation := t, rotation := r, scale := s : NodeTransform }
 
 /// A translation-only transform.
-pub def transform_from_translation (t : Vec3) : Transform :=
-    { translation := t, rotation := quat_identity, scale := v3_one : Transform }
+pub def transform_from_translation (t : Vec3) : NodeTransform :=
+    { translation := t, rotation := quat_identity, scale := v3_one : NodeTransform }
 
 /// This transform's local matrix, `T * R * S`.
-pub def transform_matrix (t : Transform) : Mat4 :=
+pub def transform_matrix (t : NodeTransform) : Mat4 :=
     mat4_trs t.translation t.rotation t.scale
 
-pub def transform_translation (t : Transform) : Vec3 := t.translation
+pub def transform_translation (t : NodeTransform) : Vec3 := t.translation
 
 /// The parent link. `Copy`.
 #[derive Copy Clone Debug]
@@ -75,7 +75,7 @@ pub def global_transform (m : Mat4) : GlobalTransform := { matrix := m : GlobalT
 pub def global_matrix (g : GlobalTransform) : Mat4 := g.matrix
 
 /// A fresh global for a root: its local matrix.
-pub def global_of_local (t : Transform) : GlobalTransform :=
+pub def global_of_local (t : NodeTransform) : GlobalTransform :=
     { matrix := transform_matrix t : GlobalTransform }
 
 // ── Component names ─────────────────────────────────────────────────
@@ -90,8 +90,8 @@ pub def parent_name : String := "forge.parent"
 //
 // `Any` erases its payload's type; a typed `let` binding is how it comes back.
 
-def as_transform (v : Any) : Transform :=
-    match v { Any.any x => let t : Transform := x in t }
+def as_transform (v : Any) : NodeTransform :=
+    match v { Any.any x => let t : NodeTransform := x in t }
 
 def as_global (v : Any) : GlobalTransform :=
     match v { Any.any x => let g : GlobalTransform := x in g }
@@ -101,14 +101,14 @@ def as_parent (v : Any) : Parent :=
 
 // ── Spawning ────────────────────────────────────────────────────────
 
-/// Spawn an entity with a `Transform` and a matching `GlobalTransform`.
-pub def spawn_transform (world : World) (t : Transform) : Spawned :=
+/// Spawn an entity with a `NodeTransform` and a matching `GlobalTransform`.
+pub def spawn_transform (world : World) (t : NodeTransform) : Spawned :=
     let g : GlobalTransform := global_of_local t in
     spawn world [Pair.pair transform_name (Any.any t),
                  Pair.pair global_transform_name (Any.any g)]
 
-/// Spawn an entity with a `Transform` under `parent_entity`.
-pub def spawn_transform_child (world : World) (t : Transform) (parent_entity : Entity) : Spawned :=
+/// Spawn an entity with a `NodeTransform` under `parent_entity`.
+pub def spawn_transform_child (world : World) (t : NodeTransform) (parent_entity : Entity) : Spawned :=
     let g : GlobalTransform := global_of_local t in
     spawn world [Pair.pair transform_name (Any.any t),
                  Pair.pair global_transform_name (Any.any g),
@@ -121,7 +121,7 @@ pub def spawn_child_at (world : World) (parent_entity : Entity) (offset : Vec3) 
 // ── Lookup ──────────────────────────────────────────────────────────
 
 /// An entity's local transform, if it has one.
-pub def entity_transform (world : World) (e : Entity) : Option Transform :=
+pub def entity_transform (world : World) (e : Entity) : Option NodeTransform :=
     match get_component_named world e transform_name {
         Option.none => Option.none,
         Option.some v => Option.some (as_transform v)
@@ -149,7 +149,7 @@ pub def has_parent (world : World) (e : Entity) : Bool :=
         Option.none => false
     }
 
-/// Every entity carrying a `Transform` (via forge-core's query machinery, so
+/// Every entity carrying a `NodeTransform` (via forge-core's query machinery, so
 /// no archetype field access is needed across the crate boundary).
 pub def all_transformed (world : World) : List Entity :=
     query_entities world [transform_name] []
@@ -179,7 +179,7 @@ pub def children_of (world : World) (parent_e : Entity) : List Entity :=
 // decrease. (A cyclic parent graph would therefore loop; component chains are
 // assumed acyclic, as in every ECS.)
 
-def global_for (world : World) (e : Entity) (local : Transform) : Mat4 :=
+def global_for (world : World) (e : Entity) (local : NodeTransform) : Mat4 :=
     let local_m : Mat4 := transform_matrix local in
     match entity_parent world e {
         Option.none => local_m,

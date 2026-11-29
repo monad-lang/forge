@@ -70,7 +70,7 @@ use web_wasm::gl {
 }
 use forge_math::{Mat4, mat4_to_list, Vec3, f64_of_i64}
 use forge_render::{
-    Color, color_r, color_g, color_b, color_a,
+    RenderColor, color_r, color_g, color_b, color_a,
     MeshData, mesh_vertices, mesh_indices, mesh_index_count,
     ShaderKind, shader_kind_code, TextureHandle, texture_handle_id, texture_is_none,
     TextureDesc, texture_url, texture_is_linear, texture_repeats,
@@ -126,7 +126,7 @@ def set_matrix (ctx : GlContext) (s : Slot) (m : Mat4) : IO Unit :=
         Slot.slot_none => IO.pure unit
     }
 
-def set_color (ctx : GlContext) (s : Slot) (c : Color) : IO Unit :=
+def set_color (ctx : GlContext) (s : Slot) (c : RenderColor) : IO Unit :=
     match s {
         Slot.slot_some u => Gl.uniform4f ctx u (color_r c) (color_g c) (color_b c) (color_a c),
         Slot.slot_none => IO.pure unit
@@ -869,7 +869,7 @@ def draw_go (r : WebGlRenderer) (ps : Programs) (draws : List DrawCall) (issued 
 def viewport_to (ctx : GlContext) (size : Pair I64 I64) : IO Unit :=
     match size { Pair.pair w h => Gl.viewport ctx 0 0 w h }
 
-def clear_to (ctx : GlContext) (c : Color) : IO Unit := do {
+def clear_to (ctx : GlContext) (c : RenderColor) : IO Unit := do {
     let _ <- Gl.clear_color ctx (color_r c) (color_g c) (color_b c) (color_a c);
     let mask : GlClear := { color := true, depth := true, stencil := false };
     Gl.clear ctx mask

@@ -5,7 +5,8 @@
 // glTF node indices (stable across a reload); entity ids are the pick ids.
 //
 // This module is pure and native-tested; `motes/forge-studio` maps it to an
-// Oak view, and a future native app maps the same values to Canvas/Canopy.
+// Oak view, and `motes/forge-studio-native` maps the same values to Canopy's
+// `Element` chrome in an SDL3 window.
 
 use std::derive {}
 use init::copy {Copy}

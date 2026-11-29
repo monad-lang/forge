@@ -31,11 +31,14 @@ backend. `games/mo-venture` is an example game built on it. See
 ```sh
 devenv shell -- monad check -w     # typecheck every mote
 devenv shell -- monad test -w      # native tests for every mote
+devenv shell -- monad script native-smoke   # desktop pixel gate (SDL3 offscreen)
 ```
 
 Run these from the repo root. Member-scoped commands such as
 `monad test motes/forge-app` fail to find the git dependency's lock (see
-PLAN.md, gap G2).
+PLAN.md, gap G2). The whole-workspace `test -w` currently trips a known
+compiler name-resolution gap in `web_wasm`'s `rtc.mo` (G28); the member tests
+and the web/native smokes are the working gates until a pin carries the fix.
 
 ## Keeping the monad pin current
 
@@ -242,10 +245,23 @@ devenv shell -- monad script web-serve studio     # http://localhost:8080
 devenv shell -- monad script web-smoke studio
 ```
 
-The core (`motes/forge-studio-core`) is pure and native-tested; the web app
-is display only. See [`motes/forge-studio/PLAN.md`](motes/forge-studio/PLAN.md)
-for the core/display split, milestones, the plugin contract and the Shuttle
-bridge plan.
+The native display (`motes/forge-studio-native`) is the same core in a
+Canopy/SDL3 window. Its M0/M1 chrome (tree, inspector, plugins, status bar)
+is live; the 3D viewport is the next cut.
+
+```sh
+devenv shell -- monad script native-smoke         # build + offscreen pixel gate
+LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
+    ./target/native/forge-studio [scene.gltf]     # real window
+```
+
+The core (`motes/forge-studio-core`) is pure and native-tested; the web and
+native apps are display only. See
+[`motes/forge-studio/PLAN.md`](motes/forge-studio/PLAN.md) for the
+core/display split, milestones and plugin contract, and
+[`motes/forge-studio-native/PLAN.md`](motes/forge-studio-native/PLAN.md) for
+the native shell, the viewport/MLIR seam, and the whole-program name clashes
+that mixing Forge and Canopy exposed.
 
 ### What the build produces
 

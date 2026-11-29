@@ -5,7 +5,7 @@
 
 use lib::{
     MeshHandle, mesh_handle, mesh_handle_id,
-    MaterialHandle, material_handle, Color, color_black,
+    MaterialHandle, material_handle, RenderColor, color_black,
     Camera, camera_new, RenderCommand, command_kind, count_draws, present_cmd_unit,
     MeshComponent, mesh_component, mesh_component_mesh, mesh_name, set_mesh,
     entity_mesh, draw_commands, extract, drawable_count,

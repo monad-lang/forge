@@ -2,7 +2,7 @@
 //
 // `physics_step` is the body of the `fixed_update_s` system. This module owns
 // the first and last phases of the pipeline (commands, gravity/damping, the
-// semi-implicit Euler pose update, and writing `Transform`s back); the
+// semi-implicit Euler pose update, and writing `NodeTransform`s back); the
 // contact and joint solvers slot in between.
 //
 // Semi-implicit Euler: velocities are updated first, then the pose moves by
@@ -20,7 +20,7 @@ use forge_math {
     Vec3, vec3, v3_zero, v3_add, v3_scale, v3_cross, v3_sub,
     Quat, quat_normalize
 }
-use forge_scene {Transform, transform_name}
+use forge_scene {NodeTransform, transform_name}
 use forge_schedule {world_time, time_fixed_delta}
 use lib::body {
     BodyState, BodyStates, RigidBody, body_name, body_kind_is_dynamic, body_kind_is_kinematic,
@@ -204,8 +204,8 @@ def write_go (world : World) (xs : List BodyState) : World :=
         List.empty => world,
         List.cons st rest =>
             let b : RigidBody := state_body st in
-            let t : Transform := state_transform st in
-            let prev : Transform := state_prev st in
+            let t : NodeTransform := state_transform st in
+            let prev : NodeTransform := state_prev st in
             let w1 : World := insert_component world (state_entity st) body_name (Any.any b) in
             let w2 : World := insert_component w1 (state_entity st) transform_name (Any.any t) in
             let w3 : World := insert_component w2 (state_entity st) prev_pose_name (Any.any prev) in

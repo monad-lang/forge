@@ -293,12 +293,12 @@ pub def world_set_light (world : World) (l : Light) : World :=
 
 // ── Tests ───────────────────────────────────────────────────────────
 
-def close (e : F64) (a : F64) (b : F64) : Bool := f64_abs (a - b) < e
+def close_enough (e : F64) (a : F64) (b : F64) : Bool := f64_abs (a - b) < e
 
 #[test]
 def test_default_light_points_up_and_to_the_side : Bool :=
     let t : Vec3 := light_toward light_default in
-    close 0.000001 (v3_dot t t) 1.0 && t.y > 0.8 && close 0.000001 (light_ambient light_default) 0.5
+    close_enough 0.000001 (v3_dot t t) 1.0 && t.y > 0.8 && close_enough 0.000001 (light_ambient light_default) 0.5
 
 /// The focus lands in the middle of the shadow map (within a texel).
 #[test]
@@ -337,7 +337,7 @@ def test_world_light_resource : Bool :=
     let l : Light := world_light w2 in
     let f : Vec3 := light_focus l in
     let c : Vec3 := light_color l in
-    none && f.z == 3.0 && c.y == 0.5 && close 0.000001 (light_intensity l) 0.8
+    none && f.z == 3.0 && c.y == 0.5 && close_enough 0.000001 (light_intensity l) 0.8
 
 /// Every corner of a fitted box lands inside the shadow map's clip volume.
 #[test]

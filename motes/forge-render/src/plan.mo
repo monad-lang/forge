@@ -20,7 +20,7 @@ use init::copy {Copy}
 use init::clone {Clone}
 use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, mat4_translation, Vec3, v3_zero, vec3, Ray, screen_to_ray, mat4_look_at, mat4_perspective, mat4_mul_vec4, Vec4, vec4, f64_abs}
 use lib::command {
-    RenderCommand, Color, color_clear, Camera, camera_view, camera_projection,
+    RenderCommand, RenderColor, color_clear, Camera, camera_view, camera_projection,
     camera_view_projection, MeshHandle, MaterialHandle
 }
 use lib::mesh {MeshData}
@@ -36,7 +36,7 @@ use lib::light {Light, light_default, light_shadows, light_view_projection}
 pub struct DrawCall {
     mesh : I64,
     shader : ShaderKind,
-    tint : Color,
+    tint : RenderColor,
     texture : TextureHandle,
     model : Mat4,
     unlit : Bool,
@@ -48,7 +48,7 @@ pub def draw_call_mesh (d : DrawCall) : I64 := d.mesh
 
 pub def draw_call_shader (d : DrawCall) : ShaderKind := d.shader
 
-pub def draw_call_tint (d : DrawCall) : Color := d.tint
+pub def draw_call_tint (d : DrawCall) : RenderColor := d.tint
 
 pub def draw_call_texture (d : DrawCall) : TextureHandle := d.texture
 
@@ -71,7 +71,7 @@ pub def draw_call_shininess (d : DrawCall) : F64 := d.shininess
 /// - `light`   : from the last `set_light`, else `light_default`.
 pub struct FramePlan {
     clears : Bool,
-    clear : Color,
+    clear : RenderColor,
     view : Mat4,
     projection : Mat4,
     draws : List DrawCall,
@@ -97,7 +97,7 @@ pub def plan_empty : FramePlan :=
 
 pub def plan_clears (p : FramePlan) : Bool := p.clears
 
-pub def plan_clear_color (p : FramePlan) : Color := p.clear
+pub def plan_clear_color (p : FramePlan) : RenderColor := p.clear
 
 pub def plan_view (p : FramePlan) : Mat4 := p.view
 

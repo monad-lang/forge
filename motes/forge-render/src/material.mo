@@ -17,7 +17,7 @@ use std::list {}
 use init::copy {Copy}
 use init::clone {Clone}
 use lib::command {
-    Color, color_white, MeshHandle, mesh_handle, MaterialHandle, material_handle
+    RenderColor, color_white, MeshHandle, mesh_handle, MaterialHandle, material_handle
 }
 use lib::mesh {MeshData}
 
@@ -111,7 +111,7 @@ pub def texture_repeats (t : TextureDesc) : Bool :=
 #[derive Copy Clone Debug]
 pub struct Material {
     shader : ShaderKind,
-    tint : Color,
+    tint : RenderColor,
     texture : TextureHandle,
     unlit : Bool,
     specular : F64,
@@ -119,17 +119,17 @@ pub struct Material {
 }
 
 /// A single flat colour.
-pub def material_flat (tint : Color) : Material :=
+pub def material_flat (tint : RenderColor) : Material :=
     { shader := shader_flat, tint := tint, texture := texture_none, unlit := false,
       specular := 0.0, shininess := 16.0 : Material }
 
 /// A flat colour the light does not touch, casting no shadow.
-pub def material_unlit (tint : Color) : Material :=
+pub def material_unlit (tint : RenderColor) : Material :=
     { shader := shader_flat, tint := tint, texture := texture_none, unlit := true,
       specular := 0.0, shininess := 16.0 : Material }
 
 /// A texture multiplied by `tint` (white leaves the texture as authored).
-pub def material_textured (texture : TextureHandle) (tint : Color) : Material :=
+pub def material_textured (texture : TextureHandle) (tint : RenderColor) : Material :=
     { shader := shader_textured, tint := tint, texture := texture, unlit := false,
       specular := 0.0, shininess := 16.0 : Material }
 
@@ -147,7 +147,7 @@ pub def material_default : Material := material_flat color_white
 
 pub def material_shader (m : Material) : ShaderKind := m.shader
 
-pub def material_tint (m : Material) : Color := m.tint
+pub def material_tint (m : Material) : RenderColor := m.tint
 
 pub def material_texture (m : Material) : TextureHandle := m.texture
 

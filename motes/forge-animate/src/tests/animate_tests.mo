@@ -12,7 +12,7 @@ use lib::{
 }
 use forge_core::ecs {World, Entity, Spawned, empty_world, entity_exists}
 use forge_math::{Vec3, vec3, v3_zero, v3_one, Vec4, vec4, Quat, quat_identity, quat_from_axis_angle, quat_length, f64_abs}
-use forge_scene::{Transform, transform_new, transform_identity, spawn_transform, spawn_transform_child, entity_transform, set_name}
+use forge_scene::{NodeTransform, transform_new, transform_identity, spawn_transform, spawn_transform_child, entity_transform, set_name}
 
 def near (e : F64) (a : F64) (b : F64) : Bool := f64_abs (a - b) < e
 
@@ -97,7 +97,7 @@ def frames (w : World) (dt : F64) (n : I64) : World :=
 
 def pos (w : World) (e : Entity) : Vec3 :=
     match entity_transform w e {
-        Option.some t0 => let t : Transform := t0 in t.translation,
+        Option.some t0 => let t : NodeTransform := t0 in t.translation,
         Option.none => vec3 (0.0 - 99.0) 0.0 0.0
     }
 
@@ -159,7 +159,7 @@ def test_a_channel_drives_a_named_child : Bool :=
                                                                key_vec3 1.0 (vec3 3.0 3.0 3.0) Easing.linear])] [] in
     let w : World := animate_by 0.5 (set_animator w0 root.entity (animator c LoopMode.loop_once)) in
     match entity_transform w kid.entity {
-        Option.some t0 => let t : Transform := t0 in near 0.000001 t.scale.x 2.0,
+        Option.some t0 => let t : NodeTransform := t0 in near 0.000001 t.scale.x 2.0,
         Option.none => false
     }
 
@@ -179,11 +179,11 @@ def test_tween_scales_then_removes_itself : Bool :=
     let w1 : World := tween_by 0.25 w0 in
     let w2 : World := tween_by 1.0 w1 in
     let half : Bool := match entity_transform w1 s.entity {
-        Option.some t0 => let t : Transform := t0 in near 0.000001 t.scale.y 1.25,
+        Option.some t0 => let t : NodeTransform := t0 in near 0.000001 t.scale.y 1.25,
         Option.none => false
     } in
     let done : Bool := match entity_transform w2 s.entity {
-        Option.some t0 => let t : Transform := t0 in t.scale.y == 2.0,
+        Option.some t0 => let t : NodeTransform := t0 in t.scale.y == 2.0,
         Option.none => false
     } in
     let gone : Bool := match entity_tween w2 s.entity { Option.some _ => false, Option.none => true } in

@@ -1,7 +1,7 @@
 // forge-render: backend-agnostic render interface. Phase 8, see
 // ../../../PLAN.md.
 //
-// `command` is the vocabulary (RenderCommand + Camera/MeshHandle/Color);
+// `command` is the vocabulary (RenderCommand + Camera/MeshHandle/RenderColor);
 // `extract` turns a `World` into commands; `backend` is the `Renderer`
 // interface; `soft` is the headless recording backend.
 //
@@ -14,7 +14,7 @@
 pub use lib::command {
     MeshHandle, mesh_handle, mesh_handle_id,
     MaterialHandle, material_handle, material_handle_id,
-    Color, color, color_rgb, color_black, color_white, color_clear,
+    RenderColor, color, color_rgb, color_black, color_white, color_clear,
     color_r, color_g, color_b, color_a,
     Camera, camera_new, camera_view, camera_projection, camera_position,
     camera_view_projection,

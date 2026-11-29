@@ -24,7 +24,8 @@ use oak::events {
     Html.on, Html.on_click, Html.on_click_with, Html.on_input, Html.on_pointerdown,
     Html.on_pointerup, Html.on_pointermove, Html.on_pointerleave, Html.on_wheel
 }
-use oak::app {Command, Host, Program}
+use oak::app {Command, Host, OakProgram, Program.with_subs}
+use oak {OakCommand}
 use oak_wasm::program {Runtime.mount, Runtime.dispatch, Runtime.tick}
 use forge_core::ecs {World, empty_world, entity_id}
 use forge_math {Vec3, vec3, f64_clamp}
@@ -177,7 +178,7 @@ pub type StudioFx {
 
 // ── Small helpers ───────────────────────────────────────────────────
 
-def settled (m : StudioModel) : Pair StudioModel (Command StudioFx StudioMsg) :=
+def settled (m : StudioModel) : Pair StudioModel (OakCommand StudioFx StudioMsg) :=
     Pair.pair m Command.none
 
 def view_of (rig : CameraRig) (world : World) (vw : F64) (vh : F64) : Camera :=
@@ -253,7 +254,7 @@ def apply_document (m : StudioModel) (d : StudioDocument) (source : String) : St
       pending := Option.none, error := "", notice := warnings }
 
 def fetched (m : StudioModel) (status : I64) (body : String)
-    : Pair StudioModel (Command StudioFx StudioMsg) :=
+    : Pair StudioModel (OakCommand StudioFx StudioMsg) :=
     if status < 0
     then settled { m with pending := Option.none, status := "failed",
                    error := "the fetch failed (network error or CORS)" }
@@ -319,8 +320,8 @@ def key_model (m : StudioModel) (code : String) (down : Bool) : StudioModel :=
         let ev : InputEvent := if down then input_key_down code else input_key_up code in
         { m with input := input_apply m.input ev }
 
-def on_frame (m : StudioModel) (t : F64) : Pair StudioModel (Command StudioFx StudioMsg) :=
-    let polls : List (Command StudioFx StudioMsg) :=
+def on_frame (m : StudioModel) (t : F64) : Pair StudioModel (OakCommand StudioFx StudioMsg) :=
+    let polls : List (OakCommand StudioFx StudioMsg) :=
         match m.pending {
             Option.none => List.empty,
             Option.some req => [Command.after_render (StudioFx.fetch_poll req)]
@@ -364,7 +365,7 @@ def on_frame (m : StudioModel) (t : F64) : Pair StudioModel (Command StudioFx St
         }
 
 def update (m : StudioModel) (msg : StudioMsg)
-    : Pair StudioModel (Command StudioFx StudioMsg) :=
+    : Pair StudioModel (OakCommand StudioFx StudioMsg) :=
     match msg {
         StudioMsg.frame t => on_frame m t,
         StudioMsg.ready r => settled (with_renderer m r),
@@ -717,10 +718,10 @@ def subscriptions (_m : StudioModel) : List (Subscription StudioMsg) :=
 
 def studio_host : Host IO StudioFx StudioMsg := Host.host run_fx
 
-pub def studio_program : Program StudioModel StudioMsg StudioFx :=
+pub def studio_program : OakProgram StudioModel StudioMsg StudioFx :=
     Program.with_subs model_initial update view subscriptions
 
-def studio_tick_program : Program StudioModel StudioMsg StudioFx :=
+def studio_tick_program : OakProgram StudioModel StudioMsg StudioFx :=
     Program.with_subs model_blank update view subscriptions
 
 pub def studio_mount : IO Unit := Runtime.mount studio_program

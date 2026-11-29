@@ -20,6 +20,8 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 | wasm build + Node smoke | `monad script web-smoke [demo\|mo-venture\|studio\|coop\|levels]` | ~3 min per app |
 | serve the demo / the game | `monad script web-serve [mo-venture\|studio]` (port 8080) | |
 | wasm build only | `monad script web-build [demo\|mo-venture\|studio]` | ~2 min |
+| native build + offscreen pixel gate | `monad script native-smoke` (`NO_BUILD=1` to reuse the last build) | ~3 min |
+| run the desktop Studio | build, then `./target/native/forge-studio [scene.gltf]` (see README) | |
 | page + auth broker | `monad script serve-online [mo-venture]` | |
 | re-render the audio assets | `monad script render-audio` (`-- --check` to verify) | ~2 min |
 | print a pinned commit | `monad script lock-rev [mote]` | seconds |
@@ -32,9 +34,9 @@ Run everything from the repo root, inside `devenv shell` (or prefix
   "web_wasm not in mote.lock" (G2). For a quick single-mote loop, copy the
   root lock into the mote for the duration of the command, then remove it,
   and never commit it:
-  `for d in motes/forge-app motes/forge-webgl games/mo-venture; do cp mote.lock $d/mote.lock; done`,
+  `for d in motes/forge-app motes/forge-webgl motes/forge-studio-native games/mo-venture; do cp mote.lock $d/mote.lock; done`,
   run `monad test motes/forge-app` (or `games/mo-venture`), then
-  `rm -f motes/forge-app/mote.lock motes/forge-webgl/mote.lock games/mo-venture/mote.lock`.
+  `rm -f motes/forge-app/mote.lock motes/forge-webgl/mote.lock motes/forge-studio-native/mote.lock games/mo-venture/mote.lock`.
   Motes that don't reach `web_wasm` (forge-core, forge-math, forge-collide,
   ...) test without the copies.
 - `games/mo-venture` compiles slowly (minutes per file); run its tests in
@@ -79,6 +81,7 @@ the part specific to it:
 | `smoke.mo` | the stub-GL harnesses, the GL-mode loop, the levels check |
 | `audio/` | the WAV writer, oscillators, noise, the track tables |
 | `audio_assets.mo` | the asset table over `audio/`: which effects and loops, their rates, and the write-or-check step `render-audio` runs |
+| `native_app.mo` | the native Studio build (`monad build motes/forge-studio-native`), the SDL3 `LD_LIBRARY_PATH`/offscreen run line, and the `native-smoke` gate |
 | `lib.mo` | the mote's index: one `pub use` per module, so `monad check` verifies every name |
 
 The rules that fall out of that split, and are worth keeping:
@@ -96,7 +99,9 @@ The rules that fall out of that split, and are worth keeping:
 - **A member build that reaches `web_wasm` wraps its child in
   `with_lock_copies`** (PLAN.md G2). Never `cp` + `rm` by hand: the removal is
   the half that gets forgotten, and a forgotten copy is a lock that would be
-  committed.
+  committed. The native Studio build uses the same helper; `native_app.mo` is
+  the one non-wasm build, so it owns its `NO_BUILD` check rather than going
+  through the wasm app table's `build_unless_no_build`.
 - **`fail_as "label" message code`** is the one way a script reports a failure,
   so every message keeps its `web-build:`/`web-serve:` prefix.
 - **A multi-step script folds with `keep_first`**, so it reports the first
@@ -129,9 +134,11 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
-`abs`. The current pin `282912f5` (Web Audio, the `log` mote) has a matching
-nightly (`nightly-2026-11-27-282912f5`), so the `MONAD_HOME` workaround is
-only for a pin newer than the newest nightly.
+`abs`. The current pin `60f2c6c3` (Canopy, the `sdl3` binding and the MLIR
+kernel work) has a matching nightly (`nightly-2026-11-29-60f2c6c3`), so the
+`MONAD_HOME` workaround is only for a pin newer than the newest nightly.
+`monadup update` installs the nightly; Canopy and `sdl3` themselves are git
+motes in `mote.toml`, not part of the unpacked toolchain.
 
 ## Monad idioms that save a failed compile
 
@@ -176,6 +183,15 @@ only for a pin newer than the newest nightly.
   unique names. Likewise, when a bare type name exists in two loaded motes
   (e.g. `Input` in `parsec::input` and `forge_app::input`), name the module:
   `use forge_app::input {Input}`. A bare `ok` collides with `Result.ok`.
+- **Mixing Forge and Canopy in one native binary** exposes whole-program
+  collisions that per-mote `check` does not see: `Color` (`forge_render` vs
+  `canopy_paint`), `Transform` (`forge_scene` vs `canopy_text`) and `close`
+  (`forge_render::light` vs `sdl3`) were renamed at their declarations to
+  `RenderColor`, `NodeTransform` and `close_enough`; a bare `dispatch`, `run`
+  or `Outcome` can resolve to `canopy_desktop`'s same-named def, so the native
+  shell binds `dispatch` through a typed `route_dispatch` wrapper and names its
+  entry points `run_studio` / `StudioOutcome`. When adding a type or a
+  top-level def that Canopy also names, give it a Forge-specific name.
 - `StateT` over `ResultT` miscompiles `pure` (G1). Use `FallibleWorld`.
 - A system is `WorldM Id Unit` (pure). World resources (`Time`, `Input`)
   are singleton entities read with `world_time` / `world_input`.
@@ -186,6 +202,22 @@ only for a pin newer than the newest nightly.
   **web-only**. `lib.mo` must not re-export `web.mo`, so the native test
   binary never links WebGL externs. Put logic in native modules and test
   it there; the web side gets only thin glue.
+- `motes/forge-studio-native` is the desktop display. Its `lib.mo` re-exports
+  only `model` and `view`; `shell.mo` is the one file that reaches SDL3 and
+  `canopy_desktop`, so `monad test` never links SDL. The shell owns a local
+  event loop because `canopy_desktop::run_widgets` cannot perform IO and does
+  not expose raw pointer/key events; keep that loop small and borrow Canopy's
+  `to_canopy`/`dispatch`/`frame_prims`/`paint_font`/`show` rather than
+  reimplementing them.
+- Canopy and `sdl3` are git motes at the same monad pin as `web_wasm`.
+  `sdl3`'s `[link]` supplies `-lSDL3`; `devenv.nix` provides SDL3's dev output
+  for the link. A direct run needs
+  `LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3)`; `native-smoke` sets
+  it and `SDL_VIDEO_DRIVER=offscreen` for the gate.
+- The native shell carries `[affine] mode = "warn"` for the same reason
+  `canopy_desktop` does (the window, canvas and element values are read many
+  times per turn). The pure `model`/`view` modules must stay warning-free; do
+  not let a new affine warning there pass.
 - Backend-neutral rendering decisions go in `forge-render`
   (`frame_plan`). `forge-webgl` only executes a `FramePlan`.
 - A game lives in `games/<name>`: game logic in native modules with tests,

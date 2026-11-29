@@ -77,7 +77,7 @@ def gather (world : World) (es : List Entity) (acc : List Entry) : List Entry :=
             }
     }
 
-/// The world's colliders (entities with a `Collider` and a `Transform`).
+/// The world's colliders (entities with a `Collider` and a `NodeTransform`).
 pub def collision_scene (world : World) : Scene :=
     { entries := gather world (query_entities world [collider_name, transform_name] []) [] : Scene }
 

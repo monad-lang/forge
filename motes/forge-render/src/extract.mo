@@ -18,7 +18,7 @@ use forge_core::query {query_entities}
 use forge_math::{Mat4}
 use forge_scene::{entity_global}
 use lib::command {
-    RenderCommand, Color, Camera, MeshHandle, MaterialHandle,
+    RenderCommand, RenderColor, Camera, MeshHandle, MaterialHandle,
     clear, set_camera, set_light, draw_mesh, present_cmd_unit
 }
 use lib::light {world_light_opt}
@@ -113,7 +113,7 @@ def light_commands (world : World) : List RenderCommand :=
 /// A full frame's worth of commands: clear, set the camera, set the light
 /// (only when the world has one), a draw per drawable, present. The ORDER
 /// is the contract a backend relies on.
-pub def extract (world : World) (camera : Camera) (background : Color) : List RenderCommand :=
+pub def extract (world : World) (camera : Camera) (background : RenderColor) : List RenderCommand :=
     let head : List RenderCommand := List.append [clear background, set_camera camera] (light_commands world) in
     List.append head (List.append (draw_commands world) [present_cmd_unit])
 

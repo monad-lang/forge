@@ -29,7 +29,7 @@ use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math {Vec3, vec3, v3_add, v3_scale, Quat, quat_from_axis_angle, f64_half_pi}
 use forge_scene {
-    Transform, transform_new, transform_from_translation, transform_name,
+    NodeTransform, transform_new, transform_from_translation, transform_name,
     spawn_transform, spawn_transform_child, entity_transform
 }
 use forge_schedule {update_s, world_time, time_elapsed, time_delta}
@@ -78,7 +78,7 @@ def spin_to (world : World) (e : Entity) (angle : F64) : World :=
     match entity_transform world e {
         Option.none => world,
         Option.some t0 =>
-            let t : Transform := t0 in
+            let t : NodeTransform := t0 in
             let q : Quat := quat_from_axis_angle (vec3 0.0 1.0 0.0) angle in
             insert_component world e transform_name (Any.any (transform_new t.translation q t.scale))
     }
@@ -132,7 +132,7 @@ def move_by (world : World) (e : Entity) (step : Vec3) : World :=
     match entity_transform world e {
         Option.none => world,
         Option.some t0 =>
-            let t : Transform := t0 in
+            let t : NodeTransform := t0 in
             insert_component world e transform_name
                 (Any.any (transform_new (v3_add t.translation step) t.rotation t.scale))
     }

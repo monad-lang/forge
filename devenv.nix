@@ -29,6 +29,12 @@ in
     # `jsonwebtoken`/`crypto`, which link OpenSSL (`-lcrypto`).
     openssl
     pkg-config
+    # SDL3 for `motes/sdl3`'s `#[extern "c"]` binding, which `canopy_desktop`
+    # presents through. The dev output supplies the `sdl3.pc` that the mote's
+    # `[link] pkg-config = ["sdl3"]` reads; the shared library is put on
+    # `LD_LIBRARY_PATH` by `monad script native-smoke` (and documented for a
+    # direct run of the binary).
+    sdl3
   ];
 
   # The web profile (`--target wasm32-unknown-unknown`) compiles the C

@@ -13,7 +13,7 @@ use forge_core::ecs {World, Entity, Spawned, spawn, despawn, insert_component, r
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math {Vec3, vec3, v3_scale, v3_add, v3_sub, v3_length, f64_abs, f64_max, f64_sin}
-use forge_scene {Transform, transform_new, transform_name, entity_transform}
+use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
 use forge_schedule {world_time, time_delta}
 use forge_render {set_mesh}
 use forge_collide {
@@ -392,7 +392,7 @@ def stands_on (world : World) (mo : Entity) (e : Entity) : Bool :=
 def place_at (world : World) (e : Entity) (p : Vec3) : World :=
     match entity_transform world e {
         Option.some t0 =>
-            let t : Transform := t0 in
+            let t : NodeTransform := t0 in
             insert_component world e transform_name (Any.any (transform_new p t.rotation t.scale)),
         Option.none => world
     }
