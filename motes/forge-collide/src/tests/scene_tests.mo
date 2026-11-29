@@ -9,13 +9,17 @@ use lib::{
     Candidate, candidate_a, candidate_b, entry_entity, broad_phase, brute_pairs, same_entity,
     Hit, hit_entity, hit_t, hit_normal, raycast, overlap, shape_cast,
     MoveConfig, move_config_default, move_config, Slide, slide_position, slide_grounded, slide_hit_wall,
-    slide_ground, move_and_slide,
+    slide_ground, up_basis, up_quat, move_and_slide_up, move_and_slide,
     PairKey, pair_key, key_in, contacts_started, contacts_ended, contacts_current,
     world_contacts, contacts_update, started_with, ended_with, touching_pairs
 }
 use forge_core::ecs {World, Entity, Spawned, empty_world, entity_new, entity_id, insert_component}
 use init::copy {Copy}
-use forge_math {Vec3, vec3, v3_distance, Ray, ray, Quat, quat_from_axis_angle, quat_identity, f64_abs, f64_of_i64}
+use forge_math {
+    Vec3, vec3, v3_distance, v3_normalize, v3_scale, v3_dot, v3_cross, v3_length,
+    Ray, ray, Quat, quat_from_axis_angle, quat_identity, quat_same_rotation,
+    f64_abs, f64_min, f64_max, f64_of_i64
+}
 use forge_scene {spawn_transform, transform_from_translation, transform_new, transform_name}
 
 def near (a : F64) (b : F64) : Bool := f64_abs (a - b) < 0.0001
@@ -197,6 +201,132 @@ def test_controller_ignores_its_own_collider : Bool :=
     let s : Slide := move_and_slide sc (Option.some (ent 7)) mo move_config_default (vec3 0.0 (stand + 0.01) 0.0) (vec3 1.0 0.0 0.0) true in
     let p : Vec3 := slide_position s in
     near p.x 1.0
+
+// ── Oriented (arbitrary up) controller ──────────────────────────────
+
+def unit_near (v : Vec3) : Bool := f64_abs (v3_length v - 1.0) < 0.000001
+
+def basis_ok (up0 : Vec3) : Bool :=
+    let up : Vec3 := v3_normalize up0 in
+    match up_basis up0 {
+        Pair.pair right0 forward0 =>
+            let right : Vec3 := right0 in
+            let forward : Vec3 := forward0 in
+            f64_abs (v3_dot right up) < 0.000001
+                && f64_abs (v3_dot forward up) < 0.000001
+                && f64_abs (v3_dot right forward) < 0.000001
+                && unit_near right && unit_near forward
+                && v3_dot (v3_cross right up) forward > 0.999999
+    }
+
+#[test]
+def test_up_basis_is_orthonormal : Bool :=
+    basis_ok (vec3 0.0 1.0 0.0)
+        && basis_ok (vec3 0.0 (0.0 - 1.0) 0.0)
+        && basis_ok (vec3 1.0 0.0 0.0)
+        && basis_ok (vec3 (0.0 - 1.0) 0.0 0.0)
+        && basis_ok (vec3 0.0 0.0 1.0)
+        && basis_ok (vec3 0.0 0.0 (0.0 - 1.0))
+        && basis_ok (vec3 0.3 0.9 0.2)
+
+#[test]
+def test_up_quat_plus_y_is_identity : Bool :=
+    quat_same_rotation (up_quat (vec3 0.0 1.0 0.0)) quat_identity
+
+#[test]
+def test_up_plus_y_is_the_old_path : Bool :=
+    let from : Vec3 := vec3 1.5 (stand + 0.01) 0.0 in
+    let motion : Vec3 := vec3 0.5 (0.0 - 0.05) 0.0 in
+    let old : Slide := move from motion true in
+    let new : Slide :=
+        move_and_slide_up course Option.none mo move_config_default (vec3 0.0 1.0 0.0)
+            from motion true in
+    let a : Vec3 := slide_position old in
+    let b : Vec3 := slide_position new in
+    near a.x b.x && near a.y b.y && near a.z b.z
+        && slide_grounded old == slide_grounded new
+
+/// Walking a capsule around a sphere keeps it grounded at a constant height.
+struct Walk {
+    pos : Vec3,
+    ok : Bool,
+    bad : I64,
+    lo : F64,
+    hi : F64
+}
+
+instance Copy Walk {
+    def copy (w : Walk) : Pair Walk Walk := Pair.pair w w
+}
+
+def sphere_world : Scene :=
+    scene_of [solid 1 (shape_sphere 10.0) (vec3 0.0 0.0 0.0)]
+
+#[terminating]
+def walk_go (n : I64) (w : Walk) : Walk :=
+    if n <= 0 then w
+    else
+        let up : Vec3 := v3_normalize w.pos in
+        // A tangent that rotates with the surface: orbit in the y-z plane
+        // around the world x axis.
+        let tangent : Vec3 := v3_normalize (v3_cross up (vec3 1.0 0.0 0.0)) in
+        let sl : Slide :=
+            move_and_slide_up sphere_world Option.none mo move_config_default up w.pos
+                (v3_scale tangent 0.15) true in
+        let p : Vec3 := slide_position sl in
+        let r : F64 := v3_length p in
+        let g : Bool := slide_grounded sl in
+        walk_go (n - 1) { pos := p, ok := w.ok && g,
+                          bad := (if g then w.bad else w.bad + 1),
+                          lo := f64_min w.lo r, hi := f64_max w.hi r : Walk }
+
+def walk_steps (n : I64) : Walk :=
+    let start : Vec3 := vec3 0.0 (10.0 + stand) 0.0 in
+    walk_go n { pos := start, ok := true, bad := 0, lo := 10.7, hi := 10.7 : Walk }
+
+def sphere_walk : Walk := walk_steps 450
+
+#[test]
+def test_sphere_walk_first_step_is_grounded : Bool :=
+    let w : Walk := walk_steps 1 in
+    w.ok
+
+#[test]
+def test_sphere_walk_step2_is_grounded : Bool := (walk_steps 2).ok
+
+#[test]
+def test_sphere_walk_step3_is_grounded : Bool := (walk_steps 3).ok
+
+#[test]
+def test_sphere_walk_step4_is_grounded : Bool := (walk_steps 4).ok
+
+#[test]
+def test_sphere_walk_step5_is_grounded : Bool := (walk_steps 5).ok
+
+#[test]
+def test_sphere_walk_first_ten_steps_are_grounded : Bool :=
+    let w : Walk := walk_steps 10 in
+    w.ok
+
+#[test]
+def test_sphere_walk_stays_grounded : Bool :=
+    let w : Walk := sphere_walk in
+    w.bad == 0
+
+#[test]
+def test_sphere_walk_keeps_min_radius : Bool :=
+    let w : Walk := sphere_walk in
+    w.lo > 10.6
+
+#[test]
+def test_sphere_walk_keeps_max_radius : Bool :=
+    let w : Walk := sphere_walk in
+    w.hi < 10.8
+
+#[test]
+def test_sphere_walk_has_constant_radius : Bool :=
+    let w : Walk := sphere_walk in
+    w.hi - w.lo < 0.05
 
 // ── Contact events ──────────────────────────────────────────────────
 

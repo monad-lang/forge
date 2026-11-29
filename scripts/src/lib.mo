@@ -5,6 +5,7 @@
 //   scripts/web-smoke.mo      build, then drive the page in Node over stub GL
 //   scripts/serve-online.mo   build, then serve page + auth API from the broker
 //   scripts/render-audio.mo   render Mo Venture's WAV assets
+//   scripts/render-textures.mo render Mo Venture's tiled PNG textures
 //   scripts/lock-rev.mo       print a mote's pinned commit from mote.lock
 //
 // Each is a `[[script]]` in the workspace root's mote.toml, run by name:
@@ -25,6 +26,8 @@
 //   smoke        the stub-GL harnesses, the mode loop, the levels check
 //   audio::      the WAV writer, the oscillators, the noise, the track tables
 //   audio_assets the asset table over `audio::`, which render-audio renders
+//   png          a minimal RGBA8 PNG encoder
+//   texture_assets the periodic texture recipes over `png`, for render-textures
 //
 // The re-exports name the mote (`forge_scripts::lock`), not a bare `lock`: a
 // one-segment `use` is read relative to the importing file, so it would mean
@@ -66,4 +69,11 @@ pub use forge_scripts::gltf_convert {gltf_default_output, gltf_convert_file}
 pub use forge_scripts::native_app {
     native_mote, native_bin, native_out, native_build_args, sdl_libdir, smoke_line,
     native_smoke,
+}
+
+pub use forge_scripts::png {crc32, adler32, zlib_stored, png_rgba}
+
+pub use forge_scripts::texture_assets {
+    texture_size, texture_names, textures_dir, pixel, pixels, texture_bytes,
+    render_textures, texture_count,
 }

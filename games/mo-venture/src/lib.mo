@@ -22,42 +22,59 @@ pub use lib::level {
     LevelSky, level_sky_new, sky_space, sky_horizon, sky_zenith, sky_planet_dir, sky_planet_color, sky_planet_size, sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
     sky_noon, level_sky, level_with_sky, level_bounds,
     Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
-    kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles
+    kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles,
+    Planet, planet, planet_centre, planet_radius, planet_surface_g, planet_field_radius,
+    EnemySpec, enemy_spec, enemy_at, enemy_axis, enemy_range, enemy_speed, enemy_chase, enemy_kind,
+    Cannon, cannon, cannon_at, cannon_dir, cannon_speed,
+    PropSpec, prop, prop_at, prop_half, prop_kind,
+    level_planets, level_enemies, level_cannons, level_props, level_void_fall,
+    level_gravity_sources, level_up_at, level_with_world
 }
 
 pub use lib::sound {world_sound, world_sounds, world_clear_sounds, music_for}
 
+pub use lib::enemy {
+    Enemy, enemy_name, enemy_shape, enemy_from_spec, enemy_kind_of, enemy_facing, enemy_up,
+    entity_enemy, set_enemy, enemy_step, enemies_step, layer_enemy
+}
+
 pub use lib::level_gltf {level_to_gltf, level_of_gltf}
 
-pub use lib::levels {cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard, all_levels}
+pub use lib::levels {
+    cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard, lunar, orbit, all_levels
+}
 
 pub use lib::mo {
-    Intent, intent, intent_ext, intent_ability, intent_swap, intent_none, intent_move,
+    Intent, intent, intent3, intent_ext, intent_ability, intent_swap, intent_none, intent_move,
     intent_ability_pressed, intent_swapped, intent_name, world_intent, world_set_intent,
     MoState, long_ago, mo_rest, mo_rest_for, mo_airborne, mo_airborne_for, mo_vel, mo_grounded, mo_dashed,
     mo_facing, mo_air_used, mo_with_vel, mo_with_air_used, mo_hero, mo_with_hero, mo_climbing,
     mo_with_climb, mo_ability, mo_ability_age, mo_with_ability,
-    mo_velocity, mo_landed, mo_shape, MoStep, step_state, step_pos, mo_step, yaw_quat,
+    mo_velocity, mo_velocity_up, mo_velocity_field, mo_landed, mo_shape, MoStep, step_state, step_pos,
+    mo_step, mo_step_up, mo_step_field, yaw_quat, look_quat,
     mo_name, entity_mo, set_mo, find_mo, find_companion, has_marker, is_player, mo_swap,
     player_name, companion_name, follow_intent_name, world_follow_intent, world_set_follow_intent,
-    clear_footing, mo_position, place_mo, mo_move, mo_move_in, mo_system, mo_footing,
-    layer_world, layer_climb, layer_mo, mo_move_mask, mo_move_config, mo_move_layers, climbing_wall,
+    clear_footing, mo_position, place_mo, place_mo_up, mo_move, mo_move_in, mo_system, mo_footing,
+    mo_up, mo_with_up, mo_rest_up_for, mo_since_launch, mo_with_launch, mo_since_ground, mo_launch,
+    up_toward, sample_gravity,
+    layer_world, layer_climb, layer_mo, layer_prop, mo_move_mask, mo_move_config, mo_move_layers, climbing_wall,
     Carrier, carrier_name, carrier_at, carrier_delta, carriers_step, body_name
 }
 
 pub use lib::look {
     Looks, Loaded, loaded_assets, loaded_looks, load, Spark, spark_name, Post, post_name,
     Goal, goal_name, Spin, spin_name, spawn_mo, level_world, spawn_level, clear_level, sun_name,
-    dress_mo, redress_mo, spawn_mo_as, spawn_level_as,
-    box_name, switch_name, gate_name, crate_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble
+    dress_mo, redress_mo, spawn_mo_as, spawn_mo_as_up, spawn_level_as,
+    box_name, switch_name, gate_name, crate_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble,
+    cannon_name
 }
 
 pub use lib::rules {
     msg_none, msg_checkpoint, msg_goal, GameState, game_new, game_sparks, game_total, game_falls,
-    game_time, game_won, game_checkpoint, game_respawn, game_message_age, game_name, world_game_opt,
+    game_time, game_won, game_checkpoint, game_respawn, game_respawn_up, game_message_age, game_name, world_game_opt,
     world_set_game, world_clear_game, game_kill_y,
     trunc_i64, fmt1, fmt2, stars_for, rules_step, rules_step_in, rules_system, world_age_finished,
-    crumble_step, crumble_after, crumble_back, sign_step, sign_near, sign_reach
+    crumble_step, crumble_after, crumble_back, sign_step, sign_near, sign_reach, cannon_step
 }
 
 pub use lib::bot {

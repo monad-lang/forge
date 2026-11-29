@@ -39,6 +39,12 @@ workspace = true
 [dependencies.forge_collide]
 workspace = true
 
+[dependencies.forge_gravity]
+workspace = true
+
+[dependencies.forge_physics]
+workspace = true
+
 [dependencies.forge_animate]
 workspace = true
 

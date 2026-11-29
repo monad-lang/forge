@@ -79,5 +79,6 @@ pub use lib::constraint {
 pub use lib::step {
     gravity_name, GravityField, gravity_acceleration, default_gravity,
     world_gravity, world_set_gravity, world_set_gravity_vec,
-    physics_step_dt, physics_step, physics_system
+    physics_step_dt_field, physics_step_dt, physics_step_field, physics_step,
+    physics_system, physics_system_field
 }

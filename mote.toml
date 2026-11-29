@@ -71,6 +71,13 @@ path = "scripts"
 workspace = true
 
 [[script]]
+name = "render-textures"
+path = "scripts/render-textures.mo"
+
+[script-dependencies.render-textures.forge_scripts]
+path = "scripts"
+
+[[script]]
 name = "lock-rev"
 path = "scripts/lock-rev.mo"
 
@@ -146,6 +153,12 @@ path = "motes/forge-reactive"
 
 [workspace.dependencies.forge_collide]
 path = "motes/forge-collide"
+
+[workspace.dependencies.forge_physics]
+path = "motes/forge-physics"
+
+[workspace.dependencies.forge_gravity]
+path = "motes/forge-gravity"
 
 [workspace.dependencies.forge_animate]
 path = "motes/forge-animate"

@@ -18,14 +18,15 @@ use std::derive {}
 use std::list {List.filter}
 use init::copy {Copy}
 use init::clone {Clone}
-use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, mat4_translation, Vec3, v3_zero, vec3, Ray, screen_to_ray, mat4_look_at, mat4_perspective, mat4_mul_vec4, Vec4, vec4, f64_abs}
+use forge_math::{Mat4, mat4_identity, mat4_mul, mat4_inverse, mat4_translation, mat4_col_x, mat4_col_y, mat4_col_z, Vec3, v3_zero, vec3, v3_length, Ray, screen_to_ray, mat4_look_at, mat4_perspective, mat4_mul_vec4, Vec4, vec4, f64_abs}
 use lib::command {
     RenderCommand, RenderColor, color_clear, Camera, camera_view, camera_projection,
     camera_view_projection, MeshHandle, MaterialHandle
 }
 use lib::mesh {MeshData}
 use lib::material {
-    Assets, assets_mesh, assets_material_or_default, Material, ShaderKind, TextureHandle
+    Assets, assets_mesh, assets_material_or_default, Material, ShaderKind, TextureHandle,
+    material_uv_scale, material_uv_tiled
 }
 use lib::light {Light, light_default, light_shadows, light_view_projection}
 
@@ -41,7 +42,9 @@ pub struct DrawCall {
     model : Mat4,
     unlit : Bool,
     specular : F64,
-    shininess : F64
+    shininess : F64,
+    uv_scale : Vec3,
+    uv_tiled : Bool
 }
 
 pub def draw_call_mesh (d : DrawCall) : I64 := d.mesh
@@ -59,6 +62,10 @@ pub def draw_call_unlit (d : DrawCall) : Bool := d.unlit
 pub def draw_call_specular (d : DrawCall) : F64 := d.specular
 
 pub def draw_call_shininess (d : DrawCall) : F64 := d.shininess
+
+pub def draw_call_uv_scale (d : DrawCall) : Vec3 := d.uv_scale
+
+pub def draw_call_uv_tiled (d : DrawCall) : Bool := d.uv_tiled
 
 /// A whole frame, resolved. `Copy` is the hand-written identity (the draw
 /// list is an immutable list).
@@ -142,6 +149,17 @@ pub def plan_light_view_projection (p : FramePlan) : Mat4 := light_view_projecti
 pub def plan_casters (p : FramePlan) : List DrawCall :=
     List.filter (fn (d : DrawCall) => Bool.not d.unlit) p.draws
 
+/// A model matrix's per-axis scale (its column lengths).
+pub def model_scale (m : Mat4) : Vec3 :=
+    let x : Vec4 := mat4_col_x m in
+    let y : Vec4 := mat4_col_y m in
+    let z : Vec4 := mat4_col_z m in
+    vec3 (v3_length (vec3 x.x x.y x.z)) (v3_length (vec3 y.x y.y y.z)) (v3_length (vec3 z.x z.y z.z))
+
+/// Component-wise product, for the draw's tiling.
+def v3_mulc (a : Vec3) (b : Vec3) : Vec3 :=
+    vec3 (a.x * b.x) (a.y * b.y) (a.z * b.z)
+
 /// Resolve one draw against the tables: `none` when the mesh is unknown, the
 /// default material when the material is.
 pub def resolve_draw (assets : Assets) (mesh : MeshHandle) (material : MaterialHandle) (model : Mat4)
@@ -152,7 +170,9 @@ pub def resolve_draw (assets : Assets) (mesh : MeshHandle) (material : MaterialH
             let m : Material := assets_material_or_default assets material.id in
             Option.some
                 { mesh := mesh.id, shader := m.shader, tint := m.tint, texture := m.texture,
-                  model := model, unlit := m.unlit, specular := m.specular, shininess := m.shininess
+                  model := model, unlit := m.unlit, specular := m.specular, shininess := m.shininess,
+                  uv_scale := v3_mulc (model_scale model) (material_uv_scale m),
+                  uv_tiled := material_uv_tiled m
                   : DrawCall }
     }
 

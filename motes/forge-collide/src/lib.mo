@@ -38,7 +38,7 @@ pub use lib::query {
 pub use lib::controller {
     MoveConfig, move_config_default, move_config,
     Slide, slide_position, slide_grounded, slide_ground_normal, slide_ground, slide_hit_wall,
-    slide_wall, slide_hit_ceiling, move_and_slide
+    slide_wall, slide_hit_ceiling, up_basis, up_quat, move_and_slide_up, move_and_slide
 }
 
 pub use lib::events {

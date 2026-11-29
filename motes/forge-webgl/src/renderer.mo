@@ -77,6 +77,7 @@ use forge_render::{
     Assets, assets_mesh, assets_texture, assets_mesh_ids, assets_texture_ids,
     DrawCall, draw_call_mesh, draw_call_shader, draw_call_tint, draw_call_texture,
     draw_call_model, draw_call_unlit, draw_call_specular, draw_call_shininess,
+    draw_call_uv_scale, draw_call_uv_tiled,
     FramePlan, plan_clears, plan_clear_color, plan_view, plan_projection, plan_draws, plan_light,
     plan_shadows, plan_light_view_projection, plan_casters, plan_eye,
     Light, light_toward, light_diffuse, light_ambient, light_map_size,
@@ -189,7 +190,9 @@ struct EnvSlots {
     u_fog_color : Slot,
     u_fog : Slot,
     u_spec : Slot,
-    u_shine : Slot
+    u_shine : Slot,
+    u_uv_scale : Slot,
+    u_uv_tiled : Slot
 }
 
 instance Copy EnvSlots {
@@ -199,7 +202,8 @@ instance Copy EnvSlots {
 def env_slots_none : EnvSlots :=
     { u_sky := Slot.slot_none, u_ground := Slot.slot_none, u_eye := Slot.slot_none,
       u_fog_color := Slot.slot_none, u_fog := Slot.slot_none, u_spec := Slot.slot_none,
-      u_shine := Slot.slot_none : EnvSlots }
+      u_shine := Slot.slot_none, u_uv_scale := Slot.slot_none,
+      u_uv_tiled := Slot.slot_none : EnvSlots }
 
 def env_slots (ctx : GlContext) (p : GlProgram) : IO EnvSlots := do {
     let sky <- Gl.uniform_location ctx p "u_sky";
@@ -209,9 +213,12 @@ def env_slots (ctx : GlContext) (p : GlProgram) : IO EnvSlots := do {
     let fog <- Gl.uniform_location ctx p "u_fog";
     let spec <- Gl.uniform_location ctx p "u_spec";
     let shine <- Gl.uniform_location ctx p "u_shine";
+    let uv_scale <- Gl.uniform_location ctx p "u_uv_scale";
+    let uv_tiled <- Gl.uniform_location ctx p "u_uv_tiled";
     IO.pure { u_sky := slot_of sky, u_ground := slot_of ground, u_eye := slot_of eye,
               u_fog_color := slot_of fog_color, u_fog := slot_of fog, u_spec := slot_of spec,
-              u_shine := slot_of shine : EnvSlots }
+              u_shine := slot_of shine, u_uv_scale := slot_of uv_scale,
+              u_uv_tiled := slot_of uv_tiled : EnvSlots }
 }
 
 instance Copy ProgramInfo {
@@ -834,6 +841,8 @@ def issue_textured (r : WebGlRenderer) (info : ProgramInfo) (d : DrawCall) (g : 
     let _ <- Gl.active_texture ctx 0;
     let _ <- Gl.bind_texture ctx GlTextureTarget.texture_2d t;
     let _ <- set_int ctx info.u_tex 0;
+    let _ <- set_vec3 ctx info.env.u_uv_scale (draw_call_uv_scale d);
+    let _ <- set_float ctx info.env.u_uv_tiled (if draw_call_uv_tiled d then 1.0 else 0.0);
     issue r info d g
 }
 

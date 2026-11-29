@@ -74,9 +74,16 @@ pub struct CameraRig {
     far : F64
 }
 
-pub def camera_rig (eye : Vec3) (target : Vec3) (fovy : F64) : CameraRig :=
-    { eye := eye, target := target, up := vec3 0.0 1.0 0.0, fovy := fovy, near := 0.1, far := 100.0
+/// A rig with an explicit up vector (planetoids: the local gravity up).
+pub def camera_rig_with_up (eye : Vec3) (target : Vec3) (up : Vec3) (fovy : F64) : CameraRig :=
+    { eye := eye, target := target, up := up, fovy := fovy, near := 0.1, far := 100.0
       : CameraRig }
+
+/// A rig whose up is `+y`, the flat levels.
+pub def camera_rig (eye : Vec3) (target : Vec3) (fovy : F64) : CameraRig :=
+    camera_rig_with_up eye target (vec3 0.0 1.0 0.0) fovy
+
+pub def camera_rig_up (r : CameraRig) : Vec3 := r.up
 
 /// The rig's camera for a `width` x `height` surface (any unit).
 pub def rig_camera (r : CameraRig) (width : F64) (height : F64) : Camera :=

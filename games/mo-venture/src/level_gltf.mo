@@ -32,7 +32,8 @@ use lib::level {
     Level, Plat, plat, mover, Way, way, Switch, switch_at, Gate, gate_box, LevelSky, level_sky_new,
     level_new, level_puzzles, level_with_sky, sky_noon, sky_space, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
     kind_crumble, Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
-    level_obstacles
+    level_obstacles, Planet, planet, EnemySpec, enemy_spec, Cannon, cannon, PropSpec, prop,
+    level_with_world, level_planets, level_enemies, level_cannons, level_props, level_void_fall
 }
 use lib::look {crate_half}
 
@@ -174,6 +175,46 @@ def sky_jv (s : LevelSky) : Jv :=
 def route_jv (r : List Way) : Jv :=
     jv_arr (List.map (fn (w : Way) => jv_nums [w.at.x, w.at.y, w.at.z, I64.to_f64 w.act]) r)
 
+#[terminating]
+def put_planets (g : GltfOut) (ps : List Planet) (i : I64) : GltfOut :=
+    match ps {
+        List.empty => g,
+        List.cons p rest =>
+            let r : F64 := p.radius in
+            let ex : Jv := jv_obj [kv "mo" (jv_str "planet"), kv "radius" (jv_num r),
+                                   kv "surface_g" (jv_num p.surface_g), kv "field_radius" (jv_num p.field_radius)] in
+            put_planets (put g (String.concat "planet" (I64.to_string i)) mesh_switch p.centre
+                             (vec3 (r * 2.0) (r * 2.0) (r * 2.0)) ex) rest (i + 1)
+    }
+
+#[terminating]
+def put_enemies (g : GltfOut) (es : List EnemySpec) (i : I64) : GltfOut :=
+    match es {
+        List.empty => g,
+        List.cons e rest =>
+            let ex : Jv := jv_obj [kv "mo" (jv_str "enemy"), kv "axis" (v3j e.axis), kv "range" (jv_num e.range),
+                                   kv "speed" (jv_num e.speed), kv "chase" (jv_num e.chase), kv "kind" (jv_int e.kind)] in
+            put_enemies (put g (String.concat "enemy" (I64.to_string i)) mesh_switch e.at (vec3 0.8 0.8 0.8) ex) rest (i + 1)
+    }
+
+#[terminating]
+def put_cannons (g : GltfOut) (cs : List Cannon) (i : I64) : GltfOut :=
+    match cs {
+        List.empty => g,
+        List.cons c rest =>
+            let ex : Jv := jv_obj [kv "mo" (jv_str "cannon"), kv "dir" (v3j c.dir), kv "speed" (jv_num c.speed)] in
+            put_cannons (put g (String.concat "cannon" (I64.to_string i)) mesh_post c.at (vec3 0.5 1.0 0.5) ex) rest (i + 1)
+    }
+
+#[terminating]
+def put_props (g : GltfOut) (ps : List PropSpec) (i : I64) : GltfOut :=
+    match ps {
+        List.empty => g,
+        List.cons p rest =>
+            let ex : Jv := jv_obj [kv "mo" (jv_str "prop"), kv "half" (v3j p.half), kv "kind" (jv_int p.kind)] in
+            put_props (put g (String.concat "prop" (I64.to_string i)) mat_box p.at (v3_scale p.half 2.0) ex) rest (i + 1)
+    }
+
 /// `lv` as a `.gltf` document's text.
 pub def level_to_gltf (lv : Level) : String :=
     let g1 : GltfOut := put_plats base_doc lv.plats "plat" 0 in
@@ -186,9 +227,14 @@ pub def level_to_gltf (lv : Level) : String :=
     let g8 : GltfOut := put g7 "goal" mesh_goal lv.goal (vec3 2.2 0.1 2.2) (jv_obj [kv "mo" (jv_str "goal")]) in
     let g8h : GltfOut := put_hazards g8 lv.hazards 0 in
     let g8s : GltfOut := put_signs g8h lv.signs 0 in
-    let g9 : GltfOut := put g8s "start" (0 - 1) lv.start one (jv_obj [kv "mo" (jv_str "start")]) in
+    let g8p : GltfOut := put_planets g8s lv.planets 0 in
+    let g8e : GltfOut := put_enemies g8p lv.enemies 0 in
+    let g8c : GltfOut := put_cannons g8e lv.cannons 0 in
+    let g8r : GltfOut := put_props g8c lv.props 0 in
+    let g9 : GltfOut := put g8r "start" (0 - 1) lv.start one (jv_obj [kv "mo" (jv_str "start")]) in
     let extras : Jv := jv_obj [kv "mo_level" (jv_int 1), kv "name" (jv_str lv.name), kv "kill_y" (jv_num lv.kill_y),
-                               kv "route" (route_jv lv.route), kv "sky" (sky_jv lv.sky)] in
+                               kv "route" (route_jv lv.route), kv "sky" (sky_jv lv.sky),
+                               kv "void" (jv_bool lv.void_fall)] in
     gltf_text g9 (range_from 0 (gltf_node_count g9)) extras
 
 // ── Import ──────────────────────────────────────────────────────────
@@ -205,7 +251,12 @@ struct Parts {
     goal : Option Vec3,
     start : Option Vec3,
     hazards : List Hazard,
-    signs : List Sign
+    signs : List Sign,
+    planets : List Planet,
+    enemies : List EnemySpec,
+    cannons : List Cannon,
+    props : List PropSpec,
+    void_fall : Bool
 }
 
 instance Copy Parts {
@@ -215,7 +266,8 @@ instance Copy Parts {
 def parts_empty : Parts :=
     { plats := List.empty, climbs := List.empty, boxes := List.empty, switches := List.empty, gates := List.empty,
       sparks := List.empty, posts := List.empty, goal := Option.none, start := Option.none,
-      hazards := List.empty, signs := List.empty : Parts }
+      hazards := List.empty, signs := List.empty, planets := List.empty, enemies := List.empty,
+      cannons := List.empty, props := List.empty, void_fall := false : Parts }
 
 def col_len (c : Vec4) : F64 := v3_length (vec3 c.x c.y c.z)
 
@@ -249,6 +301,23 @@ def take_tagged (p : Parts) (tag : String) (ex : Jv) (at : Vec3) (half : Vec3) :
         { p with hazards := List.cons (hazard at.x at.y at.z half.x half.y half.z to.x to.y to.z) p.hazards }
     else if tag == "sign" then
         { p with signs := List.cons (sign at.x at.y at.z (jv_str_or ex "title" "") (jv_str_or ex "body" "")) p.signs }
+    else if tag == "planet" then
+        let r : F64 := jv_num_or ex "radius" half.x in
+        { p with planets := List.cons
+            (planet at (if r > 0.000001 then r else 1.0) (jv_num_or ex "surface_g" 25.0)
+                (jv_num_or ex "field_radius" 40.0)) p.planets }
+    else if tag == "enemy" then
+        let axis : Vec3 := v3_of (jv_nums_of ex "axis") (vec3 0.0 0.0 1.0) in
+        { p with enemies := List.cons
+            (enemy_spec at axis (jv_num_or ex "range" 2.0) (jv_num_or ex "speed" 1.2)
+                (jv_num_or ex "chase" 6.0) (jv_int_or ex "kind" 0)) p.enemies }
+    else if tag == "cannon" then
+        { p with cannons := List.cons
+            (cannon at (v3_of (jv_nums_of ex "dir") (vec3 0.0 0.0 (0.0 - 1.0)))
+                (jv_num_or ex "speed" 30.0)) p.cannons }
+    else if tag == "prop" then
+        { p with props := List.cons
+            (prop at (v3_of (jv_nums_of ex "half") half) (jv_int_or ex "kind" 0)) p.props }
     else p
 
 /// A plain mesh node: a static platform the size of its world bounds.
@@ -410,19 +479,39 @@ pub def level_of_gltf (text : String) : Result String Level :=
             let g : GltfIn := g0 in
             let p : Parts := gather_parts g (Shared.of (gltf_nodes g)) (List.reverse (gltf_world_matrices g)) parts_empty in
             let plats : Shared (List Plat) := Shared.of (List.reverse p.plats) in
-            match List.first (Shared.get plats) {
-                Option.none => Result.err "the scene has no platforms (no mesh nodes)",
-                Option.some first0 =>
-                    let first : Plat := first0 in
-                    let ex : Jv := gltf_scene_extras g in
-                    let start : Vec3 := (match p.start { Option.some s => s, Option.none => plat_top_at first }) in
-                    let goal : Vec3 := (match p.goal { Option.some s => s, Option.none => farthest (Shared.get plats) start start 0.0 }) in
-                    let kill : F64 := jv_num_or ex "kill_y" (lowest (Shared.get plats) 0.0 - 8.0) in
-                    let base : Level :=
-                        level_new (jv_str_or ex "name" "Imported level") (Clone.clone plats) (List.reverse p.sparks)
-                            (List.reverse p.posts) goal start kill (route_of (jv_list_of ex "route")) in
-                    let full : Level :=
-                        level_puzzles base (List.reverse p.climbs) (List.reverse p.boxes) (List.reverse p.switches) (List.reverse p.gates) in
-                    Result.ok (level_obstacles (level_with_sky full (sky_of ex)) (List.reverse p.hazards) (List.reverse p.signs))
-            }
+            let first_opt : Option Plat := List.first (Shared.get plats) in
+            let firsts : Shared (Option Plat) := Shared.of first_opt in
+            let has_first : Bool :=
+                match (Shared.get firsts) { Option.some _ => true, Option.none => false } in
+            let has_planets : Bool :=
+                match p.planets { List.empty => false, List.cons _ _ => true } in
+            let has_any : Bool := has_first || has_planets in
+            if Bool.not has_any
+            then Result.err "the scene has no platforms or planetoids (no mesh nodes)"
+            else
+                let ex : Jv := gltf_scene_extras g in
+                let start : Vec3 :=
+                    match p.start {
+                        Option.some s => s,
+                        Option.none =>
+                            match (Shared.get firsts) {
+                                Option.some f => plat_top_at f,
+                                Option.none => vec3 0.0 0.0 0.0
+                            }
+                    } in
+                let goal : Vec3 :=
+                    match p.goal {
+                        Option.some s => s,
+                        Option.none => farthest (Shared.get plats) start start 0.0
+                    } in
+                let kill : F64 := jv_num_or ex "kill_y" (lowest (Shared.get plats) 0.0 - 8.0) in
+                let base : Level :=
+                    level_new (jv_str_or ex "name" "Imported level") (Clone.clone plats) (List.reverse p.sparks)
+                        (List.reverse p.posts) goal start kill (route_of (jv_list_of ex "route")) in
+                let full : Level :=
+                    level_puzzles base (List.reverse p.climbs) (List.reverse p.boxes) (List.reverse p.switches) (List.reverse p.gates) in
+                let withw : Level :=
+                    level_with_world full (List.reverse p.planets) (List.reverse p.enemies)
+                        (List.reverse p.cannons) (List.reverse p.props) (jv_bool_or ex "void" false) in
+                Result.ok (level_obstacles (level_with_sky withw (sky_of ex)) (List.reverse p.hazards) (List.reverse p.signs))
     }

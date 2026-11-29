@@ -15,7 +15,8 @@
 
 use std::derive {}
 use init::copy {Copy}
-use forge_math {Vec3, vec3}
+use forge_math {Vec3, vec3, v3_up, v3_neg}
+use forge_gravity {GravitySource, gravity_planet, gravity_at_sources}
 
 /// What a platform is made of (its look; all are solid). `Copy`.
 pub def kind_grass : I64 := 0
@@ -256,6 +257,90 @@ pub def sign_title (s : Sign) : String := s.title
 
 pub def sign_body (s : Sign) : String := s.body
 
+// ── Planetoids, enemies, cannons, dynamic props ─────────────────────
+
+/// A spherical planetoid and the gravity volume it installs. `Copy`.
+#[derive Copy Clone]
+pub struct Planet {
+    centre : Vec3,
+    radius : F64,
+    surface_g : F64,
+    field_radius : F64
+}
+
+pub def planet (c : Vec3) (radius : F64) (surface_g : F64) (field_radius : F64) : Planet :=
+    { centre := c, radius := radius, surface_g := surface_g, field_radius := field_radius : Planet }
+
+pub def planet_centre (p : Planet) : Vec3 := p.centre
+
+pub def planet_radius (p : Planet) : F64 := p.radius
+
+pub def planet_surface_g (p : Planet) : F64 := p.surface_g
+
+pub def planet_field_radius (p : Planet) : F64 := p.field_radius
+
+/// An enemy's home and patrol axis on the local surface. `range` is the
+/// half-length of the patrol, `speed` its walk, `chase` the sight radius.
+#[derive Copy Clone]
+pub struct EnemySpec {
+    at : Vec3,
+    axis : Vec3,
+    range : F64,
+    speed : F64,
+    chase : F64,
+    kind : I64
+}
+
+pub def enemy_spec (at : Vec3) (axis : Vec3) (range : F64) (speed : F64) (chase : F64)
+    (kind : I64) : EnemySpec :=
+    { at := at, axis := axis, range := range, speed := speed, chase := chase, kind := kind : EnemySpec }
+
+pub def enemy_at (e : EnemySpec) : Vec3 := e.at
+
+pub def enemy_axis (e : EnemySpec) : Vec3 := e.axis
+
+pub def enemy_range (e : EnemySpec) : F64 := e.range
+
+pub def enemy_speed (e : EnemySpec) : F64 := e.speed
+
+pub def enemy_chase (e : EnemySpec) : F64 := e.chase
+
+pub def enemy_kind (e : EnemySpec) : I64 := e.kind
+
+/// A launcher: fire with a jump press within reach. `dir` is unit.
+#[derive Copy Clone]
+pub struct Cannon {
+    at : Vec3,
+    dir : Vec3,
+    speed : F64
+}
+
+pub def cannon (at : Vec3) (dir : Vec3) (speed : F64) : Cannon :=
+    { at := at, dir := dir, speed := speed : Cannon }
+
+pub def cannon_at (c : Cannon) : Vec3 := c.at
+
+pub def cannon_dir (c : Cannon) : Vec3 := c.dir
+
+pub def cannon_speed (c : Cannon) : F64 := c.speed
+
+/// A dynamic rigid-body prop (a barrel/crate) spawned with physics.
+#[derive Copy Clone]
+pub struct PropSpec {
+    at : Vec3,
+    half : Vec3,
+    kind : I64
+}
+
+pub def prop (at : Vec3) (half : Vec3) (kind : I64) : PropSpec :=
+    { at := at, half := half, kind := kind : PropSpec }
+
+pub def prop_at (p : PropSpec) : Vec3 := p.at
+
+pub def prop_half (p : PropSpec) : Vec3 := p.half
+
+pub def prop_kind (p : PropSpec) : I64 := p.kind
+
 /// A whole level. `Copy` (identity: persistent lists). `climbs` are walls
 /// (kept out of `plats` so the jump reachability tests never see them);
 /// `boxes`, `switches` and `gates` are the puzzle props.
@@ -274,7 +359,12 @@ pub struct Level {
     route : List Way,
     sky : LevelSky,
     hazards : List Hazard,
-    signs : List Sign
+    signs : List Sign,
+    planets : List Planet,
+    enemies : List EnemySpec,
+    cannons : List Cannon,
+    props : List PropSpec,
+    void_fall : Bool
 }
 
 pub instance Copy Level {
@@ -313,6 +403,34 @@ pub def level_hazards (l : Level) : List Hazard := l.hazards
 
 pub def level_signs (l : Level) : List Sign := l.signs
 
+pub def level_planets (l : Level) : List Planet := l.planets
+
+pub def level_enemies (l : Level) : List EnemySpec := l.enemies
+
+pub def level_cannons (l : Level) : List Cannon := l.cannons
+
+pub def level_props (l : Level) : List PropSpec := l.props
+
+pub def level_void_fall (l : Level) : Bool := l.void_fall
+
+/// The gravity volumes a level installs (the flat levels have none).
+pub def level_gravity_sources (l : Level) : List GravitySource :=
+    List.map (fn (p : Planet) => gravity_planet p.centre p.radius p.surface_g p.field_radius) l.planets
+
+/// The local up at `p`: opposite the level's gravity field, or `+y` when the
+/// field is zero (a flat level or the empty space between planetoids).
+pub def level_up_at (l : Level) (p : Vec3) : Vec3 :=
+    match (gravity_at_sources (level_gravity_sources l) p) {
+        Pair.pair dir0 m =>
+            let dir : Vec3 := dir0 in
+            if m < 0.000001 then v3_up else v3_neg dir
+    }
+
+pub def level_with_world (l : Level) (planets : List Planet) (enemies : List EnemySpec)
+    (cannons : List Cannon) (props : List PropSpec) (void_fall : Bool) : Level :=
+    { l with planets := planets, enemies := enemies, cannons := cannons, props := props,
+             void_fall := void_fall }
+
 /// `lv` with hazard bars and tutorial signs.
 pub def level_obstacles (lv : Level) (hazards : List Hazard) (signs : List Sign) : Level :=
     { lv with hazards := hazards, signs := signs }
@@ -325,13 +443,22 @@ pub def level_with_sky (lv : Level) (s : LevelSky) : Level := { lv with sky := s
 pub def level_bounds (l : Level) : Pair Vec3 Vec3 :=
     let b0 : Pair Vec3 Vec3 := Pair.pair (l.start) (l.start) in
     let b1 : Pair Vec3 Vec3 := grow_point b0 l.goal in
-    grow_hazards (grow_plats (grow_plats b1 l.plats) l.climbs) l.hazards
+    grow_planets (grow_hazards (grow_plats (grow_plats b1 l.plats) l.climbs) l.hazards) l.planets
 
 #[terminating]
 def grow_hazards (b : Pair Vec3 Vec3) (hs : List Hazard) : Pair Vec3 Vec3 :=
     match hs {
         List.empty => b,
         List.cons h rest => grow_hazards (grow_box (grow_box b h.at h.half) h.to h.half) rest
+    }
+
+#[terminating]
+def grow_planets (b : Pair Vec3 Vec3) (ps : List Planet) : Pair Vec3 Vec3 :=
+    match ps {
+        List.empty => b,
+        List.cons p rest =>
+            let r : Vec3 := vec3 p.radius p.radius p.radius in
+            grow_planets (grow_box b p.centre r) rest
     }
 
 def grow_point (b : Pair Vec3 Vec3) (p : Vec3) : Pair Vec3 Vec3 :=
@@ -365,7 +492,9 @@ pub def level_new (name : String) (plats : List Plat) (sparks : List Vec3) (post
     { name := name, plats := plats, climbs := List.empty, boxes := List.empty,
       switches := List.empty, gates := List.empty, sparks := sparks, posts := posts, goal := goal,
       start := start, kill_y := kill_y, route := route, sky := sky_noon,
-      hazards := List.empty, signs := List.empty
+      hazards := List.empty, signs := List.empty,
+      planets := List.empty, enemies := List.empty, cannons := List.empty, props := List.empty,
+      void_fall := false
       : Level }
 
 /// `lv` with puzzle props: climb walls, breakable boxes, switches and the
@@ -375,7 +504,8 @@ pub def level_puzzles (lv : Level) (climbs : List Plat) (boxes : List Vec3)
     { name := lv.name, plats := lv.plats, climbs := climbs, boxes := boxes,
       switches := switches, gates := gates, sparks := lv.sparks, posts := lv.posts,
       goal := lv.goal, start := lv.start, kill_y := lv.kill_y, route := lv.route, sky := lv.sky,
-      hazards := lv.hazards, signs := lv.signs
+      hazards := lv.hazards, signs := lv.signs, planets := lv.planets, enemies := lv.enemies,
+      cannons := lv.cannons, props := lv.props, void_fall := lv.void_fall
       : Level }
 
 pub def way (x : F64) (y : F64) (z : F64) (act : I64) : Way := { at := vec3 x y z, act := act : Way }

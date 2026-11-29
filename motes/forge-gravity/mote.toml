@@ -1,0 +1,14 @@
+[mote]
+name = "forge_gravity"
+version = "0.1.0"
+edition = "2026"
+
+# Gravity as a field sampled at a point (Phase 12, V8): planet sources with an
+# inverse-square field and a finite field radius, uniform fields for the flat
+# levels, escape helpers, and the world resource the game installs per level.
+# Native and pure; no dependency on collide or physics.
+[dependencies.forge_core]
+workspace = true
+
+[dependencies.forge_math]
+workspace = true

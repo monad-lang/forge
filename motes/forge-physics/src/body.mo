@@ -198,11 +198,11 @@ pub def capsule_mass_properties (density : F64) (r : F64) (hh : F64) : Pair F64 
     Pair.pair mass (vec3 side axial side)
 
 #[terminating]
-def hull_bounds (lo : Vec3) (hi : Vec3) (ps : List Vec3) : Pair Vec3 Vec3 :=
+def physics_hull_bounds (lo : Vec3) (hi : Vec3) (ps : List Vec3) : Pair Vec3 Vec3 :=
     match ps {
         List.empty => Pair.pair lo hi,
         List.cons p rest =>
-            hull_bounds (vec3 (f64_min lo.x p.x) (f64_min lo.y p.y) (f64_min lo.z p.z))
+            physics_hull_bounds (vec3 (f64_min lo.x p.x) (f64_min lo.y p.y) (f64_min lo.z p.z))
                         (vec3 (f64_max hi.x p.x) (f64_max hi.y p.y) (f64_max hi.z p.z))
                         rest
     }
@@ -210,7 +210,7 @@ def hull_bounds (lo : Vec3) (hi : Vec3) (ps : List Vec3) : Pair Vec3 Vec3 :=
 /// Half-extents of a hull's local AABB (the mass approximation for a convex
 /// shape).
 def hull_half (ps : List Vec3) : Vec3 :=
-    match hull_bounds (vec3 1000000000.0 1000000000.0 1000000000.0)
+    match physics_hull_bounds (vec3 1000000000.0 1000000000.0 1000000000.0)
                       (vec3 (0.0 - 1000000000.0) (0.0 - 1000000000.0) (0.0 - 1000000000.0))
                       ps {
         Pair.pair lo hi => v3_scale (v3_sub hi lo) 0.5

@@ -1234,10 +1234,15 @@ def stat (key : String) (label : String) (value : String) : Oak.Node WebMsg :=
          Html.span [Html.id_ (String.concat "hud-" key)] [Html.text value]]
 
 def panel_stats (h : Hud) : Oak.Node WebMsg :=
+    let gravity : String := hud_text h "gravity" in
+    let extra : List (Oak.Node WebMsg) :=
+        if String.is_empty gravity then List.empty else [stat "gravity" "gravity" gravity] in
     Ui.row List.empty [Html.id_ "hud-stats", Html.class_ ["forge-panel"]]
-        [stat "sparks" "sparks" (hud_text h "sparks"),
-         stat "time" "time" (hud_text h "time"),
-         stat "falls" "falls" (hud_text h "falls")]
+        (List.append
+            [stat "sparks" "sparks" (hud_text h "sparks"),
+             stat "time" "time" (hud_text h "time"),
+             stat "falls" "falls" (hud_text h "falls")]
+            extra)
 
 /// The game's message line (empty most of the time) and, beside it, the
 /// headless position readout (`#hud-pos`) the smoke test follows Mo by.

@@ -16,6 +16,7 @@ use std::map {HashMap, Map}
 use std::list {}
 use init::copy {Copy}
 use init::clone {Clone}
+use forge_math {Vec3, vec3}
 use lib::command {
     RenderColor, color_white, MeshHandle, mesh_handle, MaterialHandle, material_handle
 }
@@ -115,23 +116,34 @@ pub struct Material {
     texture : TextureHandle,
     unlit : Bool,
     specular : F64,
-    shininess : F64
+    shininess : F64,
+    /// Repeats per world unit for a tiled texture; `(1,1,1)` for the mesh's
+    /// own UVs (the default, and the demo's textured floor).
+    uv_scale : Vec3,
+    uv_tiled : Bool
 }
 
 /// A single flat colour.
 pub def material_flat (tint : RenderColor) : Material :=
     { shader := shader_flat, tint := tint, texture := texture_none, unlit := false,
-      specular := 0.0, shininess := 16.0 : Material }
+      specular := 0.0, shininess := 16.0, uv_scale := vec3 1.0 1.0 1.0, uv_tiled := false : Material }
 
 /// A flat colour the light does not touch, casting no shadow.
 pub def material_unlit (tint : RenderColor) : Material :=
     { shader := shader_flat, tint := tint, texture := texture_none, unlit := true,
-      specular := 0.0, shininess := 16.0 : Material }
+      specular := 0.0, shininess := 16.0, uv_scale := vec3 1.0 1.0 1.0, uv_tiled := false : Material }
 
 /// A texture multiplied by `tint` (white leaves the texture as authored).
 pub def material_textured (texture : TextureHandle) (tint : RenderColor) : Material :=
     { shader := shader_textured, tint := tint, texture := texture, unlit := false,
-      specular := 0.0, shininess := 16.0 : Material }
+      specular := 0.0, shininess := 16.0, uv_scale := vec3 1.0 1.0 1.0, uv_tiled := false : Material }
+
+/// A texture repeated at `density` tiles per world unit (per face on a box,
+/// scaled by the model's column lengths in `plan.mo`).
+pub def material_textured_tiled (texture : TextureHandle) (tint : RenderColor) (density : F64) : Material :=
+    { shader := shader_textured, tint := tint, texture := texture, unlit := false,
+      specular := 0.0, shininess := 16.0,
+      uv_scale := vec3 density density density, uv_tiled := true : Material }
 
 /// `m` with a highlight: `specular` strength (0..1) and `shininess`.
 pub def material_with_specular (m : Material) (specular : F64) (shininess : F64) : Material :=
@@ -152,6 +164,10 @@ pub def material_tint (m : Material) : RenderColor := m.tint
 pub def material_texture (m : Material) : TextureHandle := m.texture
 
 pub def material_is_unlit (m : Material) : Bool := m.unlit
+
+pub def material_uv_scale (m : Material) : Vec3 := m.uv_scale
+
+pub def material_uv_tiled (m : Material) : Bool := m.uv_tiled
 
 // ── Assets ──────────────────────────────────────────────────────────
 

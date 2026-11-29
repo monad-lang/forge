@@ -18,7 +18,7 @@ use forge_app {
 }
 use forge_app::input {Input}
 use forge_math {Vec3, vec3, v3_add, v3_scale}
-use lib::mo {Intent, intent, intent_ext}
+use lib::mo {Intent, intent3, intent_ext}
 
 /// Either key of each pair counts; the sum is clamped to -1..1.
 def axis2 (i : Input) (neg : String) (pos : String) (neg2 : String) (pos2 : String) : F64 :=
@@ -44,7 +44,7 @@ pub def keys_intent (i : Input) (o : Orbit) : Intent :=
     let az : F64 := clamp1 (axis2 i "KeyS" "KeyW" "ArrowDown" "ArrowUp" - input_stick_y i) in
     let m : Vec3 := v3_add (v3_scale (orbit_right o) ax) (v3_scale (orbit_forward o) az) in
     intent_ext
-        (intent m.x m.z (input_key_pressed i "Space") (input_key_held i "Space") (shift_pressed i) (sprint_held i))
+        (intent3 m (input_key_pressed i "Space") (input_key_held i "Space") (shift_pressed i) (sprint_held i))
         (input_key_pressed i "KeyX") (input_key_pressed i "KeyC")
 
 /// Did the player toggle the autopilot this frame?

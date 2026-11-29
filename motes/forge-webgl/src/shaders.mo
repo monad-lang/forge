@@ -51,8 +51,8 @@ pub def flat_fragment_source : String :=
 
 /// `shader_textured`: the texture sample multiplied by the tint, lit.
 pub def textured_fragment_source : String :=
-    String.concat precision_source (String.concat "uniform vec4 u_tint; uniform sampler2D u_tex; varying vec2 v_uv; "
-        (String.concat lighting_source "void main() { vec4 c = texture2D(u_tex, v_uv) * u_tint; gl_FragColor = vec4(lit(c.rgb), c.a); }"))
+    String.concat precision_source (String.concat "uniform vec4 u_tint; uniform sampler2D u_tex; uniform vec3 u_uv_scale; uniform float u_uv_tiled; varying vec2 v_uv; "
+        (String.concat lighting_source "void main() { vec2 uv = v_uv; if (u_uv_tiled > 0.5) { vec3 an = abs(normalize(v_normal)); if (an.x >= an.y && an.x >= an.z) uv = v_uv * vec2(u_uv_scale.z, u_uv_scale.y); else if (an.y >= an.z) uv = v_uv * vec2(u_uv_scale.x, u_uv_scale.z); else uv = v_uv * vec2(u_uv_scale.x, u_uv_scale.y); } vec4 c = texture2D(u_tex, uv) * u_tint; gl_FragColor = vec4(lit(c.rgb), c.a); }"))
 
 /// The shadow pass: position only, through the light's view-projection.
 /// The fragment shader writes a constant (colour writes are masked off; only

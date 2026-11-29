@@ -1160,8 +1160,9 @@ Each engine phase lands with the game features that need it.
     and `gltf_to_glb` converts a loaded single-buffer document (the
     `gltf-convert` script). `level_gltf.mo` maps a level to a scene with
     game data in `extras` and back; a foreign scene of meshes imports as
-    platforms. The six game levels still ship as `web/levels/*.gltf`,
-    generated and checked by `games/mo-venture-assets`.
+    platforms. The eight game levels ship as `web/levels/*.gltf`, generated
+    and checked by `games/mo-venture-assets`; planetoids, enemies, cannons
+    and props travel in the scene/node `extras` too.
 
 - **v6: sign-in fix, signs, obstacles, space sky, sound (2026-11-25).**
   - **atproto sign-in (a v5 regression).** v5 sent every provider to
@@ -1209,7 +1210,14 @@ Each engine phase lands with the game features that need it.
     / LEVELS. Enter and Backspace still do the same from the keyboard. The
     menu has *Next level*. AUTO and `P` work only on localhost / 127.0.0.1.
 
-### Phase 12 (planned): advanced physics — planets, radial gravity, escape
+### Phase 12 (V8, done): advanced physics — planets, radial gravity, escape
+
+**Landed in V8:** `motes/forge-gravity` (planet/uniform fields, field sum,
+escape speed), `forge-collide`'s `move_and_slide_up` with the `+y` path kept
+verbatim, `forge-physics`' `physics_step_dt_field` per-body provider and
+early-out, Mo's smoothed local up and cannon launch lock, the Lunar and Orbit
+levels, enemies, dynamic props, and the surface textures. The autopilot stays
+planar; the planetoid levels are covered by controller/reachability tests.
 
 The requested shape: Mo can land on **spherical planets with inward
 gravity**, walk around them, and **escape the gravity field** with a cannon
@@ -1409,6 +1417,11 @@ keep the physics state out of monad stacks and pass worlds explicitly).
 ## What is deferred
 
 - **Physics (P11)**: now planned as Phases 10 (collision) and 12 (physics).
+- **V8 follow-ups**: frame-frustum culling and the one-collision-scene-per-frame
+  cache (the game still gathers two/three scenes), the companion's follow AI
+  on planetoids (it is still `+y`-based), the autopilot on Lunar/Orbit, vertical
+  intent in the co-op wire protocol, dynamic-player shoving, and CCD for fast
+  props.
 - **Skeletal animation (11b)**: skinning, bone weights, glTF skins and
   animations; after Phase 11. (Static glTF import/export is done:
   `motes/forge-gltf`.)
@@ -1592,6 +1605,7 @@ when executed. Keep every transformer-stack path exercised by a test.
 - [x] Mo Venture v2: mid-air jump, reliable taps, gem fix, movers, juice, sun and shadows, campaign of four levels, on-screen touch controls
 - [x] Mo Venture v3: Xiaozhu and Xiaomao as companions (swap control), climb, spin and slam abilities, crates/switches/gates, Vine Wall and Brick Yard, the page as an Oak program
 - [x] Mo Venture v4: two players over a WebSocket — the wire, the broker relay, the game seam and the page; `monad script web-smoke coop` drives host and guest through a scripted broker
-- [ ] Phase 12: forge-physics (rigid bodies, sequential-impulse solver over a generic `Constraint` class, joints, sleeping, render interpolation, deterministic step, character controller)
+- [x] Phase 12: forge-physics (rigid bodies, sequential-impulse solver over a generic `Constraint` class, joints, sleeping, render interpolation, deterministic step, character controller); V8 adds a per-body gravity provider and early-out
+- [x] Mo Venture v8: `forge-gravity` and `move_and_slide_up`; Mo walks planetoids and rides a cannon; Lunar and Orbit levels; patrol/chase enemies; dynamic physics props; generated tiled surface textures; eight-level glTF campaign
 - [x] Forge Studio M0/M1 (`motes/forge-studio-core`, `motes/forge-studio`): a generic glTF scene importer, a hierarchy/inspector/viewport web viewer with orbit/pan/zoom and picking, and a host-owned Loom-style plugin registry with a Scene info plugin. The native M0/M1 chrome (Canopy/SDL3: tree, inspector, plugins, status bar) is `motes/forge-studio-native`; editing/save, native texturing and shadows are later milestones (`motes/forge-studio/PLAN.md`); the native 3D viewport (forge-soft CPU executor, orbit/pan/zoom, click-pick) is now live in `motes/forge-studio-native`.
 - [x] Web input: `forge_app::input` (`Input` resource, `app_frame_input`) + keyboard/pointer/wheel listeners in `forge_app::web`; demo WASD movement; browser run setup (`monad script web-serve`, `web/`, README.md)

@@ -30,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { imports } from '../web.js';
 import { host } from '../web_runtime.js';
 import { installDocument, body, fail, stub } from './stub_dom.mjs';
-import { installGl, glStub } from './stub_gl.mjs';
+import { installGl, glStub, finishImages } from './stub_gl.mjs';
 
 const path = process.argv[2];
 const mode = process.argv[3] || 'webgl2';
@@ -173,6 +173,10 @@ gl = glStub.contexts[0];
 if (!gl) fail('setup did not create a WebGL context');
 if (count(gl.calls, 'linkProgram') !== 2) fail(`setup linked ${count(gl.calls, 'linkProgram')} programs`);
 if (count(gl.calls, 'bufferData') !== 6) fail(`setup made ${count(gl.calls, 'bufferData')} bufferData calls, want 6 (3 meshes)`);
+if (count(gl.calls, 'createTexture') < 6) fail(`setup created ${count(gl.calls, 'createTexture')} textures, want the six surface textures`);
+// Resolve the stub images before Play; the first drawing frame then uploads
+// them (and later frames must not upload again).
+finishImages();
 
 function text(n) { return n ? n.textContent : ''; }
 const hud = (k) => {
@@ -191,7 +195,7 @@ frames(6);
 await new Promise((r) => setTimeout(r, 20));
 frames(6);
 if (!byId('start')) fail('the page did not boot on the start screen');
-for (let i = 0; i < 6; i++) if (!byId('level-' + i)) fail(`the start screen lists no level ${i + 1}`);
+for (let i = 0; i < 8; i++) if (!byId('level-' + i)) fail(`the start screen lists no level ${i + 1}`);
 if (!byId('start-play')) fail('the start screen has no Play button');
 const account = byId('account');
 if (!account || !/Offline/.test(text(account))) fail(`with no broker the account line says ${JSON.stringify(account && text(account))}`);
@@ -233,6 +237,16 @@ for (let i = 0; i < 5; i++) {
 if (!f1) fail('the game never drew after Play');
 if (byId('start')) fail('Play did not leave the start screen');
 if (count(f1, 'drawElements') < 40) fail(`frame 1 drew ${count(f1, 'drawElements')} meshes, want the whole level`);
+{
+  const uploads = f1.filter((c) => c[0] === 'texImage2D');
+  if (uploads.length < 1) fail('frame 1 uploaded no surface texture');
+  if (!uploads.some((c) => JSON.stringify(c).includes('textures/grass.png'))) fail(`frame 1 uploaded ${JSON.stringify(uploads)}, want textures/grass.png`);
+}
+{
+  const f = frame();
+  const again = f.filter((c) => c[0] === 'texImage2D' && JSON.stringify(c).includes('/textures/'));
+  if (again.length !== 0) fail(`a ready surface texture was uploaded twice: ${JSON.stringify(again)}`);
+}
 settle(4);
 if (hud('sparks') !== '0/25') fail(`HUD sparks ${JSON.stringify(hud('sparks'))}, want "0/25"`);
 

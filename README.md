@@ -69,10 +69,13 @@ monad's web collector (`nightly-2026-11-19-b0fe09df` or later, PLAN.md gap
 G13). An older `monad` links the old runtime and fails with "undefined
 symbol: monad_export_enter"; run `monadup default`.
 
-Mo plays six levels. Xiaozhu (小猪) and Xiaomao (小猫) travel together:
+Mo plays eight levels. Xiaozhu (小猪) and Xiaomao (小猫) travel together:
 you control one and the other follows; `C` swaps which. They have different
 abilities -- Xiaozhu body-slams and breaks crates, Xiaomao climbs walls and
-spins -- and the last two levels need both:
+spins -- and the puzzle levels need both. The last two levels are
+**planetoids**: Mo walks around a spherical world with gravity toward its
+centre, a cannon launches him between worlds, and enemies patrol the surface
+(slam, spin or stomp them; touching one sends Mo back to a checkpoint):
 
 1. **Skyway**: floating platforms, stairs, a narrow bridge, a climb, a gap
    that needs the air dash and a high ledge.
@@ -83,6 +86,10 @@ spins -- and the last two levels need both:
 4. **Sun Spire**: a climb that needs all of it.
 5. **Vine Wall**: a five-unit wall; only Xiaomao can climb it.
 6. **Brick Yard**: a wall of crates to slam, then a switch to spin.
+7. **Lunar**: a small planet; walk a meridian from the south pole to the
+   north, with patrolling enemies and loose crates that fall under gravity.
+8. **Orbit**: a big planet and a small one, with a cannon aimed between
+   them.
 
 Zhu is the pink piggy, Mao the ginger kitty; the companion is always the
 other one. Each level has sparks to collect, two checkpoints and a goal
@@ -153,8 +160,8 @@ The page is rendered by the game itself as an Oak view
 
 ### Levels as glTF files
 
-The six levels ship as glTF 2.0 files in `games/mo-venture/web/levels/`
-(`1.gltf` … `6.gltf`, plus `index.json`), which the page loads at start.
+The eight levels ship as glTF 2.0 files in `games/mo-venture/web/levels/`
+(`1.gltf` … `8.gltf`, plus `index.json`), which the page loads at start.
 They open in Blender or any glTF viewer: every platform is a node with a
 scaled cube, and the game data (platform kind, moving platforms' far end,
 sparks, checkpoints, the goal, the autopilot's route, the sky) sits in the
@@ -167,6 +174,15 @@ devenv shell -- monad run games/mo-venture-assets -- export-levels games/mo-vent
 devenv shell -- monad run games/mo-venture-assets -- check games/mo-venture/web/levels
 devenv shell -- monad run games/mo-venture-assets -- export-hero piggy piggy.gltf
 devenv shell -- monad run games/mo-venture-assets -- import my-level.gltf
+```
+
+The surfaces are tiled by six generated PNGs in
+`games/mo-venture/web/textures/` (grass, stone, wood, brick, metal, ice).
+They are rendered by a script, and `--check` compares bytes:
+
+```sh
+devenv shell -- monad script render-textures
+devenv shell -- monad script render-textures -- --check
 ```
 
 The levels in code (`src/level.mo`, `src/levels.mo`) stay the source the
@@ -203,10 +219,13 @@ guest sees is the host's run -- there is no rollback, so a lagging guest
 lags, it does not diverge.
 
 The game is in `games/mo-venture`: `src/level.mo` and `src/levels.mo` are
-the levels as data, `src/mo.mo` Mo's controller, `src/rules.mo` the rules
-and HUD, `src/game.mo` the app and the campaign, and `src/bot.mo` the
-autopilot. Its native tests play every level with the autopilot through
-forge's frame loop.
+the levels as data, `src/mo.mo` Mo's controller (now on the local gravity
+up), `src/enemy.mo` the patrol/chase AI, `src/rules.mo` the rules and HUD,
+`src/game.mo` the app and the campaign, and `src/bot.mo` the autopilot. Its
+native tests play every planar level with the autopilot through forge's
+frame loop. The engine side is the new `motes/forge-gravity` (planet and
+uniform gravity fields, escape speed) plus `forge-physics`' per-body gravity
+provider, and Mo Venture uses `forge_physics` rigid bodies for loose props.
 
 ## Run the demo in a browser
 

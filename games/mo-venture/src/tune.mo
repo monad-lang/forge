@@ -29,6 +29,9 @@ pub struct Tune {
     slam_radius : F64,
     spin_time : F64,
     spin_radius : F64,
+    launch_lock : F64,
+    stomp_speed : F64,
+    void_grace : F64,
     leash_distance : F64,
     leash_height : F64,
     leash_delay : I64,
@@ -66,6 +69,7 @@ pub def tune : Tune :=
       turn_rate := 12.0, min_hop := 0.12, air_jumps := 1, air_jump_speed := 8.0,
       climb_speed := 3.2, slam_speed := 24.0, slam_timeout := 3.0, slam_radius := 1.6,
       spin_time := 0.45, spin_radius := 1.5,
+      launch_lock := 1.2, stomp_speed := 6.0, void_grace := 8.0,
       leash_distance := 12.0, leash_height := 3.0, leash_delay := 12, leash_cooldown := 90,
       follow_behind := 2.6, follow_side := 2.2, follow_start := 2.4, follow_stop := 0.9,
       follow_sprint := 6.5

@@ -27,24 +27,33 @@ use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math {Vec3, vec3, v3_add, v3_scale, Quat, quat_mul, quat_from_axis_angle, f64_wrap_angle}
 use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
-use forge_schedule {update_s, world_time, time_elapsed}
+use forge_schedule {update_s, fixed_update_s, world_time, time_elapsed}
 use forge_render {
     color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
     light_with_env, env_new, env_with_sky, light_fit_bounds
 }
 use forge_collide {Scene, collision_scene}
+use forge_physics {
+    empty_manifolds, world_set_manifolds, physics_step_field
+}
+use forge_physics::commands {take_commands}
+use forge_gravity {
+    world_clear_sources, GravitySources, world_sources, sources_len, gravity_provider
+}
 use lib::level_gltf {level_to_gltf, level_of_gltf}
 use lib::sound {world_sound, world_clear_sounds, music_for}
 use forge_animate {animate_step, tween_step}
 use forge_app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world, app_set_clear_color, app_set_light,
-    CameraRig, Orbit, orbit_new, orbit_rig, orbit_with_limits, world_orbit_opt, app_add_orbit_camera,
+    CameraRig, Orbit, orbit_new, orbit_new_up, orbit_with_up, orbit_rig, orbit_with_limits,
+    world_orbit_opt, app_add_orbit_camera,
     world_orbit_follow, world_input, app_initial_world, input_key_pressed, hud_set,
     orbit_forward, orbit_right
 }
 use forge_app::input {Input}
 use lib::level {
-    Level, skyway, level_name, level_start, level_kill_y, LevelSky, level_sky, level_bounds,
+    Level, skyway, level_name, level_start, level_kill_y, level_up_at, level_planets,
+    LevelSky, level_sky, level_bounds,
     sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
     sky_horizon, sky_zenith, sky_planet_dir, sky_planet_color, sky_planet_size
 }
@@ -54,14 +63,17 @@ use lib::look {
     Looks, Loaded, load, level_world, spawn_level_as, clear_level, Spin, spin_name, sun_name
 }
 use lib::mo {
-    world_set_intent, world_intent, find_mo, find_companion, mo_position, entity_mo, mo_move, mo_move_in, carriers_step,
-    mo_swap, mo_hero, mo_facing, mo_grounded, world_set_follow_intent, intent_swapped, intent_none, Intent, MoState
+    world_set_intent, world_intent, find_mo, find_companion, mo_position, mo_up, entity_mo, mo_move,
+    mo_move_in, carriers_step, mo_swap, mo_hero, mo_facing, mo_grounded, world_set_follow_intent,
+    intent_swapped, intent_none, Intent, MoState
 }
 use lib::rules {
     rules_step, rules_step_in, crumble_step, sign_step, stars_for, world_age_finished, GameState,
     world_game_opt, game_sparks, game_total, game_falls, game_won, game_message_age, world_clear_game
 }
 use lib::bot {Bot, Thought, world_bot, world_set_bot, bot_think, bot_toggle, bot_on, bot_is_on, bot_resync, bot_restart}
+use lib::enemy {enemies_step}
+use lib::rules {cannon_step}
 use lib::controls {keys_intent, autopilot_pressed}
 use lib::companion {
     Follow, follow_seed, follow_step, follow_intent, world_follow_opt, world_set_follow, world_clear_follow, leash_step
@@ -149,7 +161,14 @@ pub def world_level_index (world : World) : I64 :=
 /// the new level is spawned, the autopilot restarts its route. Time, input,
 /// the camera, the light and the HUD stay.
 def goto (world : World) (c : Campaign) (i : I64) : World :=
-    let w1 : World := spawn_level_as c.looks c.hero (world_clear_game (clear_level world)) (level_of c i) in
+    // The old level's bodies, manifolds, commands and gravity volumes are all
+    // stale in the new level.
+    let base0 : World :=
+        world_clear_sources
+            (world_set_manifolds (world_clear_game (clear_level world)) empty_manifolds) in
+    let base : World :=
+        match take_commands base0 { Pair.pair w _ => w } in
+    let w1 : World := spawn_level_as c.looks c.hero base (level_of c i) in
     let w2 : World := world_set_campaign w1 { levels := c.levels, index := i, looks := c.looks, hero := c.hero : Campaign } in
     // The follower's slot and intent belong to the old level.
     let w3 : World := world_set_follow_intent (world_clear_follow w2) intent_none in
@@ -241,6 +260,8 @@ def key_level (world : World) : I64 :=
     else if input_key_pressed i "Digit4" then 3
     else if input_key_pressed i "Digit5" then 4
     else if input_key_pressed i "Digit6" then 5
+    else if input_key_pressed i "Digit7" then 6
+    else if input_key_pressed i "Digit8" then 7
     else 0 - 1
 
 def won_for (world : World) : F64 :=
@@ -351,7 +372,8 @@ def stars_text (world : World) : String :=
 
 /// Behind Mo (+z of the start), a little above, looking down the course.
 def camera_at (lv : Level) : Orbit :=
-    orbit_with_limits (orbit_new (v3_add lv.start (vec3 0.0 1.2 0.0)) 0.0 0.38 8.0 0.9) 3.0 18.0
+    let up : Vec3 := level_up_at lv lv.start in
+    orbit_with_limits (orbit_new_up (v3_add lv.start (v3_scale up 1.2)) up 0.0 0.38 8.0 0.9) 3.0 18.0
 
 pub def mo_rig (lv : Level) : CameraRig := orbit_rig (camera_at lv)
 
@@ -400,13 +422,16 @@ def place_sun (world : World) (p : Vec3) : World :=
 
 /// The camera follows Mo, and the sun disc stays out along the light from
 /// it. The shadow box does NOT move: `sun_for` fitted it to the level.
-def follow_at (world : World) (p : Vec3) : World :=
-    let w1 : World := world_orbit_follow (camera_at (world_level world)) (v3_add p (vec3 0.0 0.5 0.0)) 6.0 world in
+def follow_at (world : World) (p : Vec3) (up : Vec3) : World :=
+    let orbit : Orbit := orbit_with_up (camera_at (world_level world)) up in
+    let w1 : World := world_orbit_follow orbit (v3_add p (v3_scale up 0.5)) 6.0 world in
     place_sun w1 p
 
 def follow (world : World) : World :=
     match find_mo world {
-        Option.some e => follow_at world (mo_position world e),
+        Option.some e0 =>
+            let e : Entity := e0 in
+            follow_at world (mo_position world e) (mo_up (entity_mo world e)),
         Option.none => world
     }
 
@@ -450,7 +475,9 @@ pub def think_step (world : World) : World :=
 /// animators posed the moving platforms.
 pub def move_step (world : World) : World :=
     let sc : Scene := collision_scene world in
-    rules_step_in (world_level world) sc (mo_move_in sc world)
+    let w0 : World := cannon_step world in
+    let w1 : World := enemies_step sc w0 in
+    rules_step_in (world_level world) sc (mo_move_in sc w1)
 
 // ── The end of a level ──────────────────────────────────────────────
 
@@ -508,6 +535,19 @@ def spin_go (world : World) (t : F64) (es : List Entity) : World :=
 pub def spin_step (world : World) : World :=
     spin_go world (time_elapsed (world_time world)) (query_entities world [spin_name, transform_name] [])
 
+// ── Physics ─────────────────────────────────────────────────────────
+
+/// The fixed-step rigid-body system: props/debris fall under the level's
+/// gravity field, or the flat campaign's `-y * tune.gravity` when no level
+/// installed sources.
+pub def physics_step_game (world : World) : World :=
+    let srcs : GravitySources := world_sources world in
+    if sources_len srcs == 0
+    then physics_step_field world (fn (_ : Vec3) => vec3 0.0 (0.0 - tune.gravity) 0.0)
+    else physics_step_field world (gravity_provider srcs)
+
+pub def physics_system_game : WorldM Id Unit := WorldM.modify physics_step_game
+
 // ── The app ─────────────────────────────────────────────────────────
 
 /// Mo Venture over `levels`, starting on the first.
@@ -520,7 +560,8 @@ pub def mo_venture_levels (levels : List Level) : App :=
     } in
     let a00 : App := app_add_system app_new "mo.sound.clear" update_s (WorldM.modify world_clear_sounds) in
     let a0 : App := app_add_system a00 "mo.campaign" update_s (WorldM.modify campaign_step) in
-    let a1c : App := app_add_system a0 "mo.think" update_s (WorldM.modify think_playing) in
+    let aP : App := app_add_system a0 "mo.physics" fixed_update_s physics_system_game in
+    let a1c : App := app_add_system aP "mo.think" update_s (WorldM.modify think_playing) in
     let a2 : App := app_add_orbit_camera a1c (camera_at first) in
     let a3 : App := app_add_system a2 "mo.animate" update_s (WorldM.modify animate_level) in
     let a5 : App := app_add_system a3 "mo.move" update_s (WorldM.modify move_playing) in

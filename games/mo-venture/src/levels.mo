@@ -19,7 +19,8 @@ use lib::level {
     kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
     switch_at, gate_box,
     act_walk, act_jump, act_dash, act_double, act_double_dash, act_wait, act_ride,
-    act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy, skyway
+    act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy, skyway,
+    Planet, planet, EnemySpec, enemy_spec, Cannon, cannon, PropSpec, prop, level_with_world
 }
 
 // ── Cloud Steps ─────────────────────────────────────────────────────
@@ -264,6 +265,65 @@ pub def brick_yard : Level :=
             [gate_box 0.0 2.0 (n 7.0) 3.1 2.0 0.3 1, gate_box 0.0 2.0 (n 18.0) 3.1 2.0 0.3 2])
         List.empty brick_signs
 
+// ── Planetoids ──────────────────────────────────────────────────────
+
+/// Lunar: one small world. The start is the south pole and the goal the north
+/// pole, so the route walks a meridian around the sphere.
+def lunar_world : Planet := planet (vec3 0.0 0.0 0.0) 8.0 26.0 40.0
+
+def lunar_sparks : List Vec3 :=
+    [ vec3 0.0 (n 7.53) (n 4.35), vec3 0.0 (n 4.35) (n 7.53), vec3 0.0 0.0 (n 8.7),
+      vec3 0.0 4.35 (n 7.53), vec3 0.0 7.53 (n 4.35) ]
+
+def lunar_posts : List Vec3 := [ vec3 0.0 (n 5.657) (n 5.657), vec3 0.0 5.657 (n 5.657) ]
+
+def lunar_enemies : List EnemySpec :=
+    [ enemy_spec (vec3 0.0 (n 7.518) (n 2.736)) (vec3 0.0 (n 0.342) 0.94) 2.0 1.2 6.0 0,
+      enemy_spec (vec3 0.0 0.0 (n 8.0)) (vec3 0.0 (n 1.0) 0.0) 2.5 1.4 6.0 0,
+      enemy_spec (vec3 0.0 7.518 (n 2.736)) (vec3 0.0 (n 0.342) (n 0.94)) 2.0 1.2 6.0 0 ]
+
+def lunar_props : List PropSpec :=
+    [ prop (vec3 2.5 8.8 0.0) (vec3 0.4 0.4 0.4) 0,
+      prop (vec3 (n 2.5) 8.2 1.0) (vec3 0.4 0.4 0.4) 0 ]
+
+pub def lunar : Level :=
+    level_with_sky
+        (level_with_world
+            (level_new "Lunar" List.empty lunar_sparks lunar_posts (vec3 0.0 8.0 0.0)
+                       (vec3 0.0 (n 8.0) 0.0) (n 1000.0) List.empty)
+            [lunar_world] lunar_enemies List.empty lunar_props true)
+        sky_lunar
+
+/// Orbit: a big planet and a small one, with a cannon between them. The
+/// start is the big planet's north pole; the goal is the small planet's.
+def orbit_big : Planet := planet (vec3 0.0 0.0 0.0) 10.0 26.0 28.0
+
+def orbit_small : Planet := planet (vec3 0.0 0.0 (n 34.0)) 6.0 18.0 18.0
+
+def orbit_cannon : Cannon := cannon (vec3 0.0 0.0 (n 10.0)) (vec3 0.0 0.0 (n 1.0)) 34.0
+
+def orbit_sparks : List Vec3 :=
+    [ vec3 0.0 10.7 0.0, vec3 0.0 0.0 10.7, vec3 0.0 0.0 (n 10.7),
+      vec3 0.0 0.0 (n 27.3), vec3 0.0 6.7 (n 34.0) ]
+
+def orbit_posts : List Vec3 := [ vec3 0.0 (n 10.0) 0.0, vec3 0.0 6.0 (n 34.0) ]
+
+def orbit_enemies : List EnemySpec :=
+    [ enemy_spec (vec3 0.0 10.0 0.0) (vec3 0.0 0.0 1.0) 3.0 1.3 6.0 0,
+      enemy_spec (vec3 0.0 0.0 (n 28.0)) (vec3 0.0 0.0 1.0) 2.0 1.2 6.0 0,
+      enemy_spec (vec3 0.0 6.0 (n 34.0)) (vec3 0.0 0.0 (n 1.0)) 2.0 1.1 6.0 0 ]
+
+def orbit_props : List PropSpec :=
+    [ prop (vec3 2.5 11.0 0.0) (vec3 0.4 0.4 0.4) 0 ]
+
+pub def orbit : Level :=
+    level_with_sky
+        (level_with_world
+            (level_new "Orbit" List.empty orbit_sparks orbit_posts (vec3 0.0 6.0 (n 34.0))
+                       (vec3 0.0 0.0 (n 10.0)) (n 1000.0) List.empty)
+            [orbit_big, orbit_small] orbit_enemies [orbit_cannon] orbit_props true)
+        sky_orbit
+
 // ── The campaign ────────────────────────────────────────────────────
 
 /// The levels in order.
@@ -273,7 +333,9 @@ pub def all_levels : List Level :=
       level_with_sky drift_docks sky_dusk,
       level_with_sky sun_spire sky_golden,
       level_with_sky vine_wall sky_green,
-      level_with_sky brick_yard sky_warm ]
+      level_with_sky brick_yard sky_warm,
+      lunar,
+      orbit ]
 
 // ── Skies ───────────────────────────────────────────────────────────
 //
@@ -310,3 +372,15 @@ def sky_warm : LevelSky :=
     sky_space (level_sky_new (vec3 0.4 0.85 (0.0 - 0.5)) (vec3 1.0 0.9 0.78)
         (vec3 1.06 1.0 0.96) (vec3 0.82 0.62 0.5) 30.0 100.0)
         (vec3 0.6 0.4 0.7) (vec3 0.07 0.03 0.12) (vec3 (0.0 - 0.5) 0.2 (0.0 - 0.8)) (vec3 1.0 0.55 0.4) 0.18
+
+/// A cold, bright space sky over the Lunar rock.
+def sky_lunar : LevelSky :=
+    sky_space (level_sky_new (vec3 0.35 0.9 0.15) (vec3 1.0 0.98 0.92)
+        (vec3 0.62 0.7 0.9) (vec3 0.5 0.5 0.58) 25.0 90.0)
+        (vec3 0.3 0.35 0.7) (vec3 0.02 0.03 0.1) (vec3 0.2 0.5 (0.0 - 0.85)) (vec3 0.7 0.78 0.95) 0.1
+
+/// A warmer space sky with a visible companion world.
+def sky_orbit : LevelSky :=
+    sky_space (level_sky_new (vec3 (0.0 - 0.45) 0.8 0.3) (vec3 1.0 0.9 0.75)
+        (vec3 0.7 0.65 0.85) (vec3 0.55 0.45 0.42) 30.0 110.0)
+        (vec3 0.55 0.35 0.65) (vec3 0.05 0.03 0.12) (vec3 0.0 0.15 (0.0 - 0.99)) (vec3 0.45 0.75 0.95) 0.22

@@ -7,32 +7,40 @@
 // capsule, so a trigger counts the frame Mo's body reaches it.
 
 use std::derive {}
+use std::list {List.filter}
 use init::copy {Copy}
 use init::id {Id}
 use forge_core::ecs {World, Entity, Spawned, spawn, despawn, insert_component, remove_component, get_component_named, entity_id}
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
-use forge_math {Vec3, vec3, v3_scale, v3_add, v3_sub, v3_length, f64_abs, f64_max, f64_sin}
+use forge_math {Vec3, vec3, v3_up, v3_scale, v3_add, v3_sub, v3_dot, v3_length, f64_abs, f64_max, f64_sin}
 use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
 use forge_schedule {world_time, time_delta}
 use forge_render {set_mesh}
 use forge_collide {
-    Scene, Pose, pose_at, collision_scene, overlap, layer_all, collider_name, shape_sphere, shape_box, collider, set_collider
+    Scene, Pose, pose_at, pose_new, collision_scene, overlap, layer_all, collider_name, shape_sphere,
+    shape_box, collider, set_collider
 }
 use forge_animate {Easing, TweenEnd, set_tween, tween_scale, tween_then}
 use forge_app {hud_set}
 use init::shared {Shared}
 use init::clone {Clone}
 use lib::sound {world_sound}
-use lib::level {Level, Switch, Gate, switch_gate, gate_pos, gate_half, gate_id, Sign, sign_at, sign_title, sign_body}
+use lib::level {
+    Level, Switch, Gate, switch_gate, gate_pos, gate_half, gate_id, Sign, sign_at, sign_title, sign_body,
+    level_up_at, level_void_fall, Cannon, cannon_at, cannon_dir, cannon_speed
+}
 use lib::look {
     Post, post_name, spark_name, goal_name, box_name, switch_name, gate_name, crate_half,
-    hazard_name, Crumble, crumble_name, sign_name
+    hazard_name, Crumble, crumble_name, sign_name, cannon_name
 }
 use lib::mo {
-    MoState, find_mo, mo_position, place_mo, set_mo, mo_rest_for, mo_shape, mo_facing, entity_mo,
-    mo_ability, mo_ability_age, mo_grounded, mo_hero, mo_with_ability, mo_footing
+    Intent, MoState, find_mo, mo_position, place_mo, place_mo_up, set_mo, mo_rest_for, mo_rest_up_for,
+    mo_shape, mo_facing, mo_vel, mo_up, mo_since_ground, entity_mo, look_quat, sample_gravity,
+    mo_ability, mo_ability_age, mo_grounded, mo_hero, mo_with_ability, mo_footing,
+    mo_launch, world_intent
 }
+use lib::enemy {enemy_name}
 use lib::hero {ability_none, ability_spin, ability_slam}
 use lib::tune {Tune, tune}
 
@@ -51,9 +59,11 @@ pub struct GameState {
     falls : I64,
     time : F64,
     respawn : Vec3,
+    respawn_up : Vec3,
     checkpoint : I64,
     won : Bool,
     kill_y : F64,
+    void : Bool,
     message : I64,
     message_age : F64
 }
@@ -63,9 +73,11 @@ pub instance Copy GameState {
 }
 
 pub def game_new (lv : Level) : GameState :=
+    let up : Vec3 := level_up_at lv lv.start in
     { sparks := 0, total := List.length lv.sparks, falls := 0, time := 0.0,
-      respawn := vec3 lv.start.x (lv.start.y + 0.71) lv.start.z, checkpoint := 0, won := false,
-      kill_y := lv.kill_y, message := msg_none, message_age := 0.0 : GameState }
+      respawn := v3_add lv.start (v3_scale up 0.71), respawn_up := up,
+      checkpoint := 0, won := false, kill_y := lv.kill_y, void := level_void_fall lv,
+      message := msg_none, message_age := 0.0 : GameState }
 
 pub def game_sparks (g : GameState) : I64 := g.sparks
 
@@ -81,36 +93,40 @@ pub def game_checkpoint (g : GameState) : I64 := g.checkpoint
 
 pub def game_respawn (g : GameState) : Vec3 := g.respawn
 
+pub def game_respawn_up (g : GameState) : Vec3 := g.respawn_up
+
 /// Seconds since the last message (a checkpoint, the goal) was set.
 pub def game_message_age (g : GameState) : F64 := g.message_age
 
 def with_sparks (g : GameState) (n : I64) : GameState :=
     { sparks := n, total := g.total, falls := g.falls, time := g.time, respawn := g.respawn,
-      checkpoint := g.checkpoint, won := g.won, kill_y := g.kill_y, message := g.message,
-      message_age := g.message_age : GameState }
+      respawn_up := g.respawn_up, checkpoint := g.checkpoint, won := g.won, kill_y := g.kill_y,
+      void := g.void, message := g.message, message_age := g.message_age : GameState }
 
-def with_checkpoint (g : GameState) (i : I64) (p : Vec3) : GameState :=
+def with_checkpoint (g : GameState) (i : I64) (p : Vec3) (up : Vec3) : GameState :=
     { sparks := g.sparks, total := g.total, falls := g.falls, time := g.time, respawn := p,
-      checkpoint := i, won := g.won, kill_y := g.kill_y, message := msg_checkpoint, message_age := 0.0
-      : GameState }
+      respawn_up := up, checkpoint := i, won := g.won, kill_y := g.kill_y, void := g.void,
+      message := msg_checkpoint, message_age := 0.0 : GameState }
 
 def with_won (g : GameState) : GameState :=
     { sparks := g.sparks, total := g.total, falls := g.falls, time := g.time, respawn := g.respawn,
-      checkpoint := g.checkpoint, won := true, kill_y := g.kill_y, message := msg_goal, message_age := 0.0
-      : GameState }
+      respawn_up := g.respawn_up, checkpoint := g.checkpoint, won := true, kill_y := g.kill_y,
+      void := g.void, message := msg_goal, message_age := 0.0 : GameState }
 
 def with_fall (g : GameState) : GameState :=
     { sparks := g.sparks, total := g.total, falls := g.falls + 1, time := g.time, respawn := g.respawn,
-      checkpoint := g.checkpoint, won := g.won, kill_y := g.kill_y, message := g.message,
-      message_age := g.message_age : GameState }
+      respawn_up := g.respawn_up, checkpoint := g.checkpoint, won := g.won, kill_y := g.kill_y,
+      void := g.void, message := g.message, message_age := g.message_age : GameState }
 
 /// The clock runs until the goal; a checkpoint message fades after 2 s.
 def tick (g : GameState) (dt : F64) : GameState :=
     let age : F64 := g.message_age + dt in
     let msg : I64 := if g.message == msg_checkpoint && age > 2.0 then msg_none else g.message in
     { sparks := g.sparks, total := g.total, falls := g.falls,
-      time := if g.won then g.time else g.time + dt, respawn := g.respawn, checkpoint := g.checkpoint,
-      won := g.won, kill_y := g.kill_y, message := msg, message_age := age : GameState }
+      time := if g.won then g.time else g.time + dt, respawn := g.respawn,
+      respawn_up := g.respawn_up, checkpoint := g.checkpoint,
+      won := g.won, kill_y := g.kill_y, void := g.void, message := msg,
+      message_age := age : GameState }
 
 pub def game_name : String := "mo.game"
 
@@ -171,7 +187,7 @@ def as_post (v : Any) : Post :=
 def reach_post (p : Play) (post : Post) : Play :=
     if post.index > p.game.checkpoint
     then { world := world_sound (set_mesh p.world post.flag post.lit) "checkpoint",
-           game := with_checkpoint p.game post.index post.respawn : Play }
+           game := with_checkpoint p.game post.index post.respawn post.up : Play }
     else p
 
 def has_named (world : World) (e : Entity) (name : String) : Bool :=
@@ -279,14 +295,70 @@ def abilities (t : Tune) (sc : Scene) (world : World) (mo : Entity) (pos : Vec3)
 
 /// Below the level: back to the respawn point, at rest, as the same hero.
 def fall_check (p : Play) (mo : Entity) (pos : Vec3) : Play :=
-    if pos.y < p.game.kill_y then respawn p mo "fall" else p
+    let s : MoState := entity_mo p.world mo in
+    let adrift : Bool :=
+        match (sample_gravity p.world pos) {
+            Pair.pair _ m => p.game.void && m < 0.000001 && mo_since_ground s > tune.void_grace
+        } in
+    if pos.y < p.game.kill_y || adrift then respawn p mo "fall" else p
 
 /// Back to the respawn point, at rest, as the same hero; it counts as a
 /// fall. `why` is the sound ("fall" off the level, "zap" from a hazard).
 def respawn (p : Play) (mo : Entity) (why : String) : Play :=
     let s : MoState := entity_mo p.world mo in
-    { world := world_sound (set_mo (place_mo p.world mo p.game.respawn (mo_facing s)) mo (mo_rest_for (mo_hero s))) why,
-      game := with_fall p.game : Play }
+    let up : Vec3 := p.game.respawn_up in
+    let w1 : World := place_mo_up p.world mo p.game.respawn (mo_facing s) up in
+    let w2 : World := set_mo w1 mo (mo_rest_up_for (mo_hero s) up) in
+    { world := world_sound w2 why, game := with_fall p.game : Play }
+
+/// Defeat every enemy in `es` (a slam, spin or stomp landed). The debris
+/// system is a later milestone; for now the enemy pops with the crate sound.
+#[terminating]
+def defeat_enemies (world : World) (es : List Entity) : World :=
+    match es {
+        List.empty => world,
+        List.cons e rest => defeat_enemies (world_sound (despawn world e) "crate_break") rest
+    }
+
+// ── Cannons ─────────────────────────────────────────────────────────
+
+def as_cannon (v : Any) : Cannon :=
+    match v { Any.any x => let c : Cannon := x in c }
+
+/// The cannon whose pad is within reach of `pos`, if any.
+def cannon_near (world : World) (pos : Vec3) : Option Cannon :=
+    match List.first (query_entities world [cannon_name] []) {
+        Option.none => Option.none,
+        Option.some e =>
+            match get_component_named world e cannon_name {
+                Option.none => Option.none,
+                Option.some v =>
+                    let c : Cannon := as_cannon v in
+                    if v3_length (v3_sub pos (cannon_at c)) < 1.6
+                    then Option.some c else Option.none
+            }
+    }
+
+/// A jump press on a cannon pad launches Mo along the cannon's direction for
+/// `launch_lock` seconds. Firing keeps the current position and up.
+pub def cannon_step (world : World) : World :=
+    let i : Intent := world_intent world in
+    if Bool.not i.jump_pressed then world
+    else
+        match find_mo world {
+            Option.none => world,
+            Option.some mo0 =>
+                let mo : Entity := mo0 in
+                let pos : Vec3 := mo_position world mo in
+                match cannon_near world pos {
+                    Option.none => world,
+                    Option.some c0 =>
+                        let c : Cannon := c0 in
+                        let s : MoState := entity_mo world mo in
+                        let v : Vec3 := v3_scale (cannon_dir c) (cannon_speed c) in
+                        world_sound (set_mo world mo (mo_launch s v)) "dash"
+                }
+        }
 
 /// Did the player touch a hazard bar this frame?
 #[terminating]
@@ -334,25 +406,47 @@ pub def stars_for (sparks : I64) (total : I64) (falls : I64) : I64 :=
     let clean : Bool := falls == 0 in
     1 + (if all then 1 else 0) + (if clean then 1 else 0)
 
-def show (world : World) (g : GameState) (pos : Vec3) : World :=
+def show (world : World) (lv : Level) (g : GameState) (pos : Vec3) : World :=
     let w1 : World := hud_set world "sparks" (String.concat (I64.to_string g.sparks) (String.concat "/" (I64.to_string g.total))) in
     let w2 : World := hud_set w1 "time" (fmt1 g.time) in
     let w3 : World := hud_set w2 "falls" (I64.to_string g.falls) in
     let w4 : World := hud_set w3 "message" (message_text g.message) in
-    hud_set w4 "pos" (String.concat (fmt2 pos.x) (String.concat " " (String.concat (fmt2 pos.y) (String.concat " " (fmt2 pos.z)))))
+    let w5 : World := hud_set w4 "pos"
+        (String.concat (fmt2 pos.x) (String.concat " " (String.concat (fmt2 pos.y) (String.concat " " (fmt2 pos.z))))) in
+    let has_planets : Bool :=
+        match lv.planets { List.empty => false, List.cons _ _ => true } in
+    let gravity : String :=
+        if Bool.not has_planets then ""
+        else
+            match (sample_gravity world pos) {
+                Pair.pair _ m0 =>
+                    let m : F64 := m0 in
+                    if m < 0.000001 then "0.0g free fall"
+                    else String.concat (fmt1 (m / tune.gravity)) "g"
+            } in
+    hud_set w5 "gravity" gravity
 
 // ── The system ──────────────────────────────────────────────────────
 
-def rules_for (sc : Scene) (world : World) (g0 : GameState) (mo : Entity) : World :=
+def rules_for (lv : Level) (sc : Scene) (world : World) (g0 : GameState) (mo : Entity) : World :=
     let pos : Vec3 := mo_position world mo in
-    let touched : List Entity := overlap sc mo_shape (pose_at pos) layer_all (Option.some mo) in
+    let s0 : MoState := entity_mo world mo in
+    let mo_pose : Pose := pose_new pos (look_quat (mo_up s0) (mo_facing s0)) in
+    let touched : List Entity := overlap sc mo_shape mo_pose layer_all (Option.some mo) in
     let st : Shared (List Entity) := Shared.of touched in
-    let p0 : Play := touch_all { world := world, game := tick g0 (time_delta (world_time world)) : Play } (Clone.clone st) in
-    let zapped : Bool := touched_hazard p0.world (Clone.clone st) in
+    let enemies : List Entity := List.filter (fn e => has_named world e enemy_name) (Clone.clone st) in
+    let enemies2 : List Entity := Clone.clone (Shared.of enemies) in
+    let enemy_hit : Bool := List.length enemies > 0 in
+    let can_beat : Bool :=
+        mo_ability s0 == ability_slam || mo_ability s0 == ability_spin
+            || v3_dot (mo_vel s0) (mo_up s0) < (0.0 - tune.stomp_speed) in
+    let w0 : World := if can_beat && enemy_hit then defeat_enemies world enemies2 else world in
+    let p0 : Play := touch_all { world := w0, game := tick g0 (time_delta (world_time world)) : Play } (Clone.clone st) in
+    let zapped : Bool := (enemy_hit && Bool.not can_beat) || touched_hazard p0.world (Clone.clone st) in
     let p1 : Play := if zapped then respawn p0 mo "zap" else p0 in
     let w1 : World := abilities tune sc p1.world mo pos in
     let p2 : Play := (if zapped then { world := w1, game := p1.game : Play } else fall_check { world := w1, game := p1.game : Play } mo pos) in
-    show (world_set_game p2.world p2.game) p2.game (mo_position p2.world mo)
+    show (world_set_game p2.world p2.game) lv p2.game (mo_position p2.world mo)
 
 /// One frame of rules for level `lv` (its state is created on first use).
 pub def rules_step (lv : Level) (world : World) : World := rules_step_in lv (collision_scene world) world
@@ -366,7 +460,7 @@ pub def rules_step_in (lv : Level) (sc : Scene) (world : World) : World :=
         Option.none => game_new lv
     } in
     match find_mo world {
-        Option.some mo => rules_for sc world g0 mo,
+        Option.some mo => rules_for lv sc world g0 mo,
         Option.none => world
     }
 
