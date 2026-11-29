@@ -5,7 +5,7 @@
 // file is a shell effect), and it never exposes a raw pointer/key event (the
 // next cut's viewport needs coordinates to orbit and pick). So this is a small
 // local loop over the same public pieces: `shell.to_canopy` for translation,
-// `canopy::dispatch` for widget state, `shell.frame_prims` for themed paint and
+// `canopy::dispatch` for widget state, `shell.frame_prims` for themed paint_studio and
 // `shell.paint_font` for real glyphs. It is deliberately the only file that
 // reaches SDL3; `lib.mo` does not re-export it.
 
@@ -23,7 +23,7 @@ use canopy::event {
 }
 use canopy_layout {TextMetrics}
 use canopy_paint {Color}
-use canopy_theme {Theme, Theme.bg, dark_of}
+use canopy_theme {Theme, Theme.bg}
 use canopy_text {metrics}
 use canopy_raster {Canvas, Canvas.new}
 use canopy_desktop {
@@ -45,9 +45,14 @@ use lib::model {
     model_initial, model_loaded, model_failed_load, update,
     model_source, model_status, node_count_text
 }
-use lib::view {view}
+use lib::view {studio_theme, view}
 
 // ── Result ───────────────────────────────────────────────────────────
+
+/// The window's logical size. One place, because the smoke probe lays the view
+/// out at exactly the size `draw_once` opens its window at.
+pub def studio_width : I64 := 1200i64
+pub def studio_height : I64 := 800i64
 
 /// What a windowed run ended with: how many frames it presented, and why.
 pub struct StudioOutcome {
@@ -130,7 +135,7 @@ def fold_msgs (m : StudioModel) (msgs : List StudioMsg) : IO StudioModel :=
 // ── Painting ──────────────────────────────────────────────────────────
 
 /// Lay out the view, apply the theme, draw with the bundled font, present.
-def paint (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
+def paint_studio (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     (model : StudioModel) (widgets : WidgetStates) : IO Unit := do {
     let area : Rect := area_of w;
     let screen : Element StudioMsg := view model;
@@ -175,7 +180,7 @@ def moved_focus (r : Routed StudioMsg) (current : I64) : I64 :=
     let asked : I64 := Routed.focus_to r in
     if I64.lt asked 0i64 then current else asked
 
-def time_is_up (quit_after_ms : I64) (started : I64) : Bool :=
+def studio_time_is_up (quit_after_ms : I64) (started : I64) : Bool :=
     Bool.not (I64.beq quit_after_ms 0i64)
         && I64.gt (I64.sub (ticks unit) started) quit_after_ms
 
@@ -192,7 +197,7 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     (model : StudioModel) (widgets : WidgetStates) (focused : I64) (pointer : Point)
     (frames : I64) (started : I64) (quit_after_ms : I64)
     : IO (Result String StudioOutcome) := do {
-    if time_is_up quit_after_ms started
+    if studio_time_is_up quit_after_ms started
     then finish w frames "quit_after_ms"
     else do {
         let ev <- wait 16i64;
@@ -245,7 +250,7 @@ def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     let widgets2 : WidgetStates := Routed.widgets routed;
     let model2 <- fold_msgs model (Routed.messages routed);
     let pointer2 : Point := pointer_after pointer routed_ev;
-    paint w c m t model2 widgets2;
+    paint_studio w c m t model2 widgets2;
     loop w c m t model2 widgets2 focused2 pointer2 (I64.add frames 1i64) started
         quit_after_ms
 }
@@ -255,20 +260,20 @@ def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
 def open_canvas (w : Window) (initial : StudioModel) (quit_after_ms : I64)
     : IO (Result String StudioOutcome) := do {
     let m : TextMetrics := metrics unit;
-    let t : Theme := dark_of unit;
+    let t : Theme := studio_theme unit;
     let pw : I64 := pixels_of (Window.width w) w;
     let ph : I64 := pixels_of (Window.height w) w;
     let c <- Canvas.new pw ph;
     let widgets : WidgetStates := WidgetStates.empty;
     let focused : I64 := 0i64 - 1i64;
-    paint w c m t initial widgets;
+    paint_studio w c m t initial widgets;
     let started : I64 := ticks unit;
     loop w c m t initial widgets focused Point.origin 1i64 started quit_after_ms
 }
 
 def open_window (initial : StudioModel) (quit_after_ms : I64)
     : IO (Result String StudioOutcome) := do {
-    let opened <- Window.create "Forge Studio" 1200i64 800i64;
+    let opened <- Window.create "Forge Studio" studio_width studio_height;
     match opened {
         Result.err e => do {
             close unit;
@@ -309,6 +314,10 @@ def fail_smoke (why : String) : IO I64 := do {
     IO.pure 1i64
 }
 
+/// The four samples. `draw_once` paints the RAW display list (there is no
+/// theme pass in `canopy_desktop::probe`), so a card or button contributes only
+/// its text here -- the expected background for these rects is the page
+/// background, and ink inside one means glyphs actually landed.
 def probes_of (row : Rect) (insp : Rect) (status : Rect) (bg : Color) : List Probe := [
     Probe.ink_in (F64.to_i64 row.x) (F64.to_i64 row.y)
         (F64.to_i64 row.width) (F64.to_i64 row.height) bg "the first tree row drew ink",
@@ -316,14 +325,14 @@ def probes_of (row : Rect) (insp : Rect) (status : Rect) (bg : Color) : List Pro
         (F64.to_i64 insp.width) (F64.to_i64 insp.height) bg "the inspector drew ink",
     Probe.ink_in (F64.to_i64 status.x) (F64.to_i64 status.y)
         (F64.to_i64 status.width) (F64.to_i64 status.height) bg "the status bar drew ink",
-    Probe.at 1150i64 60i64 bg "the top-right corner is clear"
+    Probe.at (I64.sub studio_width 50i64) 60i64 bg "the top-right corner is clear"
 ]
 
 def setup_of (m : TextMetrics) (bg : Color) : Setup :=
     let s : Setup := {
         title := "Forge Studio",
-        width := 1200i64,
-        height := 800i64,
+        width := studio_width,
+        height := studio_height,
         metrics := m,
         background := bg
     } in s
@@ -388,34 +397,40 @@ def find_three (ds : List Drawn) (k1 : String) (k2 : String) (k3 : String)
 /// display because `draw_once` is driven under `SDL_VIDEO_DRIVER=offscreen`.
 pub def smoke (initial : StudioModel) : IO I64 := do {
     let m : TextMetrics := metrics unit;
-    let t : Theme := dark_of unit;
+    let t : Theme := studio_theme unit;
+    let status : String := model_status initial;
     let _ <- IO.println (String.concat_list
         ["forge-studio: smoke source=", model_source initial,
-            " status=", model_status initial, " nodes=", node_count_text initial]);
-    let screen : Element StudioMsg := view initial;
-    let area : Rect := { x := 0.0, y := 0.0, width := 1200.0, height := 800.0 };
-    let f : Frame StudioMsg := layout_frame m screen area;
-    let ds : List Drawn := Frame.prims f;
-    let found : Found :=
-        find_three ds "node-0#button" "inspector#card" "statusbar#card"
-            (Found.found Option.none Option.none Option.none);
-    match found {
-        Found.found rowOpt inspOpt statusOpt =>
-            match rowOpt {
-                Option.none => fail_smoke "the tree row key node-0#button was not laid out",
-                Option.some row0 =>
-                    let row : Rect := row0 in
-                    match inspOpt {
-                        Option.none => fail_smoke "the inspector card key was not laid out",
-                        Option.some insp0 =>
-                            let insp : Rect := insp0 in
-                            match statusOpt {
-                                Option.none => fail_smoke "the status bar key was not laid out",
-                                Option.some status0 =>
-                                    let status : Rect := status0 in
-                                    smoke_probe m t initial row insp status
-                            }
-                    }
-            }
+            " status=", status, " nodes=", node_count_text initial]);
+    if Bool.not (String.beq status "ready")
+    then fail_smoke (String.concat "the initial document did not load: " status)
+    else do {
+        let screen : Element StudioMsg := view initial;
+        let area : Rect := { x := 0.0, y := 0.0,
+            width := I64.to_f64 studio_width, height := I64.to_f64 studio_height };
+        let f : Frame StudioMsg := layout_frame m screen area;
+        let ds : List Drawn := Frame.prims f;
+        let found : Found :=
+            find_three ds "node-0#button" "inspector#card" "statusbar#card"
+                (Found.found Option.none Option.none Option.none);
+        match found {
+            Found.found rowOpt inspOpt statusOpt =>
+                match rowOpt {
+                    Option.none => fail_smoke "the tree row key node-0#button was not laid out",
+                    Option.some row0 =>
+                        let row : Rect := row0 in
+                        match inspOpt {
+                            Option.none => fail_smoke "the inspector card key was not laid out",
+                            Option.some insp0 =>
+                                let insp : Rect := insp0 in
+                                match statusOpt {
+                                    Option.none => fail_smoke "the status bar key was not laid out",
+                                    Option.some status0 =>
+                                        let status_rect : Rect := status0 in
+                                        smoke_probe m t initial row insp status_rect
+                                }
+                        }
+                }
+        }
     }
 }

@@ -86,7 +86,15 @@ def test_studio_open_path_queues_one_effect : Bool :=
     let m1 : StudioModel := model_of (update m (StudioMsg.path_typed "scene.gltf")) in
     let step := update m1 StudioMsg.open_path in
     let m2 : StudioModel := model_of step in
-    model_path m2 == "scene.gltf" && model_status m2 == "loading" && fx_count step == 1
+    model_path m2 == "scene.gltf" && model_status m2 == "ready" && fx_count step == 1
+
+#[test]
+def test_studio_open_path_trims_whitespace : Bool :=
+    let m0 : StudioModel := model_initial in
+    let m1 : StudioModel := model_of (update m0 (StudioMsg.path_typed "  scene.gltf  ")) in
+    let step := update m1 StudioMsg.open_path in
+    let m2 : StudioModel := model_of step in
+    model_path m2 == "scene.gltf" && fx_count step == 1
 
 #[test]
 def test_studio_bad_gltf_becomes_an_error : Bool :=

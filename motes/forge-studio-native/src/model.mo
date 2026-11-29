@@ -134,11 +134,12 @@ pub def update (m : StudioModel) (msg : StudioMsg) : Pair StudioModel (List Stud
     match msg {
         StudioMsg.path_typed p => settled { m with path := p },
         StudioMsg.open_path =>
-            if String.is_empty (String.trim m.path)
+            let path : String := String.trim m.path in
+            if String.is_empty path
             then settled { m with notice := "Type a .gltf path first." }
             else Pair.pair
-                { m with status := "loading", error := "", notice := "" }
-                (List.cons (StudioFx.load_path m.path) List.empty),
+                { m with path := path, error := "", notice := "" }
+                (List.cons (StudioFx.load_path path) List.empty),
         StudioMsg.load_sample => settled (model_sample m),
         StudioMsg.select i => settled (select_model m i),
         StudioMsg.toggle_plugin name on =>

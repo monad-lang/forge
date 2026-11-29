@@ -17,4 +17,4 @@ pub use lib::model {
     plugin_line, registry_missing, node_rows, selected_node
 }
 
-pub use lib::view {view}
+pub use lib::view {studio_theme, view}

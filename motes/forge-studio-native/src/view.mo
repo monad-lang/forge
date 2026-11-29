@@ -35,6 +35,10 @@ use lib::model {
 
 // ── Small pieces ──────────────────────────────────────────────────────
 
+/// The theme this view is built in. The shell paints with the same value, so
+/// text and chrome cannot disagree if the theme is changed.
+pub def studio_theme (u : Unit) : Theme := dark_of unit
+
 /// An element that occupies no space and draws nothing. Canopy elements are
 /// values, so "no plugin card" is a zero-size `canvas` rather than a branch
 /// that changes the tree's shape for the router.
@@ -236,7 +240,7 @@ def status_bar (m : StudioModel) (t : Theme) : Element StudioMsg :=
 // ── The whole view ────────────────────────────────────────────────────
 
 pub def view (m : StudioModel) : Element StudioMsg :=
-    let t : Theme := dark_of unit in
+    let t : Theme := studio_theme unit in
     Element.column 0.0 Align.stretch [
         Element.container Edges.zero (Length.fill) (Length.fixed 52.0)
             (Element.container (Edges.all 6.0) (Length.fill) (Length.fill) (toolbar m t)),

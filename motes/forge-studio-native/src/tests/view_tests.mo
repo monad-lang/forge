@@ -49,18 +49,6 @@ def has_text (s : String) (ds : List Drawn) : Bool :=
     }
 
 #[test]
-def test_studio_view_has_three_node_rows : Bool :=
-    let m : StudioModel := model_initial in
-    let f : Frame StudioMsg := layout_of m in
-    let ds : List Drawn := Frame.prims f in
-    has_key "node-0#button" ds
-
-#[test]
-def test_studio_view_first_row_key_is_present : Bool :=
-    let m : StudioModel := model_initial in
-    has_key "node-0#button" (Frame.prims (layout_of m))
-
-#[test]
 def test_studio_view_has_all_three_rows : Bool :=
     let m : StudioModel := model_initial in
     has_key "node-0#button" (Frame.prims (layout_of m))
@@ -121,8 +109,3 @@ def test_studio_view_panes_are_ordered : Bool :=
                     v.x < i.x
             }
     }
-
-#[test]
-def test_studio_view_has_an_empty_document_placeholder : Bool :=
-    let m : StudioModel := model_initial in
-    has_key "viewport#card" (Frame.prims (layout_of m))

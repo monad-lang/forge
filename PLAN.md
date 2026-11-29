@@ -615,7 +615,7 @@ what `monad test` can actually run:
 
 As built (13 tests in `src/tests/scene_tests.mo`):
 
-- `src/scene.mo` - `Transform` (translation/rotation/scale), `Parent`,
+- `src/scene.mo` - `NodeTransform` (translation/rotation/scale), `Parent`,
   `GlobalTransform`, all `#[derive Copy Clone Debug]`; the component-name
   constants (`forge.transform`/`forge.global_transform`/`forge.parent`);
   spawners (`spawn_transform`, `spawn_transform_child`, `spawn_child_at`);
@@ -624,7 +624,7 @@ As built (13 tests in `src/tests/scene_tests.mo`):
 - `src/lib.mo` re-exports the surface.
 
 Component values are boxed into the ECS as `Any`; the accessors unbox them
-with a typed `let` (`match v { Any.any x => let t : Transform := x in t }`) --
+with a typed `let` (`match v { Any.any x => let t : NodeTransform := x in t }`) --
 the only route back from `Any`, which erases the payload type. Everything the
 mote needs from a `World` goes through forge-core's public API
 (`get_component_named`, `query_entities`); it never reaches into
@@ -737,7 +737,7 @@ adding a GPU or WebGL backend is a new `Renderer` variant, not a core change.
 
 As built (29 tests: 7 `command`, 8 `backend`, 2 `soft`, 13 cross-module):
 
-- `src/command.mo` - `MeshHandle`/`MaterialHandle`/`Color`/`Camera`, and
+- `src/command.mo` - `MeshHandle`/`MaterialHandle`/`RenderColor`/`Camera`, and
   `RenderCommand` as a **payload-carrying `Copy` enum** (`clear_cmd`,
   `set_camera_cmd`, `draw_mesh_cmd`, `present_cmd`) with smart constructors
   and `command_kind`/`is_draw`/`count_draws`.
@@ -858,7 +858,7 @@ As built (`motes/forge-collide`, 46 tests):
 - Shapes are a CORE (point, segment, box, hull) plus a MARGIN (radius), so
   spheres and capsules are exact and a new convex shape needs only
   `support_core`. A `Pose` is position + orthonormal axes, from the root's
-  `Transform` or a child's `GlobalTransform`; scale is ignored.
+  `NodeTransform` or a child's `GlobalTransform`; scale is ignored.
 - `proximity` (signed distance, normal A->B, surface points) uses closed
   forms for planes, sphere/capsule pairs (segment-segment) and sphere-box;
   everything else is GJK on the cores, then SAT for box-box and EPA for the
@@ -897,7 +897,7 @@ triggers, overlap tests and ray queries.
    `box half_extents` (oriented by the entity's `GlobalTransform`, so an
    OBB), `capsule r half_height` (along local y), `plane normal d`
    (static, infinite), `convex points` (a hull given as points).
-   `Collider {shape, offset : Transform, layer : I64, mask : I64,
+   `Collider {shape, offset : NodeTransform, layer : I64, mask : I64,
    is_trigger : Bool}` stored under `"forge.collider"`. Each shape has a
    world-space AABB and a support function (`support shape xf dir : Vec3`).
 2. **Narrow phase.** `Contact {normal, depth, point_a, point_b}`. Closed
@@ -1282,7 +1282,7 @@ A new native mote, `motes/forge-animate` (deps: forge-core, forge-math,
 forge-scene, forge-schedule).
 
 1. **Interpolation and easing.** `class Lerp A` with instances for `F64`,
-   `Vec3`, `Quat` (shortest-path `quat_slerp`) and `Color`. `Easing` enum:
+   `Vec3`, `Quat` (shortest-path `quat_slerp`) and `RenderColor`. `Easing` enum:
    linear, quad/cubic/quart in, out and in-out, sine, back, bounce, and
    `step`. Easing is a pure `F64 -> F64` on [0,1] that is exact at the
    endpoints.
@@ -1299,7 +1299,7 @@ forge-scene, forge-schedule).
 4. **`Animator` component.** It holds the clip handle, time, speed, loop
    mode (once, loop, ping-pong) and playing flag, plus an optional
    crossfade to a second clip with a weight. `animate_system` (update
-   stage) advances by `time_delta` and writes `Transform`s. `app_frame`
+   stage) advances by `time_delta` and writes `NodeTransform`s. `app_frame`
    already propagates after systems, so the pose is drawn the same frame.
    Clip markers (named times) emit events to `"forge.anim_events"`.
 5. **Not in this phase:** skeletal skinning (bone weights in `MeshData`, a
@@ -1363,7 +1363,7 @@ included, is a `Constraint`.
       normalize);
    6. run split-impulse / NGS position correction for penetration;
    7. update islands and sleeping;
-   8. write `Transform`s.
+   8. write `NodeTransform`s.
 3. **`class Constraint`** with `prepare`, `solve_velocity` and
    `solve_position`, and instances for contact, distance, ball-socket,
    hinge (with limits and motor), fixed and slider. Joints are components
@@ -1513,7 +1513,7 @@ when executed. Keep every transformer-stack path exercised by a test.
 - [x] Phase 2: forge-core `WorldM` transformer stack (`StateT World M`, `Monad`/`MonadState`, `PureWorld` alias; exercised by `world_m_tests.mo`)
 - [x] Phase 3: forge-math (`num` F64 layer, `Vec2/3/4`, `Quat`, `Mat3/4`, `Ray`/`Plane`/`AABB`/`Sphere`; 52 unit + 11 integration tests)
 - [x] Phase 4: forge-schedule (`ScheduleState`/`System`/`Schedule`, conflict batching as metadata, fixed timestep + `Time`); systems are the PURE `WorldM Id` (37 tests)
-- [x] Phase 5: forge-scene (`Transform`/`Parent`/`GlobalTransform`, typed `Any` accessors, top-down propagation; 13 tests). Fixed a forge-core swap-remove bug this phase surfaced.
+- [x] Phase 5: forge-scene (`NodeTransform`/`Parent`/`GlobalTransform`, typed `Any` accessors, top-down propagation; 13 tests). Fixed a forge-core swap-remove bug this phase surfaced.
 - [x] Phase 6: forge-reactive (`Signal`/`Derived` over `Ref`, `EventStream` with a per-frame budget; 31 tests). All IO; both types travel as `Shared`.
 - [x] Phase 7: forge-app (`App` builder, `Plugin`, `app_step`/`app_run` IO loop, demo; 15 tests).
 - [x] Phase 8: forge-render (`RenderCommand` enum, `extract`, `Renderer` enum + soft/headless backends; 29 tests). The core knows no backend.

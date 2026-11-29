@@ -45,6 +45,7 @@ pub def smoke_line (root : String) (libdir : String) : String :=
     String.concat_list [
         "cd ", Proc.shell_quote root,
         " && SDL_VIDEO_DRIVER=offscreen LD_LIBRARY_PATH=", Proc.shell_quote libdir,
+        "\"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"",
         " exec ", Proc.shell_quote (native_out root), " --smoke"
     ]
 
@@ -116,6 +117,10 @@ def test_smoke_line_is_a_cd_and_exec : Bool :=
 #[test]
 def test_smoke_line_sets_the_offscreen_driver : Bool :=
     String.contains (smoke_line "/r" "/lib") "SDL_VIDEO_DRIVER=offscreen"
+
+#[test]
+def test_smoke_line_keeps_the_ambient_library_path : Bool :=
+    String.contains (smoke_line "/r" "/lib") "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 #[test]
 def test_smoke_line_quotes_the_root : Bool :=
