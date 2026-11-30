@@ -38,7 +38,8 @@ use forge_physics {
 }
 use forge_physics::commands {take_commands}
 use forge_gravity {
-    world_clear_sources, GravitySources, world_sources, sources_len, gravity_provider
+    world_clear_sources, world_set_sources, sources_of, sources_same,
+    GravitySources, world_sources, sources_len, gravity_provider
 }
 use lib::level_gltf {level_to_gltf, level_of_gltf}
 use lib::sound {world_sound, world_clear_sounds, music_for}
@@ -53,6 +54,7 @@ use forge_app {
 use forge_app::input {Input}
 use lib::level {
     Level, skyway, level_name, level_start, level_kill_y, level_up_at, level_planets,
+    level_gravity_sources,
     LevelSky, level_sky, level_bounds,
     sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
     sky_horizon, sky_zenith, sky_planet_dir, sky_planet_color, sky_planet_size
@@ -572,6 +574,19 @@ pub def spin_step (world : World) : World :=
 
 // ── Physics ─────────────────────────────────────────────────────────
 
+/// The level's gravity field is level data; the world keeps a cached copy as
+/// a resource, and physics and the player sample that. A planetoid level
+/// re-asserts its own field when the cache is missing or stale (the page's
+/// first start-screen Play hands the schedule a world whose field can be lost
+/// between the spawn and the first step); the sources are tiny, so this is a
+/// list compare per frame. Flat levels keep the uniform source the spawn
+/// installed.
+pub def gravity_step (world : World) : World :=
+    let want : GravitySources := sources_of (level_gravity_sources (world_level world)) in
+    if sources_len want == 0 then world
+    else if sources_same (world_sources world) want then world
+    else world_set_sources world want
+
 /// The fixed-step rigid-body system: props/debris fall under the level's
 /// gravity field, or the flat campaign's `-y * tune.gravity` when no level
 /// installed sources.
@@ -595,7 +610,8 @@ pub def mo_venture_levels (levels : List Level) : App :=
     } in
     let a00 : App := app_add_system app_new "mo.sound.clear" update_s (WorldM.modify world_clear_sounds) in
     let a0 : App := app_add_system a00 "mo.campaign" update_s (WorldM.modify campaign_step) in
-    let aP : App := app_add_system a0 "mo.physics" fixed_update_s physics_system_game in
+    let a0g : App := app_add_system a0 "mo.gravity" update_s (WorldM.modify gravity_step) in
+    let aP : App := app_add_system a0g "mo.physics" fixed_update_s physics_system_game in
     let a1c : App := app_add_system aP "mo.think" update_s (WorldM.modify think_playing) in
     let a2 : App := app_add_orbit_camera a1c (level_camera first) in
     let a3 : App := app_add_system a2 "mo.animate" update_s (WorldM.modify animate_level) in

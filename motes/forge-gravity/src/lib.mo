@@ -12,6 +12,7 @@ pub use lib::field {
     GravitySource, GravitySources,
     gravity_planet, gravity_uniform, default_uniform,
     gravity_source_accel, gravity_sources_accel, gravity_at_sources,
+    gravity_source_same, sources_same,
     sources_of, sources_len, empty_sources,
     sources_name, world_sources, world_set_sources, world_clear_sources,
     gravity_at, gravity_magnitude_at, gravity_up_at, gravity_provider,

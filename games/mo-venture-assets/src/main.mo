@@ -22,7 +22,8 @@ use forge_core::ecs {World, Spawned, empty_world}
 use forge_math {vec3}
 use forge_gltf {world_to_gltf, Jv, jv_obj, jv_arr, jv_str, kv, jv_write}
 use mo_venture::level {
-    Level, level_name, level_plats, level_sparks, level_posts, level_route, level_climbs, level_boxes, level_gates
+    Level, level_name, level_plats, level_sparks, level_posts, level_route, level_climbs, level_boxes, level_gates,
+    level_planets, level_enemies, level_cannons, level_props
 }
 use mo_venture::levels {all_levels}
 use mo_venture::level_gltf {level_to_gltf, level_of_gltf}
@@ -125,7 +126,9 @@ def summary (lv : Level) : String :=
         "level \"", level_name lv, "\": ", I64.to_string (List.length (level_plats lv)), " platforms, ",
         I64.to_string (List.length (level_climbs lv)), " walls, ", I64.to_string (List.length (level_boxes lv)), " crates, ",
         I64.to_string (List.length (level_gates lv)), " gates, ", I64.to_string (List.length (level_sparks lv)), " sparks, ",
-        I64.to_string (List.length (level_posts lv)), " checkpoints, ", I64.to_string (List.length (level_route lv)), " route steps" ]
+        I64.to_string (List.length (level_posts lv)), " checkpoints, ", I64.to_string (List.length (level_route lv)), " route steps, ",
+        I64.to_string (List.length (level_planets lv)), " planets, ", I64.to_string (List.length (level_enemies lv)), " enemies, ",
+        I64.to_string (List.length (level_cannons lv)), " cannons, ", I64.to_string (List.length (level_props lv)), " props" ]
 
 def import_level (path : String) : IO I64 := do {
     let got <- read_text path;

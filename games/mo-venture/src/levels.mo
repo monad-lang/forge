@@ -273,7 +273,7 @@ def lunar_world : Planet := planet (vec3 0.0 0.0 0.0) 4.5 26.0 14.0
 def lunar_start_dir : Vec3 := vec3 0.0 0.94 (0.0 - 0.34)
 
 def lunar_spark_dirs : List Vec3 :=
-    [ vec3 0.0 0.94 (0.0 - 0.34), vec3 0.0 0.5 (0.0 - 0.866), vec3 0.0 0.0 (0.0 - 1.0),
+    [ vec3 0.0 0.88 (0.0 - 0.48), vec3 0.0 0.5 (0.0 - 0.866), vec3 0.0 0.0 (0.0 - 1.0),
       vec3 0.0 (0.0 - 0.5) (0.0 - 0.866), vec3 0.0 (0.0 - 0.94) (0.0 - 0.34) ]
 
 def lunar_post_dirs : List Vec3 :=
@@ -286,9 +286,8 @@ def lunar_posts : List Vec3 :=
     List.map (fn (d : Vec3) => surf_of lunar_world 0.0 d) lunar_post_dirs
 
 def lunar_enemies : List EnemySpec :=
-    [ enemy_spec (surf_of lunar_world 0.0 lunar_start_dir) (vec3 0.0 0.0 1.0) 1.5 1.2 5.0 0,
-      enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 0.0 (0.0 - 1.0))) (vec3 0.0 (0.0 - 1.0) 0.0) 1.8 1.4 5.0 0,
-      enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 (0.0 - 0.94) (0.0 - 0.34))) (vec3 0.0 0.0 1.0) 1.5 1.2 5.0 0 ]
+    [ enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 0.0 (0.0 - 1.0))) (vec3 0.0 (0.0 - 1.0) 0.0) 1.8 1.4 5.0 0,
+      enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 (0.0 - 0.8) (0.0 - 0.6))) (vec3 0.0 0.0 1.0) 1.5 1.2 5.0 0 ]
 
 def lunar_props : List PropSpec :=
     [ prop (surf_of lunar_world 0.5 (vec3 0.5 0.8 (0.0 - 0.3))) (vec3 0.4 0.4 0.4) 0,

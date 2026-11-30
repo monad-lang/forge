@@ -5,6 +5,7 @@ use lib::{
     GravitySource, GravitySources, gravity_planet, gravity_uniform, default_uniform,
     gravity_source_accel, gravity_sources_accel, gravity_at_sources, sources_of, sources_len,
     world_sources, world_set_sources, world_clear_sources, gravity_at, gravity_up_at, gravity_provider,
+    sources_same,
     escape_speed, escapes
 }
 use forge_core::ecs {World, empty_world}
@@ -110,3 +111,39 @@ def test_a_launch_above_escape_speed_leaves_the_field : Bool :=
 #[test]
 def test_a_launch_below_escape_speed_falls_back : Bool :=
     launch_radius (0.9 * escape_speed 10.0 10.0) < 200.0
+
+// ── The world resource: replace it, as a level change does ──────────
+
+#[test]
+def test_set_sources_on_a_fresh_world : Bool :=
+    let w : World := world_set_sources empty_world (sources_of [planet]) in
+    sources_len (world_sources w) == 1
+
+#[test]
+def test_clear_then_set_sources_on_a_fresh_world : Bool :=
+    let w0 : World := world_set_sources empty_world (sources_of [default_uniform 25.0]) in
+    let w1 : World := world_clear_sources w0 in
+    let w2 : World := world_set_sources w1 (sources_of [planet]) in
+    sources_len (world_sources w2) == 1
+
+#[test]
+def test_set_sources_twice_replaces_it : Bool :=
+    let w0 : World := world_set_sources empty_world (sources_of [default_uniform 25.0]) in
+    let w1 : World := world_set_sources w0 (sources_of [planet]) in
+    let ss : GravitySources := world_sources w1 in
+    sources_len ss == 1
+
+// ── Same-field comparison (the game skips a re-install when equal) ──
+
+#[test]
+def test_sources_same_compares_field_data : Bool :=
+    let x : GravitySource := planet in
+    let y : GravitySource := default_uniform 25.0 in
+    sources_same (sources_of [x, y]) (sources_of [x, y])
+        && Bool.not (sources_same (sources_of [x, y]) (sources_of [y]))
+
+#[test]
+def test_sources_same_sees_a_changed_planet : Bool :=
+    Bool.not
+        (sources_same (sources_of [planet])
+            (sources_of [gravity_planet v3_zero 10.0 11.0 200.0]))

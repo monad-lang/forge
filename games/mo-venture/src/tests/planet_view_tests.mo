@@ -4,8 +4,10 @@
 
 use lib::{
     Planet, mo_venture_levels, skyway, lunar, orbit, level_camera, level_planets,
-    level_start, level_up_at, planet_centre, planet_radius, sun_for
+    level_start, level_up_at, planet_centre, planet_radius, sun_for, select_level,
+    find_mo, mo_position, sample_gravity, gravity_step
 }
+use forge_gravity {world_clear_sources}
 use forge_app {
     App, Orbit, app_frame_dt, frame_world, app_initial_world, world_set_input, world_orbit_opt,
     orbit_up, orbit_eye, orbit_fovy, orbit_new_up, orbit_max_pitch,
@@ -98,4 +100,42 @@ def test_the_max_zoom_camera_stays_outside_the_small_planet : Bool :=
             let target : Vec3 := v3_add start (v3_scale up 1.0) in
             let o := orbit_new_up target up 0.0 orbit_max_pitch 18.0 0.9 in
             v3_distance (orbit_eye o) (planet_centre small) > planet_radius small + 0.5
+    }
+
+/// Starting a planetoid from the start screen (the campaign level is selected
+/// before the first frame) must install that level's gravity field; otherwise
+/// the player is pulled along world `-y` and falls off the sphere.
+#[test]
+def test_starting_a_planetoid_installs_its_gravity : Bool :=
+    let a : App := mo_venture_levels [skyway, lunar] in
+    let w0 : World := app_initial_world a in
+    let w1 : World := planet_frames a (select_level w0 1) 3 in
+    match find_mo w1 {
+        Option.none => false,
+        Option.some e =>
+            let p : Vec3 := mo_position w1 e in
+            let want : Vec3 := level_up_at lunar (level_start lunar) in
+            match sample_gravity w1 p {
+                Pair.pair dir m =>
+                    m > 10.0 && v3_dot (v3_scale dir (0.0 - 1.0)) want > 0.9
+            }
+    }
+
+/// The cached field can be missing; the level data is the truth, so the
+/// gravity system re-installs it before physics or the player samples it.
+#[test]
+def test_gravity_step_restores_a_lost_field : Bool :=
+    let a : App := mo_venture_levels [skyway, lunar] in
+    let w0 : World := select_level (app_initial_world a) 1 in
+    let w1 : World := world_clear_sources w0 in
+    let w2 : World := gravity_step w1 in
+    match find_mo w2 {
+        Option.none => false,
+        Option.some e =>
+            let p : Vec3 := mo_position w2 e in
+            let want : Vec3 := level_up_at lunar (level_start lunar) in
+            match sample_gravity w2 p {
+                Pair.pair dir m =>
+                    m > 10.0 && v3_dot (v3_scale dir (0.0 - 1.0)) want > 0.9
+            }
     }

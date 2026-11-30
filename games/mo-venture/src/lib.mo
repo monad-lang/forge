@@ -92,7 +92,7 @@ pub use lib::controls {keys_intent, autopilot_pressed}
 
 pub use lib::game {
     Campaign, campaign_name, world_campaign_opt, campaign_index, campaign_count, campaign_hero, world_hero, world_level,
-    world_level_index, campaign_step, banner_step, mo_rig, level_camera, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, animate_level, spin_step,
+    world_level_index, campaign_step, select_level, banner_step, mo_rig, level_camera, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, gravity_step, animate_level, spin_step,
     control_step, companion_now,
     mo_venture_levels, mo_venture_on, mo_venture, mo_venture_levels_autopilot, mo_venture_autopilot
 }

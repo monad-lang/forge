@@ -87,6 +87,41 @@ pub def gravity_at_sources (ss : List GravitySource) (p : Vec3) : Pair Vec3 F64 
     then Pair.pair v3_zero 0.0
     else Pair.pair (v3_scale a (1.0 / m)) m
 
+def v3_same (a : Vec3) (b : Vec3) : Bool := a.x == b.x && a.y == b.y && a.z == b.z
+
+/// Do two sources hold the same field data? Exact: a level installs the same
+/// values every time, so a re-install can be skipped when they compare equal.
+pub def gravity_source_same (a : GravitySource) (b : GravitySource) : Bool :=
+    match a {
+        GravitySource.uniform_source da ma =>
+            match b {
+                GravitySource.uniform_source db mb => v3_same da db && ma == mb,
+                GravitySource.planet_source _ _ _ _ => false
+            },
+        GravitySource.planet_source ca ra ga fa =>
+            match b {
+                GravitySource.planet_source cb rb gb fb =>
+                    v3_same ca cb && ra == rb && ga == gb && fa == fb,
+                GravitySource.uniform_source _ _ => false
+            }
+    }
+
+#[terminating]
+def sources_same_go (as : List GravitySource) (bs : List GravitySource) : Bool :=
+    match as {
+        List.empty =>
+            match bs { List.empty => true, List.cons _ _ => false },
+        List.cons a rest =>
+            match bs {
+                List.empty => false,
+                List.cons b restb => gravity_source_same a b && sources_same_go rest restb
+            }
+    }
+
+/// Are two installed field lists the same, element for element?
+pub def sources_same (a : GravitySources) (b : GravitySources) : Bool :=
+    sources_same_go a.sources b.sources
+
 /// Escape speed from a planet's surface, `sqrt(2 g R)`.
 pub def escape_speed (surface_g : F64) (radius : F64) : F64 :=
     f64_sqrt (2.0 * surface_g * radius)
