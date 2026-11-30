@@ -110,11 +110,12 @@ The rules that fall out of that split, and are worth keeping:
 
 ## Keep the monad pin current
 
-`mote.toml` tracks monad's `main` (and now atproto-monad's `main`, which
-tracks monad's); `mote.lock` pins the commits. Run `monad update` when
-starting work. If `git_commit` in `mote.lock` changes, check that commit out
-in `../monad`, re-run `monad test -w` and `monad script web-smoke`, and commit
-the lock.
+`mote.toml` tracks monad's `main`; the atproto motes are held by `rev` (their
+head may require a monad newer than this pin, so `monad update` must not drag
+them along — bump the rev deliberately and re-run the online tests).
+`mote.lock` pins the commits. Run `monad update` when starting work. If
+`git_commit` in `mote.lock` changes, check that commit out in `../monad`,
+re-run `monad test -w` and `monad script web-smoke`, and commit the lock.
 
 Nightlies lag `main`, and a compiler only accepts a lock at its own commit.
 When the pin is newer than the newest `monadup` nightly (e.g. it moved for a
@@ -135,11 +136,33 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
-`abs`. The current pin `60f2c6c3` (Canopy, the `sdl3` binding and the MLIR
-kernel work) has a matching nightly (`nightly-2026-11-29-60f2c6c3`), so the
-`MONAD_HOME` workaround is only for a pin newer than the newest nightly.
-`monadup update` installs the nightly; Canopy and `sdl3` themselves are git
-motes in `mote.toml`, not part of the unpacked toolchain.
+`abs`. The current pin `85b011a7` (the MLIR kernel write path:
+`memref.load`/`memref.store`, the counted `scf.for` walk, the kernel artifact
+cache, and the saxpy/matmul examples) has a matching nightly
+(`nightly-2026-11-30-85b011a7`), so the `MONAD_HOME` workaround is only for a
+pin newer than the newest nightly. `monadup update` installs the nightly;
+Canopy and `sdl3` themselves are git motes in `mote.toml`, not part of the
+unpacked toolchain.
+
+### The `#[kernel]` subset (85b011a7)
+
+`monad kernels <file-or-mote> -v` is the diagnostic; a kernel that is not
+ready still compiles as its ordinary body, and `__ref` bodies are the
+differential oracle. The limits that bite when writing one:
+
+- **Every explicit `I64` parameter is a call-site-literal dimension**
+  (`mono.mo`'s `dim_positions_of`). Runtime `I64` scalars are not expressible;
+  pass data through a `Buf` or use a non-`I64` scalar.
+- Buf shapes are flat and static; dimensions are literal at the call site and
+  every call site must agree.
+- The subset emits `I64`/`F32`/`F64` arithmetic, `I64` comparisons,
+  `memref.load/store` and counted `scf.for` walks — **no `U8`↔`I64` casts**
+  (so a `Buf U8` pixel cannot enter arithmetic) and no non-`I64` literals
+  (they emit as `i64` while tracked as `i8`). This is why the glyph blit
+  kernel is deferred (PLAN.md G37).
+- `mlir-opt`/`mlir-translate`/`llc` must be on `PATH` for a kernel to lower;
+  without them the ordinary body runs. They are not in the devshell yet (a
+  future kernel cut adds `pkgs.llvmPackages.mlir`).
 
 ## Monad idioms that save a failed compile
 
@@ -217,12 +240,22 @@ motes in `mote.toml`, not part of the unpacked toolchain.
   binary never links WebGL externs. Put logic in native modules and test
   it there; the web side gets only thin glue.
 - `motes/forge-studio-native` is the desktop display. Its `lib.mo` re-exports
-  only `model` and `view`; `shell.mo` is the one file that reaches SDL3 and
-  `canopy_desktop`, so `monad test` never links SDL. The shell owns a local
-  event loop because `canopy_desktop::run_widgets` cannot perform IO and does
-  not expose raw pointer/key events; keep that loop small and borrow Canopy's
-  `to_canopy`/`dispatch`/`frame_prims`/`paint_font`/`show` rather than
+  `model`, `view` and the SDL-free `studio_text`; `shell.mo` is the one file
+  that reaches SDL3 and `canopy_desktop`, so `monad test` never links SDL. The
+  shell owns a local event loop because `canopy_desktop::run_widgets` cannot
+  perform IO and does not expose raw pointer/key events; keep that loop small
+  and borrow Canopy's `to_canopy`/`dispatch`/`frame_prims`/`show` rather than
   reimplementing them.
+- **Text in the native Studio goes through `src/studio_text.mo`, never
+  `canopy_desktop::paint_font`.** `canopy_raster::mask_row` mirrors every glyph
+  row (PLAN.md G34), so the module builds masks from `canopy_text` outlines and
+  the public coverage helpers with the row reversed, owns the mask cache, and
+  is threaded through the loop (the font is parsed once). A fix upstream
+  collapses this to a delegation.
+- The native canvas is the window's **logical** size, 1:1 with the texture
+  `Window.create` allocates; a density-scaled canvas only uploads its top-left
+  region (G35). `Event.resized` is coalesced: the loop records the size and
+  recreates the window + canvas on the next quiet frame (G36).
 - Canopy and `sdl3` are git motes at the same monad pin as `web_wasm`.
   `sdl3`'s `[link]` supplies `-lSDL3`; `devenv.nix` provides SDL3's dev output
   for the link. A direct run needs
@@ -231,7 +264,9 @@ motes in `mote.toml`, not part of the unpacked toolchain.
 - The native shell carries `[affine] mode = "warn"` for the same reason
   `canopy_desktop` does (the window, canvas and element values are read many
   times per turn). The pure `model`/`view` modules must stay warning-free; do
-  not let a new affine warning there pass.
+  not let a new affine warning there pass. `studio_text` gives its immutable
+  structs identity `Copy` instances so its own warnings stay out of the shell's
+  noise.
 - `forge-gltf` reads and writes both `.gltf` and `.glb`. `glb.mo` is the
   container (direct `Buf` offsets: magic, version, length, JSON/BIN chunks);
   `gltf.mo` is the document (`gltf_read_buf`, `gltf_glb`, `gltf_to_glb`,

@@ -5,16 +5,16 @@
 // file is a shell effect), and it never exposes a raw pointer/key event (the
 // next cut's viewport needs coordinates to orbit and pick). So this is a small
 // local loop over the same public pieces: `shell.to_canopy` for translation,
-// `canopy::dispatch` for widget state, `shell.frame_prims` for themed paint_studio and
-// `shell.paint_font` for real glyphs. It is deliberately the only file that
-// reaches SDL3; `lib.mo` does not re-export it.
+// `canopy::dispatch` for widget state, `shell.frame_prims` for themed paint, and
+// `lib::studio_text` for glyphs (canopy_raster's own text path mirrors every mask). It is
+// deliberately the only file that reaches SDL3; `lib.mo` does not re-export it.
 
 use std::list {}
 use std::path {Path}
 use canopy {
     Element, Event, Frame, Primitive, Point, Point.origin, Rect, WidgetStates,
     layout_frame, Frame.prims,
-    Drawn, Drawn.key, Drawn.bounds, FontId, FontId.of_id
+    Drawn, Drawn.key, Drawn.bounds
 }
 use canopy::headless {Frame.elements, Frame.rects_of}
 use canopy::event {
@@ -27,7 +27,7 @@ use canopy_theme {Theme, Theme.bg}
 use canopy_text {metrics}
 use canopy_raster {Canvas, Canvas.new}
 use canopy_desktop {
-    frame_of, frame_prims, paint_font, show, area_of, pixels_of, to_canopy,
+    frame_of, frame_prims, show, area_of, to_canopy,
     clipboard_event, copy_to_clipboard, the_font,
     draw_once, Once, Once.make, Setup,
     Probe,
@@ -46,6 +46,9 @@ use lib::model {
     model_source, model_status, node_count_text
 }
 use lib::view {studio_theme, view}
+use lib::studio_text {
+    StudioTextRenderer, studio_text_renderer_make, studio_text_paint, studio_text_probe
+}
 
 // ── Result ───────────────────────────────────────────────────────────
 
@@ -144,18 +147,23 @@ def fold_msgs (m : StudioModel) (msgs : List StudioMsg) : IO StudioModel :=
 
 // ── Painting ──────────────────────────────────────────────────────────
 
-/// Lay out the view, apply the theme, draw with the bundled font, present.
+/// Lay out the view, apply the theme, draw with the corrected text renderer,
+/// present. Returns the renderer so its glyph-mask cache survives the frame.
 def paint_studio (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) : IO Unit := do {
+    (model : StudioModel) (widgets : WidgetStates) (r : StudioTextRenderer)
+    : IO StudioTextRenderer := do {
     let area : Rect := area_of w;
     let screen : Element StudioMsg := view model;
     let f : Frame StudioMsg := layout_frame m screen area;
     let prims : List Primitive :=
         frame_prims (frame_of m screen area) (Frame.prims f) widgets t;
-    paint_font c prims (Theme.bg t) (FontId.of_id 0i64) (the_font unit);
+    let r2 <- studio_text_paint r c (Theme.bg t) prims;
     let _ <- show w c;
-    IO.pure unit
+    IO.pure r2
 }
+
+/// The "no pending resize" size; a real request is clamped above zero.
+def no_resize : Pair I64 I64 := Pair.pair 0i64 0i64
 
 // ── Event routing ─────────────────────────────────────────────────────
 
@@ -204,8 +212,9 @@ def finish (w : Window) (frames : I64) (why : String) : IO (Result String Studio
 
 #[terminating]
 def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (focused : I64) (pointer : Point)
-    (frames : I64) (started : I64) (quit_after_ms : I64)
+    (model : StudioModel) (widgets : WidgetStates) (r : StudioTextRenderer)
+    (focused : I64) (pointer : Point)
+    (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
     : IO (Result String StudioOutcome) := do {
     if studio_time_is_up quit_after_ms started
     then finish w frames "quit_after_ms"
@@ -213,16 +222,45 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
         let ev <- wait 16i64;
         match ev {
             Option.none =>
-                loop w c m t model widgets focused pointer frames started quit_after_ms,
+                match pending {
+                    Pair.pair nw nh =>
+                        if Bool.and (I64.beq nw 0i64) (I64.beq nh 0i64)
+                        then loop w c m t model widgets r focused pointer
+                            frames started quit_after_ms no_resize
+                        else do {
+                            let cw : I64 := if I64.lt nw 320i64 then 320i64 else nw;
+                            let ch : I64 := if I64.lt nh 240i64 then 240i64 else nh;
+                            Window.close w;
+                            let opened <- Window.create "Forge Studio" cw ch;
+                            match opened {
+                                Result.err e => do {
+                                    close unit;
+                                    IO.pure (Result.err (String.concat
+                                        "SDL_CreateWindow failed: " (SdlError.message e)))
+                                },
+                                Result.ok w2 => do {
+                                    let c2 <- Canvas.new cw ch;
+                                    let r2 <- paint_studio w2 c2 m t model widgets r;
+                                    loop w2 c2 m t model widgets r2 focused pointer
+                                        frames started quit_after_ms no_resize
+                                }
+                            }
+                        }
+                },
             Option.some sev =>
                 match to_canopy w sev {
                     Option.none =>
-                        loop w c m t model widgets focused pointer frames started quit_after_ms,
+                        loop w c m t model widgets r focused pointer
+                            frames started quit_after_ms pending,
                     Option.some cev =>
                         match cev {
                             Event.close_requested => finish w frames "close_requested",
-                            _ => handle_ev w c m t model widgets focused pointer
-                                frames started quit_after_ms cev
+                            Event.resized sz _ =>
+                                loop w c m t model widgets r focused pointer
+                                    frames started quit_after_ms
+                                    (Pair.pair (F64.to_i64 sz.width) (F64.to_i64 sz.height)),
+                            _ => handle_ev w c m t model widgets r focused pointer
+                                frames started quit_after_ms pending cev
                         }
                 }
         }
@@ -243,9 +281,10 @@ def route_dispatch (es : List (Element StudioMsg)) (rs : List Rect)
 
 #[terminating]
 def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (focused : I64) (pointer : Point)
-    (frames : I64) (started : I64) (quit_after_ms : I64) (ev : Event)
-    : IO (Result String StudioOutcome) := do {
+    (model : StudioModel) (widgets : WidgetStates) (r : StudioTextRenderer)
+    (focused : I64) (pointer : Point)
+    (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
+    (ev : Event) : IO (Result String StudioOutcome) := do {
     let f : Frame StudioMsg := layout_frame m (view model) (area_of w);
     let chord <- chord_for ev (Frame.elements f) focused;
     let routed_ev : Event :=
@@ -260,9 +299,9 @@ def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     let widgets2 : WidgetStates := Routed.widgets routed;
     let model2 <- fold_msgs model (Routed.messages routed);
     let pointer2 : Point := pointer_after pointer routed_ev;
-    paint_studio w c m t model2 widgets2;
-    loop w c m t model2 widgets2 focused2 pointer2 (I64.add frames 1i64) started
-        quit_after_ms
+    let r2 <- paint_studio w c m t model2 widgets2 r;
+    loop w c m t model2 widgets2 r2 focused2 pointer2 (I64.add frames 1i64) started
+        quit_after_ms pending
 }
 
 // ── Opening the window ────────────────────────────────────────────────
@@ -271,14 +310,18 @@ def open_canvas (w : Window) (initial : StudioModel) (quit_after_ms : I64)
     : IO (Result String StudioOutcome) := do {
     let m : TextMetrics := metrics unit;
     let t : Theme := studio_theme unit;
-    let pw : I64 := pixels_of (Window.width w) w;
-    let ph : I64 := pixels_of (Window.height w) w;
-    let c <- Canvas.new pw ph;
+    // Logical size, matching the window texture `Window.create` allocates. A
+    // density-scaled canvas has a larger row pitch than the texture, so only
+    // its top-left logical region reaches the texture and the extra pixels are
+    // wasted; true HiDPI needs an sdl3 high-density window and a texture at
+    // pixel size.
+    let c <- Canvas.new (Window.width w) (Window.height w);
     let widgets : WidgetStates := WidgetStates.empty;
     let focused : I64 := 0i64 - 1i64;
-    paint_studio w c m t initial widgets;
+    let r : StudioTextRenderer := studio_text_renderer_make (Shared.of (the_font unit));
+    let r2 <- paint_studio w c m t initial widgets r;
     let started : I64 := ticks unit;
-    loop w c m t initial widgets focused Point.origin 1i64 started quit_after_ms
+    loop w c m t initial widgets r2 focused Point.origin 1i64 started quit_after_ms no_resize
 }
 
 def open_window (initial : StudioModel) (quit_after_ms : I64)
@@ -415,32 +458,40 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
     if Bool.not (String.beq status "ready")
     then fail_smoke (String.concat "the initial document did not load: " status)
     else do {
-        let screen : Element StudioMsg := view initial;
-        let area : Rect := { x := 0.0, y := 0.0,
-            width := I64.to_f64 studio_width, height := I64.to_f64 studio_height };
-        let f : Frame StudioMsg := layout_frame m screen area;
-        let ds : List Drawn := Frame.prims f;
-        let found : Found :=
-            find_three ds "node-0#button" "inspector#card" "statusbar#card"
-                (Found.found Option.none Option.none Option.none);
-        match found {
-            Found.found rowOpt inspOpt statusOpt =>
-                match rowOpt {
-                    Option.none => fail_smoke "the tree row key node-0#button was not laid out",
-                    Option.some row0 =>
-                        let row : Rect := row0 in
-                        match inspOpt {
-                            Option.none => fail_smoke "the inspector card key was not laid out",
-                            Option.some insp0 =>
-                                let insp : Rect := insp0 in
-                                match statusOpt {
-                                    Option.none => fail_smoke "the status bar key was not laid out",
-                                    Option.some status0 =>
-                                        let status_rect : Rect := status0 in
-                                        smoke_probe m t initial row insp status_rect
-                                }
-                        }
-                }
+        let upright <- studio_text_probe (Shared.of (the_font unit)) 48.0;
+        let _ <- IO.println (if upright
+            then "forge-studio: text orientation upright"
+            else "forge-studio: text orientation MIRRORED");
+        if Bool.not upright
+        then fail_smoke "the glyph mask is mirrored"
+        else do {
+            let screen : Element StudioMsg := view initial;
+            let area : Rect := { x := 0.0, y := 0.0,
+                width := I64.to_f64 studio_width, height := I64.to_f64 studio_height };
+            let f : Frame StudioMsg := layout_frame m screen area;
+            let ds : List Drawn := Frame.prims f;
+            let found : Found :=
+                find_three ds "node-0#button" "inspector#card" "statusbar#card"
+                    (Found.found Option.none Option.none Option.none);
+            match found {
+                Found.found rowOpt inspOpt statusOpt =>
+                    match rowOpt {
+                        Option.none => fail_smoke "the tree row key node-0#button was not laid out",
+                        Option.some row0 =>
+                            let row : Rect := row0 in
+                            match inspOpt {
+                                Option.none => fail_smoke "the inspector card key was not laid out",
+                                Option.some insp0 =>
+                                    let insp : Rect := insp0 in
+                                    match statusOpt {
+                                        Option.none => fail_smoke "the status bar key was not laid out",
+                                        Option.some status0 =>
+                                            let status_rect : Rect := status0 in
+                                            smoke_probe m t initial row insp status_rect
+                                    }
+                            }
+                    }
+            }
         }
     }
 }

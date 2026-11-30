@@ -48,7 +48,7 @@ in
   # The `.glb` open/convert path builds a `Buf U8` from a file
   # (`IO.read_file_buf`), and the web Studio builds one from a fetch
   # (`Buf.of_bytebuf`). Those constructors are the off-by-default `std/buf`
-  # feature; the active nightly (60f2c6c3) codegens them (verified with
+  # feature; the active nightly (85b011a7) codegens them (verified with
   # `MONAD_FEATURES=std/buf,elf/buf monad test motes/elf` in the monad
   # checkout). The pure forge-gltf library compiles without it.
   env.MONAD_FEATURES = "std/buf";

@@ -8,8 +8,12 @@ LLVM backend).
 
 M0/M1 chrome landed: the built-in sample (or a `.gltf`/`.glb` path on the command
 line / in the Path field), the hierarchy tree, the inspector, the plugin
-panel and manager, and the status bar. The centre pane is a placeholder for
-the 3D viewport, which is the next cut (see "The viewport/MLIR seam" below).
+panel and manager, and the status bar. Text is drawn through
+`src/studio_text.mo` with correctly oriented glyph masks (canopy_raster's own
+text path mirrors every row; PLAN.md G34), the canvas is logical-sized (G35),
+and the window reflows on resize by recreating it at the new size (G36). The
+centre pane is a placeholder for the 3D viewport, which is the next cut (see
+"The viewport/MLIR seam" below).
 
 The web display (`motes/forge-studio`) is unchanged and remains the M0/M1
 reference for the model's content.
@@ -20,12 +24,13 @@ reference for the model's content.
 |---|---|
 | `src/model.mo` | pure: `StudioModel`, `StudioMsg`, `StudioFx`, `update`, the tree/inspector/status strings. Native-tested without SDL. |
 | `src/view.mo` | pure: the Canopy `Element StudioMsg` tree. Tested with `canopy::headless::layout_frame`. |
-| `src/shell.mo` | IO: the SDL3 window, event routing/painting, file loading, and the offscreen pixel probe. The only file that reaches SDL3/`canopy_desktop`. |
+| `src/studio_text.mo` | SDL-free text: corrected glyph masks from `canopy_text` outlines + `canopy_raster`'s public coverage helpers, the mask cache, the primitive walk, the orientation probe. |
+| `src/shell.mo` | IO: the SDL3 window, event routing/painting, file loading, resize, and the offscreen pixel probe. The only file that reaches SDL3/`canopy_desktop`. |
 | `src/main.mo` | argv (`[path]`, `--quit-after <ms>`, `--smoke`) and the two run modes. |
-| `src/tests/` | model and view tests; `monad test` never links SDL. |
+| `src/tests/` | model, view and text tests; `monad test` never links SDL. |
 
-`src/lib.mo` re-exports only `model` and `view`, so the native test binary
-never sees `#[extern "c"]`/SDL.
+`src/lib.mo` re-exports `model`, `view` and `studio_text` (all SDL-free), so the
+native test binary never sees `#[extern "c"]`/SDL.
 
 ## Why a local shell loop
 
@@ -34,13 +39,17 @@ perform IO (opening a file is an effect) and it does not expose raw pointer/key
 events (the viewport cut needs coordinates). `shell.mo` therefore reuses the
 public pieces — `shell.to_canopy` (SDL → Canopy event), `canopy::dispatch`
 (widget state/messages), `shell.frame_prims` (themed display list),
-`shell.paint_font` (real glyphs) and `shell.show` — in a loop of about 200
-lines. If Canopy gains a `Program.on_event`/effect seam, replace this loop and
-delete the duplicate.
+`shell.show` and our own `studio_text` painter — in a loop of about 250 lines.
+If Canopy gains a `Program.on_event`/effect seam, replace this loop and delete
+the duplicate.
 
 One deliberate difference from the stock loop: text is painted through
-`paint_font` with the bundled Nunito face, so the live window shows real glyphs
-rather than `canopy_raster`'s placeholder boxes.
+`studio_text`, not `paint_font`. `canopy_raster::mask_row` accumulates a row
+left-to-right and returns the accumulator without reversing it, so every
+canopy-rasterized glyph is mirrored inside its box; `studio_text` builds the
+mask with the row reversed, caches it per `(gid, px)`, and blends it with the
+same `Canvas.blend`/`coverage_frac` pair. The font is parsed once and threaded
+through the renderer, so a frame does not re-parse it.
 
 ## Whole-program name collisions
 
@@ -79,12 +88,16 @@ The next cut adds the centre pane:
    write) are written as `Buf`-parameterized functions with the scalar
    signatures the `#[kernel]` subset accepts.
 
-**Why no kernel yet.** Monad's MLIR backend lowers scalar `#[kernel]` defs
-only; the memref write path (`Buf` load/store and counted loops) is the next
-Phase 2 item in `plans/bootstrapping/mlir-codegen.md` and is not landed at
-this pin (`motes/kernel_example` says so). Marking the rasterizer `#[kernel]`
-before that would not compile. When it lands, the hot loop is already shaped
-for it; the differential gate is the ordinary Monad body as `__ref`.
+**Why no kernel yet.** The MLIR backend at the `85b011a7` pin now lowers the
+memref write path (a writable `#[kernel]` returns `IO Unit`, `Buf` load/store,
+and one counted `scf.for` walk), and `motes/kernel_example` runs saxpy and
+matmul through it. A glyph blit is still not expressible: every explicit `I64`
+parameter is a call-site-literal dimension, and the emitter has no
+`U8`↔`I64` casts, so byte pixels in the `Buf U8` canvas cannot enter
+arithmetic (PLAN.md G37). The intended first kernel remains the per-frame
+coverage blend (or, later, the viewport rasterizer); both need that subset
+extension. `mlir-opt`/`mlir-translate`/`llc` also need to be on `PATH` (add
+`pkgs.llvmPackages.mlir` to `devenv.nix` then).
 
 No MLIR kernel is used in this cut. The native binary is compiled by Monad's
 LLVM backend (`monad build`); MLIR is the kernel/accelerator backend, not a
@@ -108,20 +121,25 @@ LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
 
 ## Verified
 
-- 25/25 native `model`/`view` tests (`monad test motes/forge-studio-native`,
-  with the G2 lock copy).
-- `monad script native-smoke`: four probes (`node-0#button`,
-  `inspector#card`, `statusbar#card`, a blank corner) all `ok`, `pixels OK`.
-- `--smoke` on `games/mo-venture/web/levels/1.gltf`: `source=... status=ready
-  nodes=51`, then the same four probes pass.
-- `monad script web-smoke studio` and `web-smoke demo` pass at the same pin,
-  so the `RenderColor`/`NodeTransform` renames and the `OakProgram`/
-  `OakCommand` migration did not disturb the browser builds.
+- 33/33 native tests (`monad test motes/forge-studio-native`, with the G2
+  lock copy): 20 model, 6 text (`src/tests/text_tests.mo`) and 7 view.
+- The text tests pin the mask orientation (`F` at 48 px: a fully covered pixel
+  whose mirror is empty), the coverage agreement with `pixel_coverage`, the
+  `(gid, px)` cache, a clip on/off painter, and the one-mask-per-glyph cache
+  through the primitive walk.
+- `monad script native-smoke`: `forge-studio: text orientation upright`, then
+  the four probes (`node-0#button`, `inspector#card`, `statusbar#card`, a blank
+  corner) all `ok`, `pixels OK`.
+- `--smoke` on the `gltf-convert` output of
+  `games/mo-venture/web/levels/1.gltf` (`/tmp/2.glb`): `status=ready nodes=51`,
+  `text orientation upright`, the same four probes pass.
 
 ## Deferred
 
 - The 3D viewport, orbit/pan/zoom, and click-picking (`FramePlan` → the
-  native software executor).
+  native software executor), and the first `#[kernel]` (blocked by G37).
+- True HiDPI (the `sdl3` window flag + a texture at pixel size, G35); text
+  truncation/clipping for over-long names; the `text_input` theme ink (G38).
 - URL loading (the native build reads a path; the web build keeps `Fetch`).
 - Textures, skins, animations, morph targets and external `.bin` — the
   importer's existing limits, unchanged.

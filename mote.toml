@@ -288,29 +288,32 @@ git = "https://github.com/monad-lang/monad.git"
 branch = "main"
 subdir = "motes/log"
 
-# AT Protocol OAuth. The upstream workspace tracks monad's main; its lock is
-# bumped in lockstep with this one so a single monad revision reaches both.
+# AT Protocol OAuth. Upstream tracks monad's main, but its head may require a
+# monad revision newer than this repo's pin, so these are held at the commit
+# recorded in `mote.lock` (`rev`, not `branch`): `monad update` must move the
+# monad git motes without dragging atproto along. Bump the rev deliberately,
+# then re-run `monad test motes/forge-online`.
 [workspace.dependencies.atproto_common]
 git = "https://github.com/monad-lang/atproto-monad.git"
-branch = "main"
+rev = "fa2ce58a10f908ec9b71cf7cfc5c97dacd1ebe38"
 subdir = "motes/atproto_common"
 
 [workspace.dependencies.atproto_identity]
 git = "https://github.com/monad-lang/atproto-monad.git"
-branch = "main"
+rev = "fa2ce58a10f908ec9b71cf7cfc5c97dacd1ebe38"
 subdir = "motes/atproto_identity"
 
 [workspace.dependencies.atproto_oauth]
 git = "https://github.com/monad-lang/atproto-monad.git"
-branch = "main"
+rev = "fa2ce58a10f908ec9b71cf7cfc5c97dacd1ebe38"
 subdir = "motes/atproto_oauth"
 
 [workspace.dependencies.atproto_repo]
 git = "https://github.com/monad-lang/atproto-monad.git"
-branch = "main"
+rev = "fa2ce58a10f908ec9b71cf7cfc5c97dacd1ebe38"
 subdir = "motes/atproto_repo"
 
 [workspace.dependencies.atproto_web]
 git = "https://github.com/monad-lang/atproto-monad.git"
-branch = "main"
+rev = "fa2ce58a10f908ec9b71cf7cfc5c97dacd1ebe38"
 subdir = "motes/atproto_web"
