@@ -133,6 +133,9 @@ LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
 - `--smoke` on the `gltf-convert` output of
   `games/mo-venture/web/levels/1.gltf` (`/tmp/2.glb`): `status=ready nodes=51`,
   `text orientation upright`, the same four probes pass.
+- `monad script web-smoke studio` passes at the same pin (`webgl2`, `webgl1`,
+  and the no-context mode), so the monad pin move did not disturb the web
+  build.
 
 ## Deferred
 
