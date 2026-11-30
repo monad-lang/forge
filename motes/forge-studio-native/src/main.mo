@@ -1,6 +1,6 @@
 // Forge Studio, native: the binary's argument line and the two run modes.
 //
-//   forge-studio [path/to/scene.gltf]   open the sample or a glTF file
+//   forge-studio [scene.gltf|scene.glb]  open the sample or a glTF/GLB file
 //   forge-studio --quit-after 2000      close after a budget (CI/users)
 //   forge-studio --smoke               the offscreen pixel gate, then exit
 //

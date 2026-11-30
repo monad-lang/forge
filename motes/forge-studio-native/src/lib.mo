@@ -7,6 +7,7 @@
 pub use lib::model {
     StudioModel, StudioMsg, StudioFx,
     model_initial, model_sample, model_loaded, model_failed_load, update,
+    glb_output_path, model_exported, model_export_failed,
     model_status, model_source, model_path, model_doc, model_registry,
     model_selected, model_plugins_open, model_error, model_notice,
     spaces, join_words, fmt3, mesh_label, material_label,

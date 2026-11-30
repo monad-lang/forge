@@ -45,6 +45,14 @@ in
   # `TargetPlan.web_cc`). wasm-ld comes from `lld` on PATH.
   env.MONAD_WEB_CC = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
 
+  # The `.glb` open/convert path builds a `Buf U8` from a file
+  # (`IO.read_file_buf`), and the web Studio builds one from a fetch
+  # (`Buf.of_bytebuf`). Those constructors are the off-by-default `std/buf`
+  # feature; the active nightly (60f2c6c3) codegens them (verified with
+  # `MONAD_FEATURES=std/buf,elf/buf monad test motes/elf` in the monad
+  # checkout). The pure forge-gltf library compiles without it.
+  env.MONAD_FEATURES = "std/buf";
+
   # https://devenv.sh/basics/
   enterShell = "";
 

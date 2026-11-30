@@ -21,7 +21,8 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 | serve the demo / the game | `monad script web-serve [mo-venture\|studio]` (port 8080) | |
 | wasm build only | `monad script web-build [demo\|mo-venture\|studio]` | ~2 min |
 | native build + offscreen pixel gate | `monad script native-smoke` (`NO_BUILD=1` to reuse the last build) | ~3 min |
-| run the desktop Studio | build, then `./target/native/forge-studio [scene.gltf]` (see README) | |
+| run the desktop Studio | build, then `./target/native/forge-studio [scene.gltf\|.glb]` (see README) | |
+| convert `.gltf`/`.glb` to `.glb` | `monad script gltf-convert -- <in> [out.glb]` | seconds after the build |
 | page + auth broker | `monad script serve-online [mo-venture]` | |
 | re-render the audio assets | `monad script render-audio` (`-- --check` to verify) | ~2 min |
 | print a pinned commit | `monad script lock-rev [mote]` | seconds |
@@ -156,6 +157,10 @@ motes in `mote.toml`, not part of the unpacked toolchain.
     rebinding it: `let x : T := x0`.
   - `List` is not `Copy`: write helpers that make one pass over it, or
     `Clone.clone (Shared.of xs)` for a repeated read.
+  - `Clone.clone` takes the `Shared` itself: `Clone.clone s`. Passing
+    `Shared.get s` (a view) is accepted by the checker but can spin forever
+    (G33) -- e.g. `Clone.clone (Shared.get sb)` hung on a 912-byte list while
+    `Clone.clone sb` returned immediately.
 - `==` and `+` work for `String`/`I64` in expression position; prefer them in
   new code, but the prelude's `I64.beq`/`String.beq`/`I64.add` are what most of
   this repo (and so the scripts) already uses, so either is fine in a match
@@ -164,6 +169,11 @@ motes in `mote.toml`, not part of the unpacked toolchain.
 - `List.get idx list` takes the index first.
 - A `match` needs its scrutinee in parentheses (`match (x) {`) on the
   right-hand side of a `let` / `:=`.
+- **End a match arm with a comma when its body is a function application and
+  another arm follows.** Without it the application swallows the next arm's
+  pattern and the parser reports `expected '('` at the enclosing `match`
+  (reproduced minimally with `Option.none => String.to_list s,`; the trailing
+  comma is load-bearing, not style).
 - A `def` body that is a `let` chain uses `in`; a `do { }` block uses `;`.
   Mixing them is the commonest parse failure.
 - No field access on a call result (`(f x).field` is "unknown variable
@@ -191,7 +201,11 @@ motes in `mote.toml`, not part of the unpacked toolchain.
   or `Outcome` can resolve to `canopy_desktop`'s same-named def, so the native
   shell binds `dispatch` through a typed `route_dispatch` wrapper and names its
   entry points `run_studio` / `StudioOutcome`. When adding a type or a
-  top-level def that Canopy also names, give it a Forge-specific name.
+  top-level def that Canopy also names, give it a Forge-specific name. A
+  *dependency* can collide the same way: depending on `parsec` pulls its
+  `Bytes` struct in alongside `canopy_text::bytes::Bytes`, and the native build
+  fails to elaborate both (G32). Prefer a small direct reader over adding a
+  git mote that names a type Canopy does.
 - `StateT` over `ResultT` miscompiles `pure` (G1). Use `FallibleWorld`.
 - A system is `WorldM Id Unit` (pure). World resources (`Time`, `Input`)
   are singleton entities read with `world_time` / `world_input`.
@@ -218,6 +232,13 @@ motes in `mote.toml`, not part of the unpacked toolchain.
   `canopy_desktop` does (the window, canvas and element values are read many
   times per turn). The pure `model`/`view` modules must stay warning-free; do
   not let a new affine warning there pass.
+- `forge-gltf` reads and writes both `.gltf` and `.glb`. `glb.mo` is the
+  container (direct `Buf` offsets: magic, version, length, JSON/BIN chunks);
+  `gltf.mo` is the document (`gltf_read_buf`, `gltf_glb`, `gltf_to_glb`,
+  `world_to_glb`). Never decode the BIN chunk through `String` (lossy for
+  invalid UTF-8) -- slice the `Buf` by offset. The pure library and its tests
+  need no `std/buf`; the callers that build a `Buf` (`IO.read_file_buf`,
+  `Buf.of_bytebuf`) do, and `devenv.nix` sets `MONAD_FEATURES=std/buf`.
 - Backend-neutral rendering decisions go in `forge-render`
   (`frame_plan`). `forge-webgl` only executes a `FramePlan`.
 - A game lives in `games/<name>`: game logic in native modules with tests,

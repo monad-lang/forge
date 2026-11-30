@@ -72,6 +72,18 @@ path = "scripts/native-smoke.mo"
 [script-dependencies.native-smoke.forge_scripts]
 path = "scripts"
 
+# Convert a `.gltf`/`.glb` document to `.glb` with forge-gltf's document bridge.
+# The script's own build needs `MONAD_FEATURES=std/buf` (the devshell sets it).
+[[script]]
+name = "gltf-convert"
+path = "scripts/gltf-convert.mo"
+
+[script-dependencies.gltf-convert.forge_scripts]
+path = "scripts"
+
+[script-dependencies.gltf-convert.forge_gltf]
+path = "motes/forge-gltf"
+
 # ─── Workspace dependencies ─────────────────────────────────────────────
 
 [workspace.dependencies.forge_app]
@@ -217,6 +229,11 @@ subdir = "motes/canopy_desktop"
 git = "https://github.com/monad-lang/monad.git"
 branch = "main"
 subdir = "motes/sdl3"
+
+# NOTE: parsec is not a dependency. Its binary `Bytes` cursor was the first
+# `.glb` reader, but `parsec::input::Bytes` and `canopy_text::bytes::Bytes`
+# collide in the whole-program IR of the native Studio (which links Canopy), so
+# `forge-gltf` scans the `Buf` by offset instead (PLAN.md's gap table).
 
 # Pure JSON, used by the online contract (`motes/forge-online`) and by the
 # auth broker. Same monad repository and pin as the web motes.

@@ -11,9 +11,12 @@ use std::list {}
 use init::copy {Copy}
 use forge_core::ecs {entity_id}
 use forge_math {Vec3}
+use forge_gltf {world_to_glb}
+use forge_gltf::jv {Jv}
 use forge_studio_core::document {
     StudioDocument, StudioNode, StudioMesh, StudioMaterial,
-    studio_document_warnings, studio_document_meshes,
+    studio_document_warnings, studio_document_meshes, studio_document_world,
+    studio_document_assets,
     studio_document_materials, studio_node_count, studio_rows, studio_node_at,
     studio_node_index, studio_node_name, studio_node_parent, studio_node_depth,
     studio_node_translation, studio_node_scale, studio_node_mesh, studio_node_material,
@@ -60,6 +63,7 @@ pub type StudioMsg {
     path_typed (p : String),
     open_path,
     load_sample,
+    export_glb,
     select (i : I64),
     toggle_plugin (name : String) (on : Bool),
     toggle_plugins_menu
@@ -68,7 +72,8 @@ pub type StudioMsg {
 /// An effect the shell performs after `update`. The model is pure, so reading
 /// a file is an effect and not a step here.
 pub type StudioFx {
-    load_path (path : String)
+    load_path (path : String),
+    write_glb (path : String) (bytes : List U8)
 }
 
 // ── Construction ─────────────────────────────────────────────────────
@@ -124,6 +129,29 @@ pub def model_loaded (m : StudioModel) (path : String)
 pub def model_failed_load (m : StudioModel) (why : String) : StudioModel :=
     { m with status := "failed", error := why }
 
+/// Where an export writes. `foo.gltf` becomes `foo.glb`, a bare name gets
+/// `.glb`, the built-in sample gets `forge-studio-sample.glb`, and an opened
+/// `.glb` gets `.export.glb` so the Export button never overwrites the file
+/// being viewed (`Path.with_suffix` only appends, giving `foo.gltf.glb`).
+pub def glb_output_path (path : String) : String :=
+    let p : String := String.trim path in
+    let n : I64 := String.length p in
+    if String.is_empty p then "forge-studio-sample.glb"
+    else if String.ends_with p ".glb"
+    then String.concat (String.slice p 0i64 (I64.sub n 4i64)) ".export.glb"
+    else if String.ends_with p ".gltf"
+    then String.concat (String.slice p 0i64 (I64.sub n 5i64)) ".glb"
+    else String.concat p ".glb"
+
+/// Report a successful export in the notice line.
+pub def model_exported (m : StudioModel) (path : String) : StudioModel :=
+    { m with notice := String.concat "Exported " path, error := "" }
+
+/// Report a failed write in the error line.
+pub def model_export_failed (m : StudioModel) (path : String) (why : String) : StudioModel :=
+    { m with error := String.concat "cannot write "
+        (String.concat path (String.concat ": " why)) }
+
 // ── Update ───────────────────────────────────────────────────────────
 
 def settled (m : StudioModel) : Pair StudioModel (List StudioFx) :=
@@ -136,10 +164,21 @@ pub def update (m : StudioModel) (msg : StudioMsg) : Pair StudioModel (List Stud
         StudioMsg.open_path =>
             let path : String := String.trim m.path in
             if String.is_empty path
-            then settled { m with notice := "Type a .gltf path first." }
+            then settled { m with notice := "Type a .gltf or .glb path first." }
             else Pair.pair
                 { m with path := path, error := "", notice := "" }
                 (List.cons (StudioFx.load_path path) List.empty),
+        StudioMsg.export_glb =>
+            match m.doc {
+                Option.none => settled { m with notice := "No document to export." },
+                Option.some d0 =>
+                    let d : StudioDocument := d0 in
+                    let out : String := glb_output_path m.path in
+                    let bytes : List U8 :=
+                        world_to_glb (studio_document_world d) (studio_document_assets d) Jv.jnull in
+                    Pair.pair { m with notice := String.concat "Exporting " out }
+                        (List.cons (StudioFx.write_glb out bytes) List.empty)
+            },
         StudioMsg.load_sample => settled (model_sample m),
         StudioMsg.select i => settled (select_model m i),
         StudioMsg.toggle_plugin name on =>

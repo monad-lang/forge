@@ -7,14 +7,17 @@
 // float accessors plus 32-bit indices; POSITION carries the `min`/`max` the
 // spec requires.
 //
-// READING (`GltfIn`) parses the document and decodes its embedded buffers.
-// It understands what forge writes and what common tools (Blender, three.js)
-// write for static meshes: float vertex attributes, u8/u16/u32 indices or
-// none, TRS or matrix nodes, `pbrMetallicRoughness.baseColorFactor` and
-// `KHR_materials_unlit`. Skins, morph targets, animations, textures and
-// external `.bin` buffers are not read (an external buffer is an error).
+// READING (`GltfIn`) parses the document and decodes its embedded buffers:
+// `data:` URIs in a `.gltf`, the BIN chunk for a URI-less buffer 0 in a
+// `.glb` (`glb.mo`). It understands what forge writes and what common tools
+// (Blender, three.js) write for static meshes: float vertex attributes,
+// u8/u16/u32 indices or none, TRS or matrix nodes,
+// `pbrMetallicRoughness.baseColorFactor` and `KHR_materials_unlit`. Skins,
+// morph targets, animations, textures and external `.bin` buffers are not
+// read (an external buffer is an error).
 
 use std::derive {}
+use std::buf {Buf}
 use init::copy {Copy}
 use init::shared {Shared}
 use init::clone {Clone}
@@ -22,9 +25,11 @@ use forge_math {Vec3, vec3, vec4, Quat, quat, quat_identity, Mat4, mat4, mat4_tr
 use forge_render {MeshData, mesh_data, mesh_vertices, mesh_indices, mesh_vertex_count}
 use lib::jv {
     Jv, jv_num, jv_int, jv_str, jv_bool, jv_arr, jv_obj, jv_nums, jv_ints, kv, jv_get, jv_items,
-    jv_as_num, jv_num_or, jv_int_or, jv_str_or, jv_nums_of, jv_list_of, jv_write, jv_parse
+    jv_as_num, jv_num_or, jv_int_or, jv_str_or, jv_nums_of, jv_list_of, jv_write, jv_parse,
+    jv_put, jv_drop
 }
 use lib::bytes {f32_bytes, u32_bytes, take_f32, take_uint, Took, drop_bytes, data_uri, data_uri_bytes}
+use lib::glb {GlbChunks, glb_read, glb_write, glb_parts, glb_magic_of_buf, glb_buf_text}
 
 // ── Writing ─────────────────────────────────────────────────────────
 
@@ -237,14 +242,16 @@ def concat_rev_chunks (cs : List (List U8)) (acc : List U8) : List U8 :=
         List.cons c rest => concat_rev_chunks rest (onto (List.reverse c) acc)
     }
 
-/// The finished document: one scene with `roots`, `extras` on the scene
-/// (`Jv.jnull`: none), as compact JSON text.
-pub def gltf_text (g : GltfOut) (roots : List I64) (extras : Jv) : String :=
-    let sb : Shared (List U8) := Shared.of (concat_rev_chunks g.chunks List.empty) in
-    let n : I64 := List.length (Shared.get sb) in
+/// The builder's binary data, in order, without any base64 wrapping.
+pub def gltf_bin (g : GltfOut) : List U8 :=
+    concat_rev_chunks g.chunks List.empty
+
+/// The finished document's JSON, with `buffer` as the single `buffers` member
+/// (`none`: no binary data, so the member is omitted).
+def gltf_json (g : GltfOut) (roots : List I64) (extras : Jv) (buffer : Option Jv) : String :=
     let scene0 : List (Pair String Jv) := [kv "nodes" (jv_ints roots)] in
-    let scene : Jv := jv_obj (match extras { Jv.jnull => scene0, _ => List.append scene0 [kv "extras" extras] }) in
-    let doc : Jv := jv_obj
+    let scene : Jv := jv_obj (match (extras) { Jv.jnull => scene0, _ => List.append scene0 [kv "extras" extras] }) in
+    let base : List (Pair String Jv) :=
         [ kv "asset" (jv_obj [kv "version" (jv_str "2.0"), kv "generator" (jv_str "forge-gltf")]),
           kv "extensionsUsed" (jv_arr [jv_str "KHR_materials_unlit"]),
           kv "scene" (jv_int 0),
@@ -253,9 +260,35 @@ pub def gltf_text (g : GltfOut) (roots : List I64) (extras : Jv) : String :=
           kv "meshes" (jv_arr (List.reverse g.meshes)),
           kv "materials" (jv_arr (List.reverse g.materials)),
           kv "accessors" (jv_arr (List.reverse g.accessors)),
-          kv "bufferViews" (jv_arr (List.reverse g.views)),
-          kv "buffers" (jv_arr [jv_obj [kv "byteLength" (jv_int n), kv "uri" (jv_str (data_uri (Clone.clone sb)))]]) ] in
-    jv_write doc
+          kv "bufferViews" (jv_arr (List.reverse g.views)) ] in
+    let members : List (Pair String Jv) :=
+        match (buffer) {
+            Option.none => base,
+            Option.some b => List.append base [kv "buffers" (jv_arr [b])]
+        } in
+    jv_write (jv_obj members)
+
+/// The finished document: one scene with `roots`, `extras` on the scene
+/// (`Jv.jnull`: none), as compact JSON text with one base64 data-URI buffer.
+pub def gltf_text (g : GltfOut) (roots : List I64) (extras : Jv) : String :=
+    let sb : Shared (List U8) := Shared.of (gltf_bin g) in
+    let n : I64 := List.length (Shared.get sb) in
+    if n == 0i64
+    then gltf_json g roots extras Option.none
+    else gltf_json g roots extras
+        (Option.some (jv_obj
+            [kv "byteLength" (jv_int n), kv "uri" (jv_str (data_uri (Clone.clone sb)))]))
+
+/// The finished document as a Binary glTF file: the JSON chunk plus the raw
+/// vertex/index data as the BIN chunk (no base64).
+pub def gltf_glb (g : GltfOut) (roots : List I64) (extras : Jv) : List U8 :=
+    let sb : Shared (List U8) := Shared.of (gltf_bin g) in
+    let n : I64 := List.length (Shared.get sb) in
+    if n == 0i64
+    then glb_write (gltf_json g roots extras Option.none) Option.none
+    else glb_write
+        (gltf_json g roots extras (Option.some (jv_obj [kv "byteLength" (jv_int n)])))
+        (Option.some (Clone.clone sb))
 
 // ── Reading ─────────────────────────────────────────────────────────
 
@@ -271,30 +304,146 @@ pub instance Copy GltfIn {
 
 pub def gltf_doc (g : GltfIn) : Jv := g.doc
 
+/// The first `n` bytes of `xs` (clamped).
 #[terminating]
-def decode_buffers (bs : List Jv) (acc : List (List U8)) : Result String (List (List U8)) :=
+def take_n_go (xs : List U8) (n : I64) (acc : List U8) : List U8 :=
+    if I64.lt n 1i64
+    then List.reverse acc
+    else
+        match xs {
+            List.empty => List.reverse acc,
+            List.cons x rest => take_n_go rest (I64.sub n 1i64) (List.cons x acc)
+        }
+
+def take_n (xs : List U8) (n : I64) : List U8 :=
+    take_n_go xs n List.empty
+
+/// Resolve every buffer to bytes. A buffer with a `uri` is a `data:` URI; a
+/// URI-less buffer may only be index 0 and is the GLB BIN chunk. The chunk is
+/// then consumed, so the tail (`bin := none`) can only carry URI buffers.
+#[terminating]
+def decode_buffers (bs : List Jv) (bin : Option (List U8)) (i : I64)
+    (acc : List (List U8)) : Result String (List (List U8)) :=
     match bs {
-        List.empty => Result.ok (List.reverse acc),
+        List.empty =>
+            match bin {
+                Option.none => Result.ok (List.reverse acc),
+                Option.some _ => Result.err "the GLB BIN chunk is not used by buffer 0"
+            },
         List.cons b rest =>
-            match data_uri_bytes (jv_str_or b "uri" "") {
-                Result.err e => Result.err e,
-                Result.ok bytes => decode_buffers rest (List.cons bytes acc)
-            }
+            let uri : String := jv_str_or b "uri" "" in
+            if Bool.not (String.is_empty uri)
+            then
+                match data_uri_bytes uri {
+                    Result.err e => Result.err e,
+                    Result.ok bytes => decode_buffers rest bin (I64.add i 1i64) (List.cons bytes acc)
+                }
+            else if i == 0i64
+            then
+                match bin {
+                    Option.none => Result.err "buffer 0 has no uri and the file has no GLB BIN chunk",
+                    Option.some chunk =>
+                        let sc : Shared (List U8) := Shared.of chunk in
+                        let clen : I64 := List.length (Shared.get sc) in
+                        let declared : I64 := jv_int_or b "byteLength" (0 - 1) in
+                        if declared >= 0i64
+                        then if I64.gt declared clen
+                             then Result.err "buffer 0's byteLength runs past the GLB BIN chunk"
+                             else decode_buffers rest Option.none (I64.add i 1i64)
+                                 (List.cons (take_n (Shared.get sc) declared) acc)
+                        else decode_buffers rest Option.none (I64.add i 1i64)
+                            (List.cons (Clone.clone sc) acc),
+                }
+            else Result.err "only buffer 0 may use the GLB BIN chunk"
     }
+
+def gltf_version_ok (doc : Jv) : Bool :=
+    let version : String :=
+        match jv_get doc "asset" { Option.some a => jv_str_or a "version" "", Option.none => "" } in
+    String.starts_with "2." version
+
+/// A parsed JSON document plus its resolved buffers (from `data:` URIs and,
+/// when present, the GLB BIN chunk).
+def gltf_in_of_doc (doc : Jv) (bin : Option (List U8)) : Result String GltfIn :=
+    if Bool.not (gltf_version_ok doc)
+    then Result.err "not a glTF 2.0 document"
+    else
+        match decode_buffers (jv_list_of doc "buffers") bin 0i64 List.empty {
+            Result.err e => Result.err e,
+            Result.ok bufs => Result.ok { doc := doc, buffers := bufs : GltfIn }
+        }
 
 /// Parse a `.gltf` text: version 2.x, embedded buffers.
 pub def gltf_read (text : String) : Result String GltfIn :=
     match jv_parse text {
         Result.err e => Result.err (String.concat "not JSON: " e),
-        Result.ok doc0 =>
-            let doc : Jv := doc0 in
-            let version : String := match jv_get doc "asset" { Option.some a => jv_str_or a "version" "", Option.none => "" } in
-            if Bool.not (String.starts_with "2." version) then Result.err "not a glTF 2.0 document"
-            else
-                match decode_buffers (jv_list_of doc "buffers") List.empty {
-                    Result.err e => Result.err e,
-                    Result.ok bufs => Result.ok { doc := doc, buffers := bufs : GltfIn }
-                }
+        Result.ok doc => gltf_in_of_doc doc Option.none
+    }
+
+/// Parse a Binary glTF (`.glb`) file: the container's JSON chunk plus its BIN
+/// chunk as buffer 0.
+pub def gltf_read_glb (b : Shared (Buf U8)) : Result String GltfIn :=
+    match glb_read b {
+        Result.err e => Result.err e,
+        Result.ok chunks =>
+            match (glb_parts chunks) {
+                Pair.pair json bin =>
+                    match jv_parse json {
+                        Result.err e => Result.err (String.concat "not JSON: " e),
+                        Result.ok doc => gltf_in_of_doc doc bin
+                    }
+            }
+    }
+
+/// Parse either format from bytes: the GLB magic selects the container, and
+/// anything else is read as UTF-8 JSON text.
+pub def gltf_read_buf (b : Shared (Buf U8)) : Result String GltfIn :=
+    if glb_magic_of_buf b
+    then gltf_read_glb b
+    else gltf_read (glb_buf_text b)
+
+/// Convert a parsed document to a Binary glTF file.
+///
+/// Zero buffers make a JSON-only GLB. Exactly one buffer becomes the BIN chunk
+/// (its `uri` dropped and `byteLength` kept consistent). More than one is
+/// refused: merging them would rewrite every bufferView's buffer/offset.
+pub def gltf_doc_to_glb (g : GltfIn) : Result String (List U8) :=
+    let first0 : Option Jv := List.get 0i64 (jv_list_of g.doc "buffers") in
+    let sfirst : Shared (Option Jv) := Shared.of first0 in
+    match (g.buffers) {
+        List.empty => Result.ok (glb_write (jv_write g.doc) Option.none),
+        List.cons b0 rest =>
+            match (rest) {
+                List.cons _ _ =>
+                    Result.err "only single-buffer documents can be converted to GLB",
+                List.empty =>
+                    let sb : Shared (List U8) := Shared.of b0 in
+                    let len0 : I64 := List.length (Shared.get sb) in
+                    let declared : I64 :=
+                        match (Shared.get sfirst) {
+                            Option.none => 0i64 - 1i64,
+                            Option.some f => jv_int_or f "byteLength" (0i64 - 1i64),
+                        } in
+                    let n : I64 := if declared >= 0i64 then declared else len0 in
+                    if I64.gt n len0
+                    then Result.err "the buffer's byteLength runs past its data"
+                    else
+                        let bin : List U8 := take_n (Shared.get sb) n in
+                        let buffer : Jv :=
+                            match (Shared.get sfirst) {
+                                Option.none => jv_obj [kv "byteLength" (jv_int n)],
+                                Option.some f => jv_put (jv_drop f "uri") "byteLength" (jv_int n),
+                            } in
+                        let doc : Jv := jv_put g.doc "buffers" (jv_arr [buffer]) in
+                        Result.ok (glb_write (jv_write doc) (Option.some bin)),
+            }
+    }
+
+/// Parse `.gltf` JSON text and convert it to GLB bytes.
+pub def gltf_to_glb (text : String) : Result String (List U8) :=
+    match gltf_read text {
+        Result.err e => Result.err e,
+        Result.ok g => gltf_doc_to_glb g
     }
 
 def nth (xs : List Jv) (i : I64) : Option Jv := if i < 0 then Option.none else List.get i xs

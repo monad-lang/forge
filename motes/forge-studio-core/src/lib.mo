@@ -21,7 +21,9 @@ pub use lib::document {
     studio_entity_of_node, studio_extras_text, studio_summary, studio_warnings_text
 }
 
-pub use lib::importer {studio_document_of_gltf, studio_document_of_import}
+pub use lib::importer {
+    studio_document_of_gltf, studio_document_of_gltf_buf, studio_document_of_import
+}
 
 pub use lib::registry {
     StudioPanelSlot, StudioCapability, StudioPanelSpec, StudioToolSpec, StudioPlugin,

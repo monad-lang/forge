@@ -27,6 +27,11 @@ workspace = true
 [dependencies.forge_render]
 workspace = true
 
+# The importer entry point (G12) and the `.glb` reader/writer it and the
+# Export button name.
+[dependencies.forge_gltf]
+workspace = true
+
 [dependencies.forge_webgl]
 workspace = true
 

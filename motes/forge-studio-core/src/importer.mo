@@ -5,10 +5,12 @@
 // document totals, and keeps the importer's warnings.
 
 use std::derive {}
+use std::buf {Buf}
+use init::shared {Shared}
 use forge_math {Mat4Trs, mat4_to_trs}
 use forge_render {MeshData, mesh_vertex_count, mesh_triangle_count}
 use forge_gltf::gltf {
-    GltfIn, gltf_read, gltf_doc, gltf_nodes, gltf_mesh, gltf_scene_extras,
+    GltfIn, gltf_read, gltf_read_buf, gltf_doc, gltf_nodes, gltf_mesh, gltf_scene_extras,
     gltf_material_color, gltf_material_name, gltf_material_unlit, gltf_material_roughness
 }
 use forge_gltf::scene_in {
@@ -141,6 +143,15 @@ pub def studio_document_of_import (source : String) (g : GltfIn) : Result String
 pub def studio_document_of_gltf (source : String) (text : String)
     : Result String StudioDocument :=
     match gltf_read text {
+        Result.err e => Result.err e,
+        Result.ok g => studio_document_of_import source g
+    }
+
+/// Parse either `.gltf` (UTF-8 JSON) or `.glb` (binary container) bytes and
+/// import them. The magic decides; everything after the parse is shared.
+pub def studio_document_of_gltf_buf (source : String) (b : Shared (Buf U8))
+    : Result String StudioDocument :=
+    match gltf_read_buf b {
         Result.err e => Result.err e,
         Result.ok g => studio_document_of_import source g
     }

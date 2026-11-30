@@ -22,7 +22,10 @@ use forge_render {
     color_r, color_g, color_b, color_a, MeshData
 }
 use lib::jv {Jv}
-use lib::gltf {GltfOut, gltf_empty, Added, gltf_add_mesh, gltf_add_material, gltf_node, gltf_add_node, gltf_text}
+use lib::gltf {
+    GltfOut, gltf_empty, Added, gltf_add_mesh, gltf_add_material, gltf_node, gltf_add_node,
+    gltf_text, gltf_glb
+}
 
 /// What the walk has written so far: the builder, and the glTF index of
 /// every (mesh, material) pair and material id already written.
@@ -137,14 +140,28 @@ def write_all (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (es : 
 
 def transform_default : NodeTransform := transform_identity
 
-/// Every transformed entity of `world` as one glTF document, with `extras`
-/// on its scene (`Jv.jnull`: none).
-pub def world_to_gltf (world : World) (assets : Assets) (extras : Jv) : String :=
+/// Every transformed entity of `world` as a builder plus its scene's root
+/// indices. The `.gltf` and `.glb` serializers are the only difference after
+/// this walk.
+def world_gltf_out (world : World) (assets : Assets) : Pair GltfOut (List I64) :=
     let es : List Entity := query_entities world [transform_name] [] in
     match children_go world es { m := Map.empty : Kids } List.empty {
         Pair.pair kids roots =>
             let start : Acc := { g := gltf_empty, meshes := Map.empty, materials := Map.empty : Acc } in
             match write_all world assets kids start roots 0 List.empty {
-                Pair.pair acc root_ix => gltf_text acc.g root_ix extras
+                Pair.pair acc root_ix => Pair.pair acc.g root_ix
             }
+    }
+
+/// Every transformed entity of `world` as one glTF document, with `extras`
+/// on its scene (`Jv.jnull`: none).
+pub def world_to_gltf (world : World) (assets : Assets) (extras : Jv) : String :=
+    match world_gltf_out world assets {
+        Pair.pair g roots => gltf_text g roots extras
+    }
+
+/// The same document as a Binary glTF file.
+pub def world_to_glb (world : World) (assets : Assets) (extras : Jv) : List U8 :=
+    match world_gltf_out world assets {
+        Pair.pair g roots => gltf_glb g roots extras
     }

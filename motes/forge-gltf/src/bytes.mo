@@ -1,6 +1,6 @@
 // forge-gltf: binary buffers. glTF stores vertex data as little-endian
 // IEEE-754 binary32 floats and unsigned integers, embedded in the JSON as a
-// base64 `data:` URI.
+// base64 `data:` URI in a `.gltf`, or as the raw BIN chunk in a `.glb`.
 //
 // Monad has no bit cast between `F64` and an integer (only `F32.to_f64`),
 // so binary32 is encoded and decoded here arithmetically: find the binary

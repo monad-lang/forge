@@ -77,6 +77,7 @@ def toolbar (m : StudioModel) (t : Theme) : Element StudioMsg :=
         button "sample" "Sample" 14.0 ink (Length.fixed 86.0) StudioMsg.load_sample,
         button "plugins" "Plugins" 14.0 ink (Length.fixed 90.0)
             StudioMsg.toggle_plugins_menu,
+        button "export" "Export .glb" 14.0 ink (Length.fixed 110.0) StudioMsg.export_glb,
         Element.text (model_source m) 12.0 muted
     ]
 

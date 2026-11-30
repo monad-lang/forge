@@ -6,7 +6,7 @@ LLVM backend).
 
 ## Status
 
-M0/M1 chrome landed: the built-in sample (or a `.gltf` path on the command
+M0/M1 chrome landed: the built-in sample (or a `.gltf`/`.glb` path on the command
 line / in the Path field), the hierarchy tree, the inspector, the plugin
 panel and manager, and the status bar. The centre pane is a placeholder for
 the 3D viewport, which is the next cut (see "The viewport/MLIR seam" below).
@@ -100,7 +100,7 @@ monad build motes/forge-studio-native --bin forge-studio \
 SDL_VIDEO_DRIVER=offscreen LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
     ./target/native/forge-studio --smoke          # CI pixel gate
 LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
-    ./target/native/forge-studio [scene.gltf]     # real window
+    ./target/native/forge-studio [scene.gltf|.glb] # real window
 ```
 
 `monad script native-smoke` does the build and the offscreen probe in one step

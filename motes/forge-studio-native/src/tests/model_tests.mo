@@ -10,7 +10,8 @@ use lib::model {
     StudioModel, StudioMsg, StudioFx, model_initial, model_loaded, update,
     model_doc, model_selected, model_status, model_notice, model_error,
     model_path, model_plugins_open, right_panels, active_plugin_names,
-    node_rows, selected_node, spaces, node_row_text, summary_text
+    node_rows, selected_node, spaces, node_row_text, summary_text,
+    glb_output_path, model_exported, model_export_failed
 }
 
 def fx_count (p : Pair StudioModel (List StudioFx)) : I64 :=
@@ -145,3 +146,28 @@ def test_studio_indentation_is_two_spaces_per_level : Bool :=
 def test_studio_summary_is_non_empty : Bool :=
     let m : StudioModel := model_initial in
     String.is_empty (summary_text m) == false
+
+#[test]
+def test_studio_glb_output_paths : Bool :=
+    glb_output_path "levels/1.gltf" == "levels/1.glb"
+        && glb_output_path "levels/1.glb" == "levels/1.export.glb"
+        && glb_output_path "scene" == "scene.glb"
+        && glb_output_path "" == "forge-studio-sample.glb"
+
+#[test]
+def test_studio_export_queues_one_effect : Bool :=
+    let m : StudioModel := model_initial in
+    let step := update m StudioMsg.export_glb in
+    fx_count step == 1 && String.is_empty (model_notice (model_of step)) == false
+
+#[test]
+def test_studio_export_reports_success : Bool :=
+    let m : StudioModel := model_initial in
+    let m2 : StudioModel := model_exported m "scene.glb" in
+    model_error m2 == "" && String.is_empty (model_notice m2) == false
+
+#[test]
+def test_studio_export_reports_failure : Bool :=
+    let m : StudioModel := model_initial in
+    let m2 : StudioModel := model_export_failed m "scene.glb" "denied" in
+    String.is_empty (model_error m2) == false

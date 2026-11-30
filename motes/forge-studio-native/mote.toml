@@ -25,6 +25,10 @@ workspace = true
 [dependencies.forge_math]
 workspace = true
 
+# The importer's byte entry (the shell) and the `.glb` export (the model/view).
+[dependencies.forge_gltf]
+workspace = true
+
 # Canopy's pure element/layout/paint/theme/widget layer.
 [dependencies.canopy]
 workspace = true

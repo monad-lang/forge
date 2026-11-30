@@ -7,18 +7,19 @@
 // the viewer draws on its first frame; a URL load is a framed fetch.
 
 use std::derive {}
+use std::buf {Buf}
 use init::copy {Copy}
 use init::clone {Clone}
 use web_wasm::types {Node, RequestId}
 use web_wasm::dom {Dom.query}
-use web_wasm::fetch {Fetch.begin, Fetch.poll, Fetch.status, Fetch.read}
+use web_wasm::fetch {Fetch.begin, Fetch.poll, Fetch.status, Fetch.get_bytes}
 use web_wasm::console {Console.log}
 use oak {WebEvent, ListenerFlags, HandlerResult, Subscription}
 use oak::typed {Oak.Node}
 use oak::elements {
     Html.attr, Html.button, Html.canvas, Html.class_, Html.div, Html.id_, Html.input, Html.li,
     Html.placeholder, Html.span, Html.strong, Html.style, Html.text, Html.type_, Html.ul,
-    Html.value_, Html.h1, Html.h2
+    Html.value_, Html.h1, Html.h2, Html.a, Html.href
 }
 use oak::events {
     Html.on, Html.on_click, Html.on_click_with, Html.on_input, Html.on_pointerdown,
@@ -56,7 +57,10 @@ use forge_studio_core::document {
     studio_warnings_text, studio_mesh_index, studio_mesh_name, studio_material_index,
     studio_material_name
 }
-use forge_studio_core::importer {studio_document_of_gltf}
+use forge_gltf {gltf_read_buf, world_to_glb, b64_encode}
+use forge_gltf::gltf {GltfIn}
+use forge_gltf::jv {Jv}
+use forge_studio_core::importer {studio_document_of_import}
 use forge_studio_core::registry {
     StudioPlugin, StudioRegistry, StudioPanelSlot, StudioPanelSpec, StudioToolSpec,
     studio_registry_enabled, studio_registry_plugins, studio_registry_active,
@@ -96,7 +100,10 @@ pub struct StudioModel {
     vh : F64,
     last_ms : F64,
     error : String,
-    notice : String
+    notice : String,
+    /// The `data:model/gltf-binary;base64,...` link the Export button builds,
+    /// or `""` before an export (and after a new document is applied).
+    export_href : String
 }
 
 pub instance Copy StudioModel {
@@ -122,7 +129,7 @@ def model_initial : StudioModel :=
               rig := orbit_rig start_orbit, world := empty_world, input := input_empty,
               renderer := Option.none, pending := Option.none, setting_up := false,
               typing := false, plugins_open := false, vw := 1.0, vh := 1.0,
-              last_ms := 0.0 - 1.0, error := e, notice := "" : StudioModel },
+              last_ms := 0.0 - 1.0, error := e, notice := "", export_href := "" : StudioModel },
         Result.ok d0 =>
             let d : StudioDocument := d0 in
             { status := "ready", source := studio_document_source d, url := "",
@@ -131,7 +138,7 @@ def model_initial : StudioModel :=
               world := studio_document_world d, input := input_empty,
               renderer := Option.none, pending := Option.none, setting_up := false,
               typing := false, plugins_open := false, vw := 1.0, vh := 1.0,
-              last_ms := 0.0 - 1.0, error := "", notice := "" : StudioModel }
+              last_ms := 0.0 - 1.0, error := "", notice := "", export_href := "" : StudioModel }
     }
 
 /// The tick program's init value: never used, so keep it cheap.
@@ -141,7 +148,7 @@ def model_blank : StudioModel :=
       rig := orbit_rig start_orbit, world := empty_world, input := input_empty,
       renderer := Option.none, pending := Option.none, setting_up := false,
       typing := false, plugins_open := false, vw := 1.0, vh := 1.0,
-      last_ms := 0.0 - 1.0, error := "", notice := "" : StudioModel }
+      last_ms := 0.0 - 1.0, error := "", notice := "", export_href := "" : StudioModel }
 
 // ── Messages and effects ────────────────────────────────────────────
 
@@ -154,7 +161,8 @@ pub type StudioMsg {
     load_url,
     load_sample,
     fetch_started (req : RequestId),
-    fetched (status : I64) (body : String),
+    fetched (status : I64) (result : Result String GltfIn),
+    export_glb,
     select (i : I64),
     click (x : F64) (y : F64),
     pointer (kind : String) (x : F64) (y : F64) (button : I64),
@@ -251,26 +259,31 @@ def apply_document (m : StudioModel) (d : StudioDocument) (source : String) : St
     let warnings : String := studio_warnings_text d in
     { m with doc := Option.some d, app := a, world := studio_document_world d,
       rig := orbit_rig start_orbit, selected := 0 - 1, status := "ready", source := source,
-      pending := Option.none, error := "", notice := warnings }
+      pending := Option.none, error := "", notice := warnings, export_href := "" }
 
-def fetched (m : StudioModel) (status : I64) (body : String)
+def fetched (m : StudioModel) (status : I64) (result : Result String GltfIn)
     : Pair StudioModel (OakCommand StudioFx StudioMsg) :=
     if status < 0
     then settled { m with pending := Option.none, status := "failed",
                    error := "the fetch failed (network error or CORS)" }
     else if status == 200
     then
-        match studio_document_of_gltf m.url body {
+        match result {
             Result.err e =>
                 settled { m with pending := Option.none, status := "failed", error := e },
-            Result.ok d0 =>
-                let d : StudioDocument := d0 in
-                let m2 : StudioModel := apply_document m d m.url in
-                match m2.renderer {
-                    Option.none => settled m2,
-                    Option.some r =>
-                        Pair.pair m2
-                            (Command.perform (StudioFx.set_assets r (studio_document_assets d)))
+            Result.ok g =>
+                match studio_document_of_import m.url g {
+                    Result.err e =>
+                        settled { m with pending := Option.none, status := "failed", error := e },
+                    Result.ok d0 =>
+                        let d : StudioDocument := d0 in
+                        let m2 : StudioModel := apply_document m d m.url in
+                        match m2.renderer {
+                            Option.none => settled m2,
+                            Option.some r =>
+                                Pair.pair m2
+                                    (Command.perform (StudioFx.set_assets r (studio_document_assets d)))
+                        }
                 }
         }
     else settled { m with pending := Option.none, status := "failed",
@@ -378,7 +391,7 @@ def update (m : StudioModel) (msg : StudioMsg)
         StudioMsg.url_typed u => settled { m with url := u },
         StudioMsg.load_url =>
             if String.is_empty (String.trim m.url)
-            then settled { m with notice := "Type a glTF URL first." }
+            then settled { m with notice := "Type a glTF/GLB URL first." }
             else Pair.pair { m with status := "loading", error := "", notice := "" }
                     (Command.perform (StudioFx.fetch_begin m.url)),
         StudioMsg.load_sample =>
@@ -394,7 +407,17 @@ def update (m : StudioModel) (msg : StudioMsg)
                     }
             },
         StudioMsg.fetch_started req => settled { m with pending := Option.some req },
-        StudioMsg.fetched status body => fetched m status body,
+        StudioMsg.fetched status result => fetched m status result,
+        StudioMsg.export_glb =>
+            match m.doc {
+                Option.none => settled { m with notice := "No document to export." },
+                Option.some d0 =>
+                    let d : StudioDocument := d0 in
+                    let bytes : List U8 :=
+                        world_to_glb (studio_document_world d) (studio_document_assets d) Jv.jnull in
+                    settled { m with export_href :=
+                        String.concat "data:model/gltf-binary;base64," (b64_encode bytes) }
+            },
         StudioMsg.select i =>
             (match m.doc {
                 Option.none => settled m,
@@ -462,11 +485,21 @@ def fetch_begin_effect (url : String) : IO (Option StudioMsg) := do {
 def fetch_poll_effect (req : RequestId) : IO (Option StudioMsg) := do {
     let state <- Fetch.poll req;
     if state == 0i64 then IO.pure Option.none
-    else if Bool.not (state == 1i64) then IO.pure (Option.some (StudioMsg.fetched (0i64 - 1i64) ""))
+    else if Bool.not (state == 1i64)
+    then IO.pure (Option.some (StudioMsg.fetched (0i64 - 1i64)
+        (Result.err "the fetch failed (network error or CORS)")))
     else do {
         let status <- Fetch.status req;
-        let body <- Fetch.read req 4000000i64;
-        IO.pure (Option.some (StudioMsg.fetched status body))
+        let got <- Fetch.get_bytes (Shared.of req);
+        match got {
+            Option.none =>
+                IO.pure (Option.some (StudioMsg.fetched status
+                    (Result.err "the fetch produced no body"))),
+            Option.some bb => do {
+                let b <- Buf.of_bytebuf bb;
+                IO.pure (Option.some (StudioMsg.fetched status (gltf_read_buf (Shared.of b))))
+            }
+        }
     }
 }
 
@@ -636,7 +669,7 @@ def toolbar (m : StudioModel) : Oak.Node StudioMsg :=
     Html.div [Html.id_ "studio-toolbar"]
         [ Html.strong List.empty [Html.text "Forge Studio"],
           Html.input [ Html.id_ "studio-url", Html.type_ "text",
-                       Html.placeholder "glTF URL (e.g. /level.gltf)",
+                       Html.placeholder "glTF/GLB URL (e.g. /level.gltf)",
                        Html.value_ m.url,
                        Html.on_input (fn (u : String) => StudioMsg.url_typed u),
                        Html.on "focus" ListenerFlags.none (fn (_e : WebEvent) => HandlerResult.msg (StudioMsg.typing true)),
@@ -644,6 +677,12 @@ def toolbar (m : StudioModel) : Oak.Node StudioMsg :=
           Html.button [Html.id_ "studio-load", Html.on_click StudioMsg.load_url] [Html.text "Load"],
           Html.button [Html.id_ "studio-sample", Html.on_click StudioMsg.load_sample] [Html.text "Sample"],
           Html.button [Html.id_ "studio-plugins-toggle", Html.on_click StudioMsg.toggle_plugins_menu] [Html.text "Plugins"],
+          Html.button [Html.id_ "studio-export", Html.on_click StudioMsg.export_glb] [Html.text "Export .glb"],
+          (if String.is_empty m.export_href
+           then Html.span [Html.class_ ["studio-hidden"]] List.empty
+           else Html.a [ Html.id_ "studio-export-link", Html.href m.export_href,
+                         Html.attr "download" "forge-studio.glb" ]
+                [Html.text "Download .glb"]),
           Html.span List.empty [Html.text (if String.is_empty m.source then "" else m.source)] ]
 
 def viewport (m : StudioModel) : Oak.Node StudioMsg :=

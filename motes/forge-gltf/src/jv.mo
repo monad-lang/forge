@@ -48,6 +48,56 @@ pub def jv_ints (xs : List I64) : Jv := Jv.jarr (List.map (fn (n : I64) => Jv.jn
 
 pub def kv (k : String) (v : Jv) : Pair String Jv := Pair.pair k v
 
+// ── Rewriting members ────────────────────────────────────────────────
+
+#[terminating]
+def put_go (kvs : List (Pair String Jv)) (k : String) (v : Jv) (found : Bool)
+    (acc : List (Pair String Jv)) : List (Pair String Jv) :=
+    match kvs {
+        List.empty =>
+            if found
+            then List.reverse acc
+            else List.reverse (List.cons (Pair.pair k v) acc),
+        List.cons p rest =>
+            match p {
+                Pair.pair key old =>
+                    let key2 : String := key in
+                    if key2 == k
+                    then put_go rest k v true (List.cons (Pair.pair k v) acc)
+                    else put_go rest k v found (List.cons (Pair.pair key2 old) acc)
+            }
+    }
+
+/// `j` with member `k` replaced, or appended when absent. Other values pass
+/// through unchanged; member order is preserved.
+pub def jv_put (j : Jv) (k : String) (v : Jv) : Jv :=
+    match (j) {
+        Jv.jobj kvs => Jv.jobj (put_go kvs k v false List.empty),
+        _ => j
+    }
+
+#[terminating]
+def drop_go (kvs : List (Pair String Jv)) (k : String) (acc : List (Pair String Jv))
+    : List (Pair String Jv) :=
+    match kvs {
+        List.empty => List.reverse acc,
+        List.cons p rest =>
+            match p {
+                Pair.pair key old =>
+                    let key2 : String := key in
+                    if key2 == k
+                    then drop_go rest k acc
+                    else drop_go rest k (List.cons (Pair.pair key2 old) acc)
+            }
+    }
+
+/// `j` without member `k`; other values pass through unchanged.
+pub def jv_drop (j : Jv) (k : String) : Jv :=
+    match (j) {
+        Jv.jobj kvs => Jv.jobj (drop_go kvs k List.empty),
+        _ => j
+    }
+
 // ── Reading members ─────────────────────────────────────────────────
 
 #[terminating]

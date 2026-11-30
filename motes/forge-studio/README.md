@@ -20,7 +20,7 @@ plugins, status bar) is live; the 3D viewport is the next cut.
 ```sh
 monad script native-smoke                       # build + offscreen pixel gate
 LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
-    ./target/native/forge-studio [scene.gltf]   # real window
+    ./target/native/forge-studio [scene.gltf|.glb] # real window
 ```
 
 `--quit-after <ms>` closes the window on its own; `--smoke` is the CI probe.

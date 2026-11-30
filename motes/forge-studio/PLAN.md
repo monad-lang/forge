@@ -27,7 +27,7 @@ same studio state through Canopy's `Element`/`Primitive` tree.
 - **M1 — plugin seam (this change).** A host-owned Loom-style registry
   (name, version, requires/provides, capabilities, panel slots, tool specs),
   one built-in `studio.scene-info` plugin and its panel; disable/enable.
-- **M2 — editing.** Transform gizmos, undo/redo, save/export `.gltf`, a
+- **M2 — editing.** Transform gizmos, undo/redo, save/export `.gltf`/`.glb`, a
   command model over `StudioDocument` (the document is already values the
   core can rewrite). Not in this change.
 - **M3 — native heavy version (shell landed).** `motes/forge-studio-native`

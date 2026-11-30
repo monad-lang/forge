@@ -238,7 +238,8 @@ left.
 `motes/forge-studio` is a web-first glTF viewer/editor: a hierarchy, a
 read-only inspector, orbit/pan/zoom and click-to-select, plus a small
 Loom-style plugin registry with a Scene info panel. It loads the built-in
-sample immediately, or a glTF URL from the same origin.
+sample immediately, or a `.gltf`/`.glb` URL from the same origin, and its
+**Export .glb** button downloads the current scene as a Binary glTF file.
 
 ```sh
 devenv shell -- monad script web-serve studio     # http://localhost:8080
@@ -252,8 +253,17 @@ is live; the 3D viewport is the next cut.
 ```sh
 devenv shell -- monad script native-smoke         # build + offscreen pixel gate
 LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
-    ./target/native/forge-studio [scene.gltf]     # real window
+    ./target/native/forge-studio [scene.gltf|.glb] # real window
+devenv shell -- monad script gltf-convert -- scene.gltf scene.glb
 ```
+
+The window opens either format (the importer dispatches on the GLB magic) and
+its **Export .glb** button writes the current scene beside the opened file.
+`gltf-convert` is the standalone `.gltf`/`.glb` -> `.glb` tool. Both the
+Studio and the converter build a `Buf` from the file/fetch, which is the
+off-by-default `std/buf` feature; `devenv.nix` sets
+`MONAD_FEATURES=std/buf`, so a plain devshell build has it. The pure
+`forge-gltf` library and its tests do not need the feature.
 
 The core (`motes/forge-studio-core`) is pure and native-tested; the web and
 native apps are display only. See

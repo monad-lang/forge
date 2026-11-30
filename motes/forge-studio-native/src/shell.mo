@@ -39,10 +39,10 @@ use sdl3 {
     Init, Init.ok, SdlError, SdlError.message,
     Window, Window.create, Window.close, Window.width, Window.height
 }
-use forge_studio_core::importer {studio_document_of_gltf}
+use forge_studio_core::importer {studio_document_of_gltf_buf}
 use lib::model {
     StudioModel, StudioMsg, StudioFx,
-    model_initial, model_loaded, model_failed_load, update,
+    model_initial, model_loaded, model_failed_load, model_exported, model_export_failed, update,
     model_source, model_status, node_count_text
 }
 use lib::view {studio_theme, view}
@@ -77,22 +77,32 @@ pub def outcome_line (o : StudioOutcome) : String :=
 
 // ── Effects ───────────────────────────────────────────────────────────
 
-/// Read and import the file `path` names. The model stays usable on failure:
-/// the sample is still there and the error is shown in the centre pane.
+/// Read and import the file `path` names (`.gltf` or `.glb`; the importer
+/// dispatches on the GLB magic). The model stays usable on failure: the sample
+/// is still there and the error is shown in the centre pane.
 def load_path (m : StudioModel) (path : String) : IO StudioModel := do {
-    let r <- IO.read_file (Path.unsafe path);
+    let r <- IO.read_file_buf (Path.unsafe path);
     match r {
         Result.err _ =>
             IO.pure (model_failed_load m (String.concat "cannot read " path)),
-        Result.ok s0 =>
-            let s : String := s0 in
-            IO.pure (model_loaded m path (studio_document_of_gltf path s))
+        Result.ok b =>
+            IO.pure (model_loaded m path (studio_document_of_gltf_buf path (Shared.of b)))
+    }
+}
+
+/// Write exported GLB bytes, then report the result in the model.
+def write_glb (m : StudioModel) (path : String) (bytes : List U8) : IO StudioModel := do {
+    let r <- IO.write_file_bytes (Path.unsafe path) bytes;
+    match r {
+        Result.err e => IO.pure (model_export_failed m path e.message),
+        Result.ok _ => IO.pure (model_exported m path)
     }
 }
 
 def apply_fx (m : StudioModel) (fx : StudioFx) : IO StudioModel :=
     match fx {
-        StudioFx.load_path path => load_path m path
+        StudioFx.load_path path => load_path m path,
+        StudioFx.write_glb path bytes => write_glb m path bytes
     }
 
 /// The model to open with: the sample, or the file a positional argument

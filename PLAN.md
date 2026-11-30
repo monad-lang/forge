@@ -1149,12 +1149,18 @@ Each engine phase lands with the game features that need it.
   - **Start screen.** Sign-in (`/api/me`, `/api/providers`, the provider's
     start path; "offline" without a broker), the level list (from the
     campaign), Play, Host this level / Join, and *Load a level (.gltf)*.
-  - **glTF** (`motes/forge-gltf`, 16 tests): its own exact-number JSON
-    reader (`jv`), an arithmetic binary32 codec, a builder and a reader for
-    static meshes, materials and node trees with embedded buffers, and
-    `world_to_gltf` for any forge world. `level_gltf.mo` maps a level to a
-    scene with game data in `extras` and back; a foreign scene of meshes
-    imports as platforms. The six levels ship as `web/levels/*.gltf`,
+  - **glTF** (`motes/forge-gltf`): its own exact-number JSON reader (`jv`),
+    an arithmetic binary32 codec, a builder and a reader for static meshes,
+    materials and node trees with embedded buffers, and `world_to_gltf` for
+    any forge world. Binary glTF (`.glb`) is read and written too: `glb.mo`
+    scans the header/chunks by offset over the caller's `Buf` (a direct
+    length-prefixed reader; parsec's binary `Bytes` type collides with
+    `canopy_text`'s in the native Studio, gap G32), a URI-less buffer 0
+    resolves to the BIN chunk, `gltf_glb`/`world_to_glb` emit the container,
+    and `gltf_to_glb` converts a loaded single-buffer document (the
+    `gltf-convert` script). `level_gltf.mo` maps a level to a scene with
+    game data in `extras` and back; a foreign scene of meshes imports as
+    platforms. The six game levels still ship as `web/levels/*.gltf`,
     generated and checked by `games/mo-venture-assets`.
 
 - **v6: sign-in fix, signs, obstacles, space sky, sound (2026-11-25).**
@@ -1460,6 +1466,8 @@ Recorded in full, with repros and the workarounds above, in
 | G29 | mixing Forge and Canopy in one native binary exposes whole-program bare-name collisions that per-mote `check` does not: `Color` (`forge_render::command` vs `canopy_paint::color`), `Transform` (`forge_scene::scene` vs `canopy_text::glyf`), `close` (`forge_render::light` vs `sdl3::window`), and bare `dispatch`/`run`/`Outcome` resolving to `canopy_desktop`'s same-named defs. `monad check motes/forge-studio-native` passes; `monad build` fails at `compile_loaded_modules_to_ir` with "`Color` is referenced from canopy… but declared in forge_render::command, canopy_paint::color". An explicit `use canopy_paint {Color}` in the referencing module does not disambiguate. Verified on `nightly-2026-11-29-60f2c6c3` with the desktop Studio | Forge types are namespaced: `Color` → `RenderColor`, `Transform` → `NodeTransform`, the private `light.close` → `close_enough`; the shell binds `dispatch` through a typed `route_dispatch` wrapper and names its entry `run_studio`/`StudioOutcome`. Same family as G19/G25 |
 | G30 | a script module named `native` (`scripts/src/native.mo`) is not loadable: `forge_scripts::native` reports "no file provides it", and the real load error is "Failed to loadnative", even though the file exists and has no parse error. Renaming the file/module to `native_app.mo` fixes it. Verified on `60f2c6c3` | the native-smoke implementation is `scripts/src/native_app.mo` |
 | G31 | `Clone.clone (Shared.of xs)` has no instance for `Shared (List Drawn)`: "no instance found for `init.clone::Clone.clone`" — the documented repeated-read pattern does not cover this list. `monad check` accepts it; the native build fails at elaboration. Verified on `60f2c6c3` | the smoke probe finds all three keys in one walk (`find_three`) instead of cloning the display list |
+| G32 | the `.glb` reader's first implementation used `parsec::binary`; depending on `parsec` from the native Studio passes `monad check` but fails `monad build` at `compile_loaded_modules_to_ir`: `parsec.input::Bytes.of_buf` reports "unknown type 'Bytes'", `parsec.input::bytes_remaining`/`Bytes.text` "cannot resolve `{ .. }`: the matched value's type isn't known here", and `canopy_text.bytes::Bytes.of_array`/`Bytes.at` fail the same way. Two loaded motes declare a bare `Bytes` struct, so the whole-program scope resolves neither. Same family as G29 (Forge + Canopy bare-name collisions); verified on `nightly-2026-11-29-60f2c6c3` | `glb.mo` scans the caller's `Buf` by offset (a GLB is length-prefixed, so no parser combinator is needed); the parsec workspace dependency is gone and the native Studio builds and passes its smoke gate |
+| G33 | `Clone.clone (Shared.get s)` never returns on an ordinary list: cloning a 912-byte `List U8` that way was still spinning at ~94% CPU after hours (a 240 s timeout in a test driver), while `Clone.clone s` — the documented `Shared A` argument — finishes in microseconds. `Shared.get` yields a view and `Clone.clone` takes `Shared A`, so the checker accepts the call, but the coercion clones a view of the shared cell. Verified on `60f2c6c3` | pass the `Shared` value itself: `Clone.clone sb`, never `Clone.clone (Shared.get sb)` (see AGENTS.md) |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge has not yet dropped those workarounds; that's the next cleanup. G4 now makes an unresolved `use` an error.
 
