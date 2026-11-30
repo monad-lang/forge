@@ -7,6 +7,7 @@
 // `--check` compares BYTES with what the recipes produce now.
 
 use std::path {Path}
+use init::shared {Shared}
 use forge_scripts::png {png_rgba}
 use forge_scripts::audio::wav {write_bytes, make_parents}
 use forge_scripts::repo {say, say_err}
@@ -86,7 +87,10 @@ def put_pixel (acc : List U8) (p : List U8) : List U8 :=
                         List.cons b rest3 =>
                             match rest3 {
                                 List.empty => acc,
-                                List.cons a _ => List.cons r (List.cons g (List.cons b (List.cons a acc)))
+                                // Reverse the pixel here: the accumulator is
+                                // reversed once at the end, so this is what
+                                // makes the file RGBA, not ABGR.
+                                List.cons a _ => List.cons a (List.cons b (List.cons g (List.cons r acc)))
                             }
                     }
             }
@@ -187,6 +191,29 @@ pub def texture_count : I64 := List.length texture_names
 #[test]
 def test_the_texture_directory_is_under_the_game_web : Bool :=
     (textures_dir "/r") == "/r/games/mo-venture/web/textures"
+
+#[terminating]
+def alpha_ok_from (xs : Shared (List U8)) (i : I64) (len : I64) : Bool :=
+    if i >= len then true
+    else
+        match (List.get (i + 3) (Shared.get xs)) {
+            Option.none => false,
+            Option.some b => U8.to_i64 b == 255 && alpha_ok_from xs (i + 4) len
+        }
+
+def opaque_recipe (name : String) : Bool :=
+    let xs : Shared (List U8) := Shared.of (pixels name) in
+    alpha_ok_from xs 0 (List.length (Shared.get xs))
+
+#[terminating]
+def all_opaque (ns : List String) : Bool :=
+    match ns {
+        List.empty => true,
+        List.cons n rest => opaque_recipe n && all_opaque rest
+    }
+
+#[test]
+def test_every_texture_pixel_is_opaque : Bool := all_opaque texture_names
 
 #[test]
 def test_six_textures_are_tracked : Bool := texture_count == 6

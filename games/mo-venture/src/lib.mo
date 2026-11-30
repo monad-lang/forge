@@ -23,7 +23,7 @@ pub use lib::level {
     sky_noon, level_sky, level_with_sky, level_bounds,
     Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
     kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles,
-    Planet, planet, planet_centre, planet_radius, planet_surface_g, planet_field_radius,
+    Planet, planet, planet_centre, planet_radius, planet_surface_g, planet_field_radius, surf, surf_of,
     EnemySpec, enemy_spec, enemy_at, enemy_axis, enemy_range, enemy_speed, enemy_chase, enemy_kind,
     Cannon, cannon, cannon_at, cannon_dir, cannon_speed,
     PropSpec, prop, prop_at, prop_half, prop_kind,
@@ -55,8 +55,8 @@ pub use lib::mo {
     mo_name, entity_mo, set_mo, find_mo, find_companion, has_marker, is_player, mo_swap,
     player_name, companion_name, follow_intent_name, world_follow_intent, world_set_follow_intent,
     clear_footing, mo_position, place_mo, place_mo_up, mo_move, mo_move_in, mo_system, mo_footing,
-    mo_up, mo_with_up, mo_rest_up_for, mo_since_launch, mo_with_launch, mo_since_ground, mo_launch,
-    up_toward, sample_gravity,
+    mo_up, mo_with_up, mo_with_facing, mo_rest_up_for, mo_since_launch, mo_with_launch, mo_since_ground, mo_launch,
+    up_toward, look_facing, sample_gravity,
     layer_world, layer_climb, layer_mo, layer_prop, mo_move_mask, mo_move_config, mo_move_layers, climbing_wall,
     Carrier, carrier_name, carrier_at, carrier_delta, carriers_step, body_name
 }
@@ -92,7 +92,7 @@ pub use lib::controls {keys_intent, autopilot_pressed}
 
 pub use lib::game {
     Campaign, campaign_name, world_campaign_opt, campaign_index, campaign_count, campaign_hero, world_hero, world_level,
-    world_level_index, campaign_step, banner_step, mo_rig, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, animate_level, spin_step,
+    world_level_index, campaign_step, banner_step, mo_rig, level_camera, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, animate_level, spin_step,
     control_step, companion_now,
     mo_venture_levels, mo_venture_on, mo_venture, mo_venture_levels_autopilot, mo_venture_autopilot
 }

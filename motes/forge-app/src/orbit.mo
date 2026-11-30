@@ -26,7 +26,7 @@ use forge_core::world_m {WorldM}
 use forge_math {
     Vec3, vec3, v3_add, v3_scale, v3_sub, v3_neg, v3_length, v3_normalize, v3_cross,
     v3_dot, Quat, quat_from_axis_angle, quat_rotate,
-    f64_sin, f64_cos, f64_clamp, f64_abs
+    f64_sin, f64_cos, f64_clamp, f64_abs, f64_max
 }
 use forge_schedule {update_s, world_time, time_delta}
 use lib::app {App, CameraRig, camera_rig, camera_rig_with_up, camera_rig_up, app_add_system}
@@ -112,6 +112,8 @@ pub def orbit_yaw (o : Orbit) : F64 := o.yaw
 pub def orbit_pitch (o : Orbit) : F64 := o.pitch
 
 pub def orbit_distance (o : Orbit) : F64 := o.distance
+
+pub def orbit_fovy (o : Orbit) : F64 := o.fovy
 
 /// The camera position: `distance` along the yawed forward tangent and
 /// `pitch` above the tangent plane.
@@ -308,6 +310,19 @@ pub def orbit_system (initial : Orbit) : WorldM Id Unit := WorldM.modify (orbit_
 pub def world_orbit_follow (initial : Orbit) (goal : Vec3) (rate : F64) (world : World) : World :=
     publish world (orbit_follow (orbit_or world initial) goal (time_delta (world_time world)) rate)
 
+/// Follow `goal`, forcing the orbit's local up (and a minimum pitch) before
+/// the ease. This is what keeps a planetoid camera on the surface's frame;
+/// `world_orbit_follow` deliberately reuses the existing up.
+pub def world_orbit_follow_up (initial : Orbit) (up : Vec3) (min_pitch : F64)
+    (goal : Vec3) (rate : F64) (world : World) : World :=
+    let o : Orbit := orbit_with_up (orbit_or world initial) up in
+    let o1 : Orbit :=
+        orbit_set_angles o (orbit_yaw o) (f64_max min_pitch (orbit_pitch o)) in
+    publish world (orbit_follow o1 goal (time_delta (world_time world)) rate)
+
+/// Install `o` as the world's orbit and camera rig (a level reset).
+pub def world_orbit_reset (world : World) (o : Orbit) : World := publish world o
+
 /// Drive the app's camera with an orbit starting at `initial`, as an
 /// update-stage system. Until its first run publishes a rig, a host uses its
 /// own (`web_mount`'s `rig` argument), so pass `orbit_rig initial` there.
@@ -454,3 +469,34 @@ def test_follow_with_no_time_stays : Bool :=
 #[test]
 def test_set_angles_clamps_pitch : Bool :=
     near (orbit_pitch (orbit_set_angles o0 0.5 9.0)) orbit_max_pitch
+
+#[test]
+def test_follow_up_forces_the_published_up : Bool :=
+    let old : Orbit := orbit_new_up (vec3 0.0 0.0 0.0) (vec3 0.0 1.0 0.0) 0.0 0.0 10.0 1.0 in
+    let w : World := world_set_orbit empty_world old in
+    let w1 : World :=
+        world_orbit_follow_up old (vec3 0.0 0.0 (0.0 - 1.0)) (0.0 - orbit_max_pitch)
+            (vec3 3.0 0.0 0.0) 0.1 w in
+    match world_orbit_opt w1 {
+        Option.some o =>
+            let up : Vec3 := orbit_up o in
+            near up.x 0.0 && near up.y 0.0 && near up.z (0.0 - 1.0),
+        Option.none => false
+    }
+
+#[test]
+def test_reset_publishes_orbit_and_rig : Bool :=
+    let o : Orbit :=
+        orbit_new_up (vec3 0.0 0.0 0.0) (vec3 0.0 0.0 (0.0 - 1.0)) 0.0 0.6 10.0 0.9 in
+    let w : World := world_orbit_reset empty_world o in
+    match world_orbit_opt w {
+        Option.none => false,
+        Option.some o1 =>
+            match world_camera_rig_opt w {
+                Option.none => false,
+                Option.some r =>
+                    let u : Vec3 := orbit_up o1 in
+                    let ru : Vec3 := camera_rig_up r in
+                    near u.z (0.0 - 1.0) && near ru.z (0.0 - 1.0)
+            }
+    }

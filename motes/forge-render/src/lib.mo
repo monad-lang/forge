@@ -72,8 +72,8 @@ pub use lib::light {
     light_intensity, light_ambient, light_shadows, light_focus, light_extent, light_depth,
     light_map_size, light_diffuse, light_texel, light_snapped_focus, light_view, light_projection,
     light_view_projection, light_name, world_light_opt, world_light, world_set_light,
-    LightEnv, env_plain, env_new, env_sky, env_ground, env_fog, env_fog_near, env_fog_far,
-    env_has_fog, light_with_env, light_env, env_with_sky, env_sky_on, env_zenith, env_stars,
+    LightEnv, env_plain, env_new, env_sky, env_ground, env_up, env_with_up, env_fog, env_fog_near, env_fog_far,
+    env_has_fog, light_with_env, light_with_up, light_env, env_with_sky, env_sky_on, env_zenith, env_stars,
     env_planet_dir, env_planet_color, env_planet_size, light_fit_bounds, light_cap_map, box_corners
 }
 

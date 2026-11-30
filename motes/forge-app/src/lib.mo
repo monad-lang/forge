@@ -42,13 +42,14 @@ pub use lib::input {
 
 pub use lib::orbit {
     Orbit, orbit_new, orbit_new_up, orbit_with_limits, orbit_with_up, orbit_up, orbit_basis,
-    orbit_target, orbit_yaw, orbit_pitch, orbit_distance,
+    orbit_target, orbit_yaw, orbit_pitch, orbit_distance, orbit_fovy,
     orbit_eye, orbit_forward, orbit_right, orbit_rig, orbit_update,
     orbit_drag_speed, orbit_key_speed, orbit_zoom_speed, orbit_max_pitch,
     orbit_pan_speed, orbit_pan, orbit_zoom, orbit_nav_update, orbit_nav_step, orbit_nav_system,
     orbit_name, camera_rig_name, world_orbit_opt, world_set_orbit,
     world_camera_rig_opt, world_camera_rig, world_set_camera_rig,
-    orbit_step, orbit_system, app_add_orbit_camera, app_add_orbit_nav_camera
+    orbit_step, orbit_system, world_orbit_follow_up, world_orbit_reset,
+    app_add_orbit_camera, app_add_orbit_nav_camera
 }
 
 pub use lib::hud {

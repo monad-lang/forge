@@ -125,6 +125,19 @@ def test_png_starts_with_the_signature : Bool :=
     byte_at_index 0 p == 137 && byte_at_index 1 p == 80
         && byte_at_index 2 p == 78 && byte_at_index 3 p == 71
 
+/// The IDAT payload's stored-deflate row starts after: signature (8) + IHDR
+/// chunk (25) + IDAT length/type (8) + zlib header (2) + block header/len/nlen
+/// (5) = 48. A 1×1 pixel then lands at 48 (filter), 49..52 (r,g,b,a).
+#[test]
+def test_png_pixel_channel_order_is_rgba : Bool :=
+    let p : Shared (List U8) :=
+        Shared.of (png_rgba 1 1 [(10 : U8), (20 : U8), (30 : U8), (255 : U8)]) in
+    byte_at_index 48 p == 0
+        && byte_at_index 49 p == 10
+        && byte_at_index 50 p == 20
+        && byte_at_index 51 p == 30
+        && byte_at_index 52 p == 255
+
 #[test]
 def test_png_ihdr_chunk_length_is_thirteen : Bool :=
     let p : Shared (List U8) := Shared.of (png_rgba 1 1 List.empty) in

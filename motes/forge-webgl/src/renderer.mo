@@ -81,7 +81,7 @@ use forge_render::{
     FramePlan, plan_clears, plan_clear_color, plan_view, plan_projection, plan_draws, plan_light,
     plan_shadows, plan_light_view_projection, plan_casters, plan_eye,
     Light, light_toward, light_diffuse, light_ambient, light_map_size,
-    LightEnv, light_env, env_sky, env_ground, env_fog, env_fog_near, env_fog_far,
+    LightEnv, light_env, env_sky, env_ground, env_up, env_fog, env_fog_near, env_fog_far,
     env_sky_on, env_zenith, env_stars, env_planet_dir, env_planet_color, env_planet_size,
     plan_inverse_view_projection
 }
@@ -186,6 +186,7 @@ struct ProgramInfo {
 struct EnvSlots {
     u_sky : Slot,
     u_ground : Slot,
+    u_up : Slot,
     u_eye : Slot,
     u_fog_color : Slot,
     u_fog : Slot,
@@ -200,14 +201,15 @@ instance Copy EnvSlots {
 }
 
 def env_slots_none : EnvSlots :=
-    { u_sky := Slot.slot_none, u_ground := Slot.slot_none, u_eye := Slot.slot_none,
-      u_fog_color := Slot.slot_none, u_fog := Slot.slot_none, u_spec := Slot.slot_none,
-      u_shine := Slot.slot_none, u_uv_scale := Slot.slot_none,
+    { u_sky := Slot.slot_none, u_ground := Slot.slot_none, u_up := Slot.slot_none,
+      u_eye := Slot.slot_none, u_fog_color := Slot.slot_none, u_fog := Slot.slot_none,
+      u_spec := Slot.slot_none, u_shine := Slot.slot_none, u_uv_scale := Slot.slot_none,
       u_uv_tiled := Slot.slot_none : EnvSlots }
 
 def env_slots (ctx : GlContext) (p : GlProgram) : IO EnvSlots := do {
     let sky <- Gl.uniform_location ctx p "u_sky";
     let ground <- Gl.uniform_location ctx p "u_ground";
+    let up <- Gl.uniform_location ctx p "u_up";
     let eye <- Gl.uniform_location ctx p "u_eye";
     let fog_color <- Gl.uniform_location ctx p "u_fog_color";
     let fog <- Gl.uniform_location ctx p "u_fog";
@@ -215,8 +217,9 @@ def env_slots (ctx : GlContext) (p : GlProgram) : IO EnvSlots := do {
     let shine <- Gl.uniform_location ctx p "u_shine";
     let uv_scale <- Gl.uniform_location ctx p "u_uv_scale";
     let uv_tiled <- Gl.uniform_location ctx p "u_uv_tiled";
-    IO.pure { u_sky := slot_of sky, u_ground := slot_of ground, u_eye := slot_of eye,
-              u_fog_color := slot_of fog_color, u_fog := slot_of fog, u_spec := slot_of spec,
+    IO.pure { u_sky := slot_of sky, u_ground := slot_of ground, u_up := slot_of up,
+              u_eye := slot_of eye, u_fog_color := slot_of fog_color, u_fog := slot_of fog,
+              u_spec := slot_of spec,
               u_shine := slot_of shine, u_uv_scale := slot_of uv_scale,
               u_uv_tiled := slot_of uv_tiled : EnvSlots }
 }
@@ -407,6 +410,7 @@ struct SkyGl {
     program : GlProgram,
     a_pos : I64,
     u_inv_vp : Slot,
+    u_up : Slot,
     u_zenith : Slot,
     u_horizon : Slot,
     u_stars : Slot,
@@ -899,6 +903,7 @@ def prime (ctx : GlContext) (info : ProgramInfo) (view : Mat4) (projection : Mat
 def prime_env (ctx : GlContext) (s : EnvSlots) (e : LightEnv) (eye : Vec3) : IO Unit := do {
     let _ <- set_vec3 ctx s.u_sky (env_sky e);
     let _ <- set_vec3 ctx s.u_ground (env_ground e);
+    let _ <- set_vec3 ctx s.u_up (env_up e);
     let _ <- set_vec3 ctx s.u_eye eye;
     let _ <- set_vec3 ctx s.u_fog_color (env_fog e);
     set_vec2 ctx s.u_fog (env_fog_near e) (env_fog_far e)
@@ -944,6 +949,7 @@ def sky_build (r : WebGlRenderer) : IO SkyState := do {
 def sky_slots (ctx : GlContext) (p : GlProgram) : IO SkyState := do {
     let a_pos <- Gl.attrib_location ctx p "a_pos";
     let u_inv_vp <- Gl.uniform_location ctx p "u_inv_vp";
+    let u_up <- Gl.uniform_location ctx p "u_up";
     let u_zenith <- Gl.uniform_location ctx p "u_zenith";
     let u_horizon <- Gl.uniform_location ctx p "u_horizon";
     let u_stars <- Gl.uniform_location ctx p "u_stars";
@@ -956,7 +962,8 @@ def sky_slots (ctx : GlContext) (p : GlProgram) : IO SkyState := do {
     let tri <- Gl.f32_buf [0.0 - 1.0, 0.0 - 1.0, 3.0, 0.0 - 1.0, 0.0 - 1.0, 3.0];
     let _ <- Gl.buffer_data_f32 ctx GlBufferTarget.array (Shared.of tri) GlUsage.static_draw;
     IO.pure (SkyState.sky_ready
-        { program := p, a_pos := index_of a_pos, u_inv_vp := slot_of u_inv_vp, u_zenith := slot_of u_zenith,
+        { program := p, a_pos := index_of a_pos, u_inv_vp := slot_of u_inv_vp, u_up := slot_of u_up,
+          u_zenith := slot_of u_zenith,
           u_horizon := slot_of u_horizon, u_stars := slot_of u_stars, u_planet_dir := slot_of u_planet_dir,
           u_planet_color := slot_of u_planet_color, u_planet_size := slot_of u_planet_size,
           u_time := slot_of u_time, buffer := buf : SkyGl })
@@ -994,6 +1001,7 @@ def sky_draw (r : WebGlRenderer) (g : SkyGl) (plan : FramePlan) : IO Unit := do 
     let secs <- tick_time r t0;
     let _ <- Gl.use_program ctx g.program;
     let _ <- set_matrix ctx g.u_inv_vp (plan_inverse_view_projection plan);
+    let _ <- set_vec3 ctx g.u_up (env_up e);
     let _ <- set_vec3 ctx g.u_zenith (env_zenith e);
     let _ <- set_vec3 ctx g.u_horizon (env_fog e);
     let _ <- set_float ctx g.u_stars (env_stars e);

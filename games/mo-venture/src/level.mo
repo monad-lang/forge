@@ -15,7 +15,7 @@
 
 use std::derive {}
 use init::copy {Copy}
-use forge_math {Vec3, vec3, v3_up, v3_neg}
+use forge_math {Vec3, vec3, v3_up, v3_add, v3_scale, v3_normalize, v3_neg}
 use forge_gravity {GravitySource, gravity_planet, gravity_at_sources}
 
 /// What a platform is made of (its look; all are solid). `Copy`.
@@ -278,6 +278,15 @@ pub def planet_radius (p : Planet) : F64 := p.radius
 pub def planet_surface_g (p : Planet) : F64 := p.surface_g
 
 pub def planet_field_radius (p : Planet) : F64 := p.field_radius
+
+/// A point `distance` along `dir` from `centre` (the direction is
+/// normalized, so level data can name a surface direction).
+pub def surf (centre : Vec3) (distance : F64) (dir : Vec3) : Vec3 :=
+    v3_add centre (v3_scale (v3_normalize dir) distance)
+
+/// A point on planet `p`'s surface, `lift` above it, in direction `dir`.
+pub def surf_of (p : Planet) (lift : F64) (dir : Vec3) : Vec3 :=
+    surf p.centre (p.radius + lift) dir
 
 /// An enemy's home and patrol axis on the local surface. `range` is the
 /// half-length of the patrol, `speed` its walk, `chase` the sight radius.

@@ -1,30 +1,69 @@
-// Mo Venture: Mo on a spherical world and through the cannon. These are the
-// V8 acceptance tests: walk a full lap at constant height, and launch from
-// the big Orbit planet onto the small one.
+// Mo Venture: Mo on the small spherical worlds and through the cannon. The
+// tests derive the planet radii, starts and cannon from the level data, so a
+// scale change cannot silently break them.
 
 use lib::{
     tune, MoState, mo_rest_up_for, mo_launch, mo_step_field, step_state, step_pos,
-    mo_grounded, mo_up, intent3, intent_none
+    mo_grounded, intent3, intent_none, mo_stand, hero_xiaozhu,
+    Level, Planet, lunar, orbit, level_start, level_goal, level_up_at, level_planets,
+    level_cannons, level_gravity_sources, planet_centre, planet_radius,
+    planet_surface_g, planet_field_radius, cannon_at, cannon_dir, cannon_speed
 }
-use lib::hero {hero_xiaozhu}
 use forge_core::ecs {entity_new}
 use forge_collide {
-    Scene, Entry, scene_of, entry_new, collider, shape_sphere, pose_at,
-    slide_position
+    Scene, Entry, scene_of, entry_new, collider, shape_sphere, pose_at
 }
-use forge_gravity {GravitySource, gravity_planet, gravity_at_sources}
-use forge_math {Vec3, vec3, v3_zero, v3_normalize, v3_cross, v3_scale, v3_length, v3_distance, f64_min, f64_max}
+use forge_gravity {GravitySource, gravity_planet, gravity_at_sources, gravity_sources_accel}
+use forge_math {
+    Vec3, vec3, v3_zero, v3_add, v3_scale, v3_normalize, v3_cross, v3_length,
+    v3_distance, f64_min, f64_max, f64_pi
+}
 
 def planet_dt : F64 := 1.0 / 60.0
 
-def sphere_entry (i : I64) (r : F64) (c : Vec3) : Entry :=
-    entry_new (entity_new (I64.to_u64 i) 0u64) (collider (shape_sphere r)) (pose_at c)
+// ── Level-derived scenes and sources ────────────────────────────────
+
+#[terminating]
+def planet_entries (ps : List Planet) (i : I64) : List Entry :=
+    match ps {
+        List.empty => List.empty,
+        List.cons p rest =>
+            List.cons
+                (entry_new (entity_new (I64.to_u64 i) 0u64)
+                    (collider (shape_sphere (planet_radius p)))
+                    (pose_at (planet_centre p)))
+                (planet_entries rest (i + 1))
+    }
+
+def scene_of_level (lv : Level) : Scene := scene_of (planet_entries (level_planets lv) 1)
+
+def sources_of_level (lv : Level) : List GravitySource := level_gravity_sources lv
+
+def lunar_scene : Scene := scene_of_level lunar
+
+def orbit_scene : Scene := scene_of_level orbit
+
+def lunar_sources : List GravitySource := sources_of_level lunar
+
+def orbit_sources : List GravitySource := sources_of_level orbit
+
+#[terminating]
+def nearest_planet (ps : List Planet) (p : Vec3) (best : Option Planet) : Option Planet :=
+    match ps {
+        List.empty => best,
+        List.cons q0 rest =>
+            let q : Planet := q0 in
+            match best {
+                Option.none => nearest_planet rest p (Option.some q),
+                Option.some b0 =>
+                    let b : Planet := b0 in
+                    let db : F64 := v3_distance (planet_centre b) p in
+                    let dq : F64 := v3_distance (planet_centre q) p in
+                    if dq < db then nearest_planet rest p (Option.some q) else nearest_planet rest p (Option.some b)
+            }
+    }
 
 // ── Walking a planet ────────────────────────────────────────────────
-
-def lunar_sources : List GravitySource := [gravity_planet v3_zero 8.0 26.0 40.0]
-
-def lunar_scene : Scene := scene_of [sphere_entry 1 8.0 v3_zero]
 
 struct PlanetWalk {
     s : MoState,
@@ -39,37 +78,42 @@ instance Copy PlanetWalk {
 }
 
 #[terminating]
-def planet_walk_go (n : I64) (w : PlanetWalk) : PlanetWalk :=
+def walk_go (n : I64) (w : PlanetWalk) : PlanetWalk :=
     if n <= 0 then w
     else
         let up : Vec3 := v3_normalize w.p in
         let d : Vec3 := v3_normalize (v3_cross up (vec3 1.0 0.0 0.0)) in
         let st := mo_step_field tune lunar_scene Option.none w.s w.p
-            (intent3 d false false false false) (gravity_at_sources lunar_sources w.p) planet_dt in
+            (intent3 d false false false false) (gravity_at_sources lunar_sources w.p)
+            planet_dt in
         let s1 : MoState := step_state st in
         let p1 : Vec3 := step_pos st in
         let r : F64 := v3_length p1 in
-        planet_walk_go (n - 1)
+        walk_go (n - 1)
             { s := s1, p := p1, ok := w.ok && mo_grounded s1,
               lo := f64_min w.lo r, hi := f64_max w.hi r : PlanetWalk }
 
 #[test]
-def test_mo_walks_a_full_lap_around_a_planet : Bool :=
-    let start : Vec3 := vec3 0.0 8.7 0.0 in
-    let w : PlanetWalk :=
-        planet_walk_go 520 { s := mo_rest_up_for hero_xiaozhu (vec3 0.0 1.0 0.0),
-                      p := start, ok := true, lo := 8.7, hi := 8.7 : PlanetWalk } in
-    w.ok && w.lo > 8.6 && w.hi < 8.8 && w.hi - w.lo < 0.1
+def test_mo_walks_a_lap_around_lunar : Bool :=
+    match (List.first (level_planets lunar)) {
+        Option.none => false,
+        Option.some p0 =>
+            let p : Planet := p0 in
+            let start : Vec3 := level_start lunar in
+            let up : Vec3 := level_up_at lunar start in
+            let stand : Vec3 := v3_add start (v3_scale up (mo_stand + 0.01)) in
+            let radius : F64 := planet_radius p in
+            let w : PlanetWalk :=
+                walk_go 700
+                    { s := mo_rest_up_for hero_xiaozhu up, p := stand, ok := true,
+                      lo := radius + mo_stand, hi := radius + mo_stand : PlanetWalk } in
+            w.ok
+                && w.lo > radius + mo_stand - 0.1
+                && w.hi < radius + mo_stand + 0.1
+                && w.hi - w.lo < 0.1
+    }
 
 // ── The cannon ──────────────────────────────────────────────────────
-
-def orbit_sources : List GravitySource :=
-    [gravity_planet v3_zero 10.0 26.0 28.0,
-     gravity_planet (vec3 0.0 0.0 (0.0 - 34.0)) 6.0 18.0 18.0]
-
-def orbit_scene : Scene :=
-    scene_of [sphere_entry 1 10.0 v3_zero,
-              sphere_entry 2 6.0 (vec3 0.0 0.0 (0.0 - 34.0))]
 
 struct PlanetFlight {
     s : MoState,
@@ -82,21 +126,81 @@ instance Copy PlanetFlight {
 }
 
 #[terminating]
-def flight_go (n : I64) (f : PlanetFlight) : PlanetFlight :=
+def flight_go (n : I64) (target : Planet) (f : PlanetFlight) : PlanetFlight :=
     if n <= 0 || f.landed then f
     else
         let st := mo_step_field tune orbit_scene Option.none f.s f.p intent_none
             (gravity_at_sources orbit_sources f.p) planet_dt in
         let s1 : MoState := step_state st in
         let p1 : Vec3 := step_pos st in
-        let near_small : Bool := v3_distance p1 (vec3 0.0 0.0 (0.0 - 34.0)) < 6.9 in
-        flight_go (n - 1) { s := s1, p := p1, landed := mo_grounded s1 && near_small : PlanetFlight }
+        let near : Bool :=
+            v3_distance p1 (planet_centre target) < planet_radius target + mo_stand + 0.2 in
+        flight_go (n - 1) target
+            { s := s1, p := p1, landed := mo_grounded s1 && near : PlanetFlight }
 
 #[test]
 def test_the_cannon_launches_mo_to_the_small_planet : Bool :=
-    let s0 : MoState :=
-        mo_launch (mo_rest_up_for hero_xiaozhu (vec3 0.0 0.0 (0.0 - 1.0)))
-            (vec3 0.0 0.0 (0.0 - 34.0)) in
-    let f : PlanetFlight :=
-        flight_go 600 { s := s0, p := vec3 0.0 0.0 (0.0 - 10.7), landed := false : PlanetFlight } in
-    f.landed
+    match (List.first (level_cannons orbit)) {
+        Option.none => false,
+        Option.some c0 =>
+            let c := c0 in
+            let start : Vec3 := cannon_at c in
+            let up : Vec3 := level_up_at orbit start in
+            let stand : Vec3 := v3_add start (v3_scale up (mo_stand + 0.01)) in
+            let s0 : MoState :=
+                mo_launch (mo_rest_up_for hero_xiaozhu up)
+                    (v3_scale (cannon_dir c) (cannon_speed c)) in
+            match (nearest_planet (level_planets orbit) (level_goal orbit) Option.none) {
+                Option.none => false,
+                Option.some target =>
+                    let f : PlanetFlight :=
+                        flight_go 900 target
+                            { s := s0, p := stand, landed := false : PlanetFlight } in
+                    f.landed
+            }
+    }
+
+// ── Scale invariants ────────────────────────────────────────────────
+
+#[terminating]
+def laps_walkable (ps : List Planet) : Bool :=
+    match ps {
+        List.empty => true,
+        List.cons p rest =>
+            let lap : F64 := (2.0 * f64_pi * planet_radius p) / tune.run_speed in
+            lap < 6.0 && laps_walkable rest
+    }
+
+#[test]
+def test_the_planetoid_laps_are_walkable : Bool :=
+    laps_walkable (level_planets lunar) && laps_walkable (level_planets orbit)
+
+#[terminating]
+def fields_surround (ps : List Planet) : Bool :=
+    match ps {
+        List.empty => true,
+        List.cons p rest =>
+            let s : Vec3 := v3_add (planet_centre p) (v3_scale (vec3 0.0 1.0 0.0) (planet_radius p)) in
+            let a : Vec3 := gravity_sources_accel [gravity_planet_of p] s in
+            v3_length a > 0.000001 && fields_surround rest
+    }
+
+def gravity_planet_of (p : Planet) : GravitySource :=
+    gravity_planet (planet_centre p) (planet_radius p) (planet_surface_g p) (planet_field_radius p)
+
+#[test]
+def test_every_planet_field_reaches_its_surface : Bool :=
+    fields_surround (level_planets lunar) && fields_surround (level_planets orbit)
+
+#[test]
+def test_the_orbit_fields_do_not_overlap : Bool :=
+    match (level_planets orbit) {
+        List.empty => false,
+        List.cons a rest =>
+            match rest {
+                List.empty => false,
+                List.cons b _ =>
+                    let d : F64 := v3_distance (planet_centre a) (planet_centre b) in
+                    d > planet_field_radius a + planet_field_radius b
+            }
+    }

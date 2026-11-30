@@ -21,7 +21,7 @@ use init::clone {Clone}
 use forge_core::ecs {World, Spawned, spawn, insert_component, get_component_named}
 use forge_core::query {query_entities}
 use forge_math::{
-    Vec3, vec3, v3_zero, v3_add, v3_scale, v3_normalize, v3_dot, v3_cross, v3_neg,
+    Vec3, vec3, v3_zero, v3_up, v3_add, v3_scale, v3_length, v3_normalize, v3_dot, v3_cross, v3_neg,
     Mat4, mat4_mul, mat4_look_at, mat4_orthographic, mat4_transform_point, f64_abs, f64_floor, f64_of_i64
 }
 use forge_core::ecs {empty_world}
@@ -59,6 +59,9 @@ pub struct Light {
 pub struct LightEnv {
     sky : Vec3,
     ground : Vec3,
+    /// The local "up" for the hemisphere ambient and the sky horizon. Flat
+    /// worlds use `+y`; a planetoid updates it to the surface normal.
+    up : Vec3,
     fog : Vec3,
     fog_near : F64,
     fog_far : F64,
@@ -79,7 +82,7 @@ pub def env_plain : LightEnv :=
     env_new (vec3 1.0 1.0 1.0) (vec3 1.0 1.0 1.0) (vec3 1.0 1.0 1.0) 0.0 0.0
 
 pub def env_new (sky : Vec3) (ground : Vec3) (fog : Vec3) (fog_near : F64) (fog_far : F64) : LightEnv :=
-    { sky := sky, ground := ground, fog := fog, fog_near := fog_near, fog_far := fog_far,
+    { sky := sky, ground := ground, up := v3_up, fog := fog, fog_near := fog_near, fog_far := fog_far,
       sky_on := false, zenith := fog, stars := 0.0, planet_dir := vec3 0.0 1.0 0.0,
       planet_color := vec3 1.0 1.0 1.0, planet_size := 0.0 : LightEnv }
 
@@ -106,6 +109,13 @@ pub def env_sky (e : LightEnv) : Vec3 := e.sky
 
 pub def env_ground (e : LightEnv) : Vec3 := e.ground
 
+pub def env_up (e : LightEnv) : Vec3 := e.up
+
+/// `e` with a local up (normalized; a zero vector keeps `+y`).
+pub def env_with_up (e : LightEnv) (up : Vec3) : LightEnv :=
+    let l : F64 := v3_length up in
+    if l < 0.000001 then { e with up := v3_up } else { e with up := v3_scale up (1.0 / l) }
+
 pub def env_fog (e : LightEnv) : Vec3 := e.fog
 
 pub def env_fog_near (e : LightEnv) : F64 := e.fog_near
@@ -123,6 +133,11 @@ pub def light_sun (toward : Vec3) (color : Vec3) (intensity : F64) (ambient : F6
 
 /// `l` under the sky `e`.
 pub def light_with_env (l : Light) (e : LightEnv) : Light := { l with env := e }
+
+/// `l` with its environment's local up replaced (keeps focus, extent, depth,
+/// shadows and every other env field).
+pub def light_with_up (l : Light) (up : Vec3) : Light :=
+    { l with env := env_with_up l.env up }
 
 pub def light_env (l : Light) : LightEnv := l.env
 
@@ -354,3 +369,23 @@ def test_fit_contains_every_corner : Bool :=
 #[test]
 def test_plain_env_has_no_fog : Bool :=
     Bool.not (env_has_fog env_plain) && env_has_fog (env_new (vec3 1.0 1.0 1.0) (vec3 0.5 0.5 0.5) (vec3 0.8 0.9 1.0) 30.0 90.0)
+
+#[test]
+def test_env_up_defaults_to_plus_y : Bool :=
+    let u : Vec3 := env_up env_plain in
+    close 0.000001 u.x 0.0 && close 0.000001 u.y 1.0 && close 0.000001 u.z 0.0
+
+#[test]
+def test_env_with_up_normalizes_and_survives_the_sky : Bool :=
+    let e : LightEnv := env_with_up env_plain (vec3 0.0 0.0 2.0) in
+    let s : LightEnv := env_with_sky e (vec3 0.1 0.2 0.3) 0.0 (vec3 0.0 1.0 0.0) (vec3 1.0 1.0 1.0) 0.1 in
+    let u : Vec3 := env_up s in
+    close 0.000001 u.z 1.0 && close 0.000001 u.y 0.0
+
+#[test]
+def test_light_with_up_keeps_the_shadow_box : Bool :=
+    let l : Light := light_with_shadows (light_at (light_sun (vec3 0.0 1.0 0.0) (vec3 1.0 1.0 1.0) 0.5 0.4) (vec3 3.0 4.0 5.0)) 10.0 40.0 1024 in
+    let l1 : Light := light_with_up l (vec3 0.0 0.0 (0.0 - 1.0)) in
+    let f : Vec3 := light_focus l1 in
+    let u : Vec3 := env_up (light_env l1) in
+    f.x == 3.0 && f.y == 4.0 && f.z == 5.0 && close 0.000001 u.z (0.0 - 1.0)

@@ -99,13 +99,25 @@ def base_doc : GltfOut :=
     let a6 : Added := gltf_add_mesh a5.g "board" (mesh_cube 0.5) mat_board in
     a6.g
 
-def v3j (v : Vec3) : Jv := jv_nums [v.x, v.y, v.z]
+/// A level's positions and directions are stored to 1e-6. A normalized
+/// vector's full `F64.to_string` can be a 17-digit decimal that the
+/// toolchain's write/parse pair moves by an ulp, which makes an
+/// export -> import -> export trip differ in the last digits (the round-trip
+/// test compares the text). Rounding first makes the file stable, and 1e-6 is
+/// far below the game's scale.
+def num6 (x : F64) : F64 := F64.round (x * 1000000.0) / 1000000.0
+
+def v3j (v : Vec3) : Jv := jv_nums [num6 v.x, num6 v.y, num6 v.z]
+
+/// `v` with each component quantized to 1e-6 (see `num6`).
+def v3_6 (v : Vec3) : Vec3 := vec3 (num6 v.x) (num6 v.y) (num6 v.z)
 
 def one : Vec3 := vec3 1.0 1.0 1.0
 
-/// Add one node; the builder threads through.
+/// Add one node; the builder threads through. The node's transform (which the
+/// glTF writer stores directly, not through `v3j`) is quantized too.
 def put (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (scale : Vec3) (extras : Jv) : GltfOut :=
-    let a : Added := gltf_add_node g (gltf_node name mesh at quat_identity scale List.empty extras) in
+    let a : Added := gltf_add_node g (gltf_node name mesh (v3_6 at) quat_identity (v3_6 scale) List.empty extras) in
     a.g
 
 def kind_mesh (k : I64) : I64 := if k == kind_crumble then mesh_crumble else if k >= 0 && k <= 4 then k else 0
@@ -173,7 +185,7 @@ def sky_jv (s : LevelSky) : Jv :=
             kv "planet_color" (v3j s.planet_color), kv "planet_size" (jv_num s.planet_size)]
 
 def route_jv (r : List Way) : Jv :=
-    jv_arr (List.map (fn (w : Way) => jv_nums [w.at.x, w.at.y, w.at.z, I64.to_f64 w.act]) r)
+    jv_arr (List.map (fn (w : Way) => jv_nums [num6 w.at.x, num6 w.at.y, num6 w.at.z, I64.to_f64 w.act]) r)
 
 #[terminating]
 def put_planets (g : GltfOut) (ps : List Planet) (i : I64) : GltfOut :=

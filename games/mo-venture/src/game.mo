@@ -30,7 +30,7 @@ use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
 use forge_schedule {update_s, fixed_update_s, world_time, time_elapsed}
 use forge_render {
     color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
-    light_with_env, env_new, env_with_sky, light_fit_bounds
+    light_with_env, light_with_up, env_new, env_with_sky, light_fit_bounds
 }
 use forge_collide {Scene, collision_scene}
 use forge_physics {
@@ -45,9 +45,9 @@ use lib::sound {world_sound, world_clear_sounds, music_for}
 use forge_animate {animate_step, tween_step}
 use forge_app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world, app_set_clear_color, app_set_light,
-    CameraRig, Orbit, orbit_new, orbit_new_up, orbit_with_up, orbit_rig, orbit_with_limits,
+    CameraRig, Orbit, orbit_new_up, orbit_rig, orbit_with_limits, orbit_max_pitch,
     world_orbit_opt, app_add_orbit_camera,
-    world_orbit_follow, world_input, app_initial_world, input_key_pressed, hud_set,
+    world_orbit_follow_up, world_orbit_reset, world_input, app_initial_world, input_key_pressed, hud_set,
     orbit_forward, orbit_right
 }
 use forge_app::input {Input}
@@ -159,8 +159,10 @@ pub def world_level_index (world : World) : I64 :=
 
 /// Level `i` from the start: the old level's entities and run state go,
 /// the new level is spawned, the autopilot restarts its route. Time, input,
-/// the camera, the light and the HUD stay.
+/// the light and the HUD stay; the camera is reset for a planetoid level (its
+/// local up/target cannot be inherited from a flat level).
 def goto (world : World) (c : Campaign) (i : I64) : World :=
+    let lv : Level := level_of c i in
     // The old level's bodies, manifolds, commands and gravity volumes are all
     // stale in the new level.
     let base0 : World :=
@@ -168,12 +170,16 @@ def goto (world : World) (c : Campaign) (i : I64) : World :=
             (world_set_manifolds (world_clear_game (clear_level world)) empty_manifolds) in
     let base : World :=
         match take_commands base0 { Pair.pair w _ => w } in
-    let w1 : World := spawn_level_as c.looks c.hero base (level_of c i) in
+    let w1 : World := spawn_level_as c.looks c.hero base lv in
     let w2 : World := world_set_campaign w1 { levels := c.levels, index := i, looks := c.looks, hero := c.hero : Campaign } in
     // The follower's slot and intent belong to the old level.
     let w3 : World := world_set_follow_intent (world_clear_follow w2) intent_none in
-    let w4 : World := world_set_light w3 (sun_for (level_of c i)) in
-    world_set_bot w4 (bot_restart (world_bot w4))
+    let w4 : World := world_set_light w3 (sun_for lv) in
+    let w5 : World :=
+        if planetoid_level (level_of c c.index) || planetoid_level lv
+        then world_orbit_reset w4 (level_camera lv)
+        else w4 in
+    world_set_bot w5 (bot_restart (world_bot w5))
 
 /// Record `h` as the controlled hero (the HUD and level changes read it).
 def set_campaign_hero (world : World) (h : I64) : World :=
@@ -370,17 +376,41 @@ def stars_text (world : World) : String :=
 
 // ── Camera and sun ──────────────────────────────────────────────────
 
-/// Behind Mo (+z of the start), a little above, looking down the course.
-def camera_at (lv : Level) : Orbit :=
-    let up : Vec3 := level_up_at lv lv.start in
-    orbit_with_limits (orbit_new_up (v3_add lv.start (v3_scale up 1.2)) up 0.0 0.38 8.0 0.9) 3.0 18.0
+/// Does the level have gravity planetoids?
+def planetoid_level (lv : Level) : Bool :=
+    match level_planets lv {
+        List.empty => false,
+        List.cons _ _ => true
+    }
 
-pub def mo_rig (lv : Level) : CameraRig := orbit_rig (camera_at lv)
+def camera_distance (lv : Level) : F64 := if planetoid_level lv then 10.0 else 8.0
+
+def camera_pitch (lv : Level) : F64 := if planetoid_level lv then 0.6 else 0.38
+
+def camera_offset (lv : Level) : F64 := if planetoid_level lv then 1.0 else 1.2
+
+def camera_follow_offset (lv : Level) : F64 := if planetoid_level lv then 1.0 else 0.5
+
+/// Planetoids never let the camera pitch below the local horizon: the target
+/// is only ~1 unit up, so a negative pitch can put the eye inside the sphere.
+def camera_min_pitch (lv : Level) : F64 :=
+    if planetoid_level lv then 0.0 else 0.0 - orbit_max_pitch
+
+/// Behind Mo, a little above, looking down the course. Planetoids use a
+/// farther, higher camera so the whole small world fits the frame.
+pub def level_camera (lv : Level) : Orbit :=
+    let up : Vec3 := level_up_at lv lv.start in
+    orbit_with_limits
+        (orbit_new_up (v3_add lv.start (v3_scale up (camera_offset lv))) up 0.0
+            (camera_pitch lv) (camera_distance lv) 0.9)
+        3.0 18.0
+
+pub def mo_rig (lv : Level) : CameraRig := orbit_rig (level_camera lv)
 
 pub def view_orbit (world : World) : Orbit :=
     match world_orbit_opt world {
         Option.some o => o,
-        Option.none => camera_at (world_level world)
+        Option.none => level_camera (world_level world)
     }
 
 /// The page's sky colour: the clear colour, and the colour fog fades to.
@@ -401,7 +431,8 @@ pub def sun_for (lv : Level) : Light :=
             (env_with_sky (env_new (sky_sky sk) (sky_ground sk) (sky_horizon sk) (sky_fog_near sk) (sky_fog_far sk))
                 (sky_zenith sk) 1.0 (sky_planet_dir sk) (sky_planet_color sk) (sky_planet_size sk)) in
     match level_bounds lv {
-        Pair.pair lo hi => light_fit_bounds base lo hi
+        Pair.pair lo hi =>
+            light_with_up (light_fit_bounds base lo hi) (level_up_at lv lv.start)
     }
 
 /// The sun disc, far out along the light from `p` (inside the camera's far
@@ -423,8 +454,12 @@ def place_sun (world : World) (p : Vec3) : World :=
 /// The camera follows Mo, and the sun disc stays out along the light from
 /// it. The shadow box does NOT move: `sun_for` fitted it to the level.
 def follow_at (world : World) (p : Vec3) (up : Vec3) : World :=
-    let orbit : Orbit := orbit_with_up (camera_at (world_level world)) up in
-    let w1 : World := world_orbit_follow orbit (v3_add p (v3_scale up 0.5)) 6.0 world in
+    let lv : Level := world_level world in
+    // The hemisphere ambient and the sky horizon follow the local surface.
+    let lit : World := world_set_light world (light_with_up (world_light world) up) in
+    let w1 : World :=
+        world_orbit_follow_up (level_camera lv) up (camera_min_pitch lv)
+            (v3_add p (v3_scale up (camera_follow_offset lv))) 6.0 lit in
     place_sun w1 p
 
 def follow (world : World) : World :=
@@ -562,7 +597,7 @@ pub def mo_venture_levels (levels : List Level) : App :=
     let a0 : App := app_add_system a00 "mo.campaign" update_s (WorldM.modify campaign_step) in
     let aP : App := app_add_system a0 "mo.physics" fixed_update_s physics_system_game in
     let a1c : App := app_add_system aP "mo.think" update_s (WorldM.modify think_playing) in
-    let a2 : App := app_add_orbit_camera a1c (camera_at first) in
+    let a2 : App := app_add_orbit_camera a1c (level_camera first) in
     let a3 : App := app_add_system a2 "mo.animate" update_s (WorldM.modify animate_level) in
     let a5 : App := app_add_system a3 "mo.move" update_s (WorldM.modify move_playing) in
     // The play systems stop at the goal, so the win message's age (which the

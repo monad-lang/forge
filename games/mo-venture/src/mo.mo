@@ -231,6 +231,10 @@ pub def mo_with_vel (s : MoState) (v : Vec3) : MoState :=
     mk v s.grounded s.since_ground s.since_press s.since_jump s.jumping s.dashed s.air_used
        s.facing s.hero s.climbing s.ability s.ability_age s.up s.since_launch
 
+pub def mo_with_facing (s : MoState) (f : Vec3) : MoState :=
+    mk s.vel s.grounded s.since_ground s.since_press s.since_jump s.jumping s.dashed s.air_used
+       f s.hero s.climbing s.ability s.ability_age s.up s.since_launch
+
 pub def mo_with_up (s : MoState) (up : Vec3) : MoState :=
     mk s.vel s.grounded s.since_ground s.since_press s.since_jump s.jumping s.dashed s.air_used
        s.facing s.hero s.climbing s.ability s.ability_age up s.since_launch
@@ -650,14 +654,28 @@ pub def mo_position (world : World) (e : Entity) : Vec3 :=
 
 /// The rotation whose local +y is `up` and local +z is `facing` projected on
 /// the tangent plane. For `up = +y` this is `yaw_quat`.
-pub def look_quat (up0 : Vec3) (facing : Vec3) : Quat :=
+/// The unit tangent `facing` projected on the plane perpendicular to `up`,
+/// with a stable fallback when the requested facing is parallel to up. This
+/// is also the direction Mo's state should remember.
+pub def look_facing (up0 : Vec3) (facing : Vec3) : Vec3 :=
     let ul : F64 := v3_length up0 in
     let up : Vec3 := if ul < 0.000001 then v3_up else v3_scale up0 (1.0 / ul) in
     let f0 : Vec3 := tangent up facing in
     let fl : F64 := v3_length f0 in
     let f1 : Vec3 := if fl < 0.0001 then tangent up (vec3 0.0 0.0 (0.0 - 1.0)) else f0 in
     let fl1 : F64 := v3_length f1 in
-    let fwd : Vec3 := if fl1 < 0.0001 then tangent up (vec3 1.0 0.0 0.0) else v3_scale f1 (1.0 / fl1) in
+    if fl1 >= 0.0001
+    then v3_scale f1 (1.0 / fl1)
+    else
+        let fx : Vec3 := tangent up (vec3 1.0 0.0 0.0) in
+        let fxl : F64 := v3_length fx in
+        if fxl >= 0.0001 then v3_scale fx (1.0 / fxl)
+        else v3_normalize (tangent up (vec3 0.0 0.0 1.0))
+
+pub def look_quat (up0 : Vec3) (facing : Vec3) : Quat :=
+    let ul : F64 := v3_length up0 in
+    let up : Vec3 := if ul < 0.000001 then v3_up else v3_scale up0 (1.0 / ul) in
+    let fwd : Vec3 := look_facing up facing in
     let right : Vec3 := v3_cross up fwd in
     quat_from_basis right up fwd
 

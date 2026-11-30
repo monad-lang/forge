@@ -27,7 +27,8 @@ use forge_render {
     RenderColor, color_rgb, Assets, assets_empty, MeshAdded, MaterialAdded, TextureAdded,
     assets_add_mesh, assets_add_material, assets_add_texture, texture_desc,
     filter_linear, wrap_repeat, material_textured_tiled,
-    mesh_cube, mesh_sphere, mesh_cylinder, material_flat, material_unlit, material_with_specular,
+    mesh_cube, mesh_sphere, mesh_cylinder, material_flat, material_unlit, material_textured,
+    material_with_specular,
     MeshHandle, MaterialHandle, MeshComponent, mesh_component, set_mesh
 }
 use forge_collide {
@@ -47,7 +48,8 @@ use lib::tune {tune, mo_stand}
 use lib::enemy {Enemy, enemy_name, enemy_shape, enemy_from_spec, layer_enemy}
 use lib::hero {hero_xiaozhu, hero_xiaomao, hero_next, hero_name}
 use lib::mo {
-    mo_rest_up_for, set_mo, mo_shape, mo_move_layers, look_quat, carrier_name, carrier_at, body_name,
+    MoState, mo_rest_up_for, set_mo, mo_shape, mo_move_layers, look_quat, look_facing, mo_with_facing,
+    carrier_name, carrier_at, body_name,
     player_name, companion_name, layer_world, layer_climb, layer_prop
 }
 
@@ -76,7 +78,8 @@ pub struct Looks {
     sun : MaterialHandle,
     crumble : MaterialHandle,
     hazard : MaterialHandle,
-    board : MaterialHandle
+    board : MaterialHandle,
+    planet : MaterialHandle
 }
 
 pub instance Copy Looks {
@@ -107,7 +110,7 @@ def shiny (a : Assets) (r : F64) (g : F64) (b : F64) : MaterialAdded :=
 
 pub def load : Loaded :=
     let cube : MeshAdded := assets_add_mesh assets_empty (mesh_cube 0.5) in
-    let sphere : MeshAdded := assets_add_mesh cube.assets (mesh_sphere 0.5 10 16) in
+    let sphere : MeshAdded := assets_add_mesh cube.assets (mesh_sphere 0.5 20 32) in
     let cyl : MeshAdded := assets_add_mesh sphere.assets (mesh_cylinder 0.5 1.0 16) in
     let tex_grass : TextureAdded :=
         assets_add_texture cyl.assets (texture_desc "/textures/grass.png" filter_linear wrap_repeat) in
@@ -150,14 +153,17 @@ pub def load : Loaded :=
             (material_textured_tiled tex_wood.handle (color_rgb 0.9 0.76 0.55) 0.5) in
     let hazard : MaterialAdded := assets_add_material crumble.assets (material_unlit (color_rgb 1.0 0.32 0.22)) in
     let board : MaterialAdded := mat hazard.assets 0.93 0.88 0.72 in
-    { assets := board.assets,
+    let planet : MaterialAdded :=
+        assets_add_material board.assets
+            (material_textured tex_stone.handle (color_rgb 1.0 1.0 1.0)) in
+    { assets := planet.assets,
       looks := { cube := cube.handle, sphere := sphere.handle, cylinder := cyl.handle,
                  grass := grass.handle, stone := stone.handle, wood := wood.handle, gold := gold.handle,
                  pink := pink.handle, snout := snout.handle, ginger := ginger.handle,
                  ginger_dark := ginger_dark.handle, green := green.handle, white := white.handle, dark := dark.handle,
                  spark := spark.handle, flag_off := flag_off.handle, flag_on := flag_on.handle,
                  beacon := beacon.handle, sun := sun.handle, crumble := crumble.handle, hazard := hazard.handle,
-                 board := board.handle : Looks }
+                 board := board.handle, planet := planet.handle : Looks }
       : Loaded }
 
 // ── Tags ────────────────────────────────────────────────────────────
@@ -339,11 +345,13 @@ def flag_wave : Clip :=
          []
 
 /// The gem bobs between 2.0 and 2.35 above the pad.
-def gem_bob (p : Vec3) : Clip :=
+def gem_bob_up (p : Vec3) (up : Vec3) : Clip :=
     clip [channel "" (track Property.prop_translation
-            [key_vec3 0.0 (v3_add p (vec3 0.0 2.0 0.0)) Easing.linear,
-             key_vec3 0.9 (v3_add p (vec3 0.0 2.35 0.0)) Easing.sine_in_out])]
+            [key_vec3 0.0 (v3_add p (v3_scale up 2.0)) Easing.linear,
+             key_vec3 0.9 (v3_add p (v3_scale up 2.35)) Easing.sine_in_out])]
          []
+
+def gem_bob (p : Vec3) : Clip := gem_bob_up p v3_up
 
 /// The goal at platform-top point `p`: a glowing pad, a gold cube spinning
 /// and bobbing above it, and a trigger around both.
@@ -356,7 +364,7 @@ def spawn_goal_up (lk : Looks) (w : World) (p : Vec3) (up0 : Vec3) : World :=
     let gem : Spawned :=
         shown pad.world (v3_add p (v3_scale up 2.0)) (quat_mul rot spark_tilt) (vec3 0.7 0.7 0.7)
             lk.cube lk.gold in
-    let w0 : World := set_animator gem.world gem.entity (animator (gem_bob p) LoopMode.loop_ping_pong) in
+    let w0 : World := set_animator gem.world gem.entity (animator (gem_bob_up p up) LoopMode.loop_ping_pong) in
     let w1 : World := insert_component w0 gem.entity spin_name (Any.any { speed := 1.5, tilt := spark_tilt : Spin }) in
     let trig : Spawned := spawn_transform w1 (transform_new (v3_add p (v3_scale up 1.5)) quat_identity (vec3 1.0 1.0 1.0)) in
     let w2 : World := set_collider trig.world trig.entity (collider_trigger (shape_box (vec3 1.2 1.5 1.2))) in
@@ -428,10 +436,12 @@ pub def redress_mo (lk : Looks) (h : I64) (w : World) (e : Entity) : World :=
 /// capsule and the state; the look is children (`dress_mo`).
 pub def spawn_mo_as_up (lk : Looks) (h : I64) (w : World) (p : Vec3) (up : Vec3) : Spawned :=
     let face : Vec3 := vec3 0.0 0.0 (0.0 - 1.0) in
+    let facing : Vec3 := look_facing up face in
     let stand : Vec3 := v3_add p (v3_scale up (mo_stand + 0.01)) in
     let root : Spawned := spawn_transform w (transform_new stand (look_quat up face) (vec3 1.0 1.0 1.0)) in
     let e : Entity := root.entity in
-    let w1 : World := set_mo (set_collider root.world e (mo_move_layers mo_shape)) e (mo_rest_up_for h up) in
+    let s0 : MoState := mo_with_facing (mo_rest_up_for h up) facing in
+    let w1 : World := set_mo (set_collider root.world e (mo_move_layers mo_shape)) e s0 in
     { world := dress_mo lk h w1 e, entity := e : Spawned }
 
 pub def spawn_mo_as (lk : Looks) (h : I64) (w : World) (p : Vec3) : Spawned :=
@@ -545,7 +555,7 @@ def spawn_sun (lk : Looks) (w : World) : World :=
 def spawn_planet (lk : Looks) (w : World) (p : Planet) : World :=
     let r : F64 := planet_radius p in
     let e : Spawned :=
-        shown w (planet_centre p) quat_identity (vec3 (r * 2.0) (r * 2.0) (r * 2.0)) lk.sphere lk.stone in
+        shown w (planet_centre p) quat_identity (vec3 (r * 2.0) (r * 2.0) (r * 2.0)) lk.sphere lk.planet in
     set_collider e.world e.entity (collider (shape_sphere r))
 
 #[terminating]
@@ -638,7 +648,12 @@ pub def spawn_level_as (lk : Looks) (h : I64) (w : World) (lv : Level) : World :
     let up0 : Vec3 := level_up_at lv lv.start in
     let player : Spawned := spawn_mo_as_up lk h we lv.start up0 in
     let wp : World := insert_component player.world player.entity player_name (Any.any true) in
-    let beside : Vec3 := v3_add lv.start (vec3 0.0 0.0 1.2) in
+    let side0 : Vec3 := v3_cross (vec3 1.0 0.0 0.0) up0 in
+    let side1 : Vec3 :=
+        if v3_length side0 < 0.0001
+        then v3_cross (vec3 0.0 0.0 1.0) up0
+        else side0 in
+    let beside : Vec3 := v3_add lv.start (v3_scale (v3_normalize side1) 1.2) in
     let friend : Spawned := spawn_mo_as_up lk (hero_next h) wp beside (level_up_at lv beside) in
     insert_component friend.world friend.entity companion_name (Any.any true)
 
