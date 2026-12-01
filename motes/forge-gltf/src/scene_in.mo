@@ -181,7 +181,7 @@ def lookup_mesh (ms : List MeshEntry) (i : I64) : Option MeshEntry :=
     }
 
 /// The recursive walk's state. `Copy` (identity).
-struct Walk {
+struct SceneWalk {
     world : World,
     roots : List Entity,
     nodes : List GltfImportNode,
@@ -189,8 +189,8 @@ struct Walk {
     warns : List String
 }
 
-instance Copy Walk {
-    def copy (w : Walk) : Pair Walk Walk := Pair.pair w w
+instance Copy SceneWalk {
+    def copy (w : SceneWalk) : Pair SceneWalk SceneWalk := Pair.pair w w
 }
 
 def warn_of (msg : String) (warns : List String) : List String := List.cons msg warns
@@ -220,7 +220,7 @@ def is_root (p : Option I64) : Bool :=
 def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List MeshEntry))
     (mats : Shared (List (Pair I64 MaterialHandle))) (ids : List I64)
     (parent_ix : Shared (Option I64)) (parent_e : Shared (Option Entity))
-    (depth : I64) (st : Walk) : Walk :=
+    (depth : I64) (st : SceneWalk) : SceneWalk :=
     match ids {
         List.empty => st,
         List.cons ix rest =>
@@ -269,13 +269,13 @@ def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List Mes
                                       children := node_children n, depth := depth,
                                       name := node_name n, mesh := node_mesh n, material := mat_ix,
                                       local := node_local n, extras := node_extras n : GltfImportNode } in
-                                let st1 : Walk :=
+                                let st1 : SceneWalk :=
                                     { world := w,
                                       roots := (if root then List.cons sp.entity st.roots else st.roots),
                                       nodes := List.cons nd st.nodes,
                                       visited := List.cons ix st.visited,
                                       warns := st.warns } in
-                                let st2 : Walk :=
+                                let st2 : SceneWalk :=
                                     walk_go g all meshes mats (node_children n)
                                         (Shared.of (Option.some ix))
                                         (Shared.of (Option.some sp.entity)) (depth + 1) st1 in
@@ -330,10 +330,10 @@ pub def gltf_to_world (g : GltfIn) : Result String GltfImport :=
                 Pair.pair assets_meshes warns =>
                     match assets_meshes {
                         Pair.pair assets2 meshes =>
-                            let start : Walk :=
+                            let start : SceneWalk :=
                                 { world := empty_world, roots := List.empty, nodes := List.empty,
                                   visited := List.empty, warns := warns } in
-                            let st : Walk :=
+                            let st : SceneWalk :=
                                 walk_go g nodes_s (Shared.of meshes) (Shared.of mats)
                                     (gltf_scene_roots g)
                                     (Shared.of (Option.none : Option I64))

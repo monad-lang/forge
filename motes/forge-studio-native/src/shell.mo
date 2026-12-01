@@ -5,29 +5,32 @@
 // file is a shell effect), and it never exposes a raw pointer/key event (the
 // next cut's viewport needs coordinates to orbit and pick). So this is a small
 // local loop over the same public pieces: `shell.to_canopy` for translation,
-// `canopy::dispatch` for widget state, `shell.frame_prims` for themed paint, and
-// `lib::studio_text` for glyphs (canopy_raster's own text path mirrors every mask). It is
-// deliberately the only file that reaches SDL3; `lib.mo` does not re-export it.
+// `canopy::dispatch_metrics` for widget state, `shell.frame_prims` for themed paint,
+// and `shell.paint_font_images` for glyphs (canopy's raster text path is correct at
+// this pin). It is deliberately the only file that reaches SDL3; `lib.mo` does not
+// re-export it.
 
 use std::list {}
 use std::path {Path}
 use canopy {
     Element, Event, Frame, Primitive, Point, Point.origin, Rect, WidgetStates,
-    layout_frame, Frame.prims,
+    WidgetStates.record_extents,
+    FontId, FontId.of_id,
+    layout_frame, layout_frame_state, Frame.prims, Frame.items, scroll_extents,
     Drawn, Drawn.key, Drawn.bounds
 }
 use canopy::headless {Frame.elements, Frame.rects_of}
 use canopy::event {
     Routed, Routed.messages, Routed.widgets, Routed.focus_to, Routed.clipboard,
-    dispatch, pointer_after
+    dispatch_metrics, pointer_after
 }
-use canopy_layout {TextMetrics}
+use canopy_layout {TextMetrics, TextMetrics.font}
 use canopy_paint {Color}
 use canopy_theme {Theme, Theme.bg}
-use canopy_text {metrics}
-use canopy_raster {Canvas, Canvas.new}
+use canopy_text {Font, metrics}
+use canopy_raster {Canvas, Canvas.new, ImageStore, ImageStore.empty}
 use canopy_desktop {
-    frame_of, frame_prims, show, area_of, to_canopy,
+    frame_prims, paint_font_images, show, area_of, to_canopy,
     clipboard_event, copy_to_clipboard, the_font,
     draw_once, Once, Once.make, Setup,
     Probe,
@@ -37,7 +40,8 @@ use canopy_desktop {
 use sdl3 {
     init, close, ticks, wait, last_error,
     Init, Init.ok, SdlError, SdlError.message,
-    Window, Window.create, Window.close, Window.width, Window.height
+    Window, Window.create, Window.close, Window.width, Window.height,
+    start_text_input, stop_text_input
 }
 use forge_studio_core::importer {studio_document_of_gltf_buf}
 use lib::model {
@@ -46,9 +50,6 @@ use lib::model {
     model_source, model_status, node_count_text
 }
 use lib::view {studio_theme, view}
-use lib::studio_text {
-    StudioTextRenderer, studio_text_renderer_make, studio_text_paint, studio_text_probe
-}
 
 // ── Result ───────────────────────────────────────────────────────────
 
@@ -147,19 +148,19 @@ def fold_msgs (m : StudioModel) (msgs : List StudioMsg) : IO StudioModel :=
 
 // ── Painting ──────────────────────────────────────────────────────────
 
-/// Lay out the view, apply the theme, draw with the corrected text renderer,
-/// present. Returns the renderer so its glyph-mask cache survives the frame.
+/// Lay out the view, apply the theme, draw with canopy's registered font,
+/// present. The face is parsed once and threaded (`canopy_text::font` rebuilds
+/// its tables per call).
 def paint_studio (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (r : StudioTextRenderer)
-    : IO StudioTextRenderer := do {
+    (model : StudioModel) (widgets : WidgetStates) (font : Font) : IO Unit := do {
     let area : Rect := area_of w;
     let screen : Element StudioMsg := view model;
-    let f : Frame StudioMsg := layout_frame m screen area;
-    let prims : List Primitive :=
-        frame_prims (frame_of m screen area) (Frame.prims f) widgets t;
-    let r2 <- studio_text_paint r c (Theme.bg t) prims;
+    let f : Frame StudioMsg := layout_frame_state m widgets screen area;
+    let prims : List Primitive := frame_prims (Frame.items f) t;
+    let _ <- paint_font_images c prims ImageStore.empty (Theme.bg t)
+        (FontId.of_id (TextMetrics.font m)) font;
     let _ <- show w c;
-    IO.pure r2
+    IO.pure unit
 }
 
 /// The "no pending resize" size; a real request is clamped above zero.
@@ -169,7 +170,7 @@ def no_resize : Pair I64 I64 := Pair.pair 0i64 0i64
 
 def is_text_field (e : Element StudioMsg) : Bool :=
     match e {
-        Element.text_input _ _ _ => true,
+        Element.text_input _ _ _ _ _ => true,
         _ => false
     }
 
@@ -181,6 +182,15 @@ def field_at (es : List (Element StudioMsg)) (i : I64) : Bool :=
             if I64.beq i 0i64 then is_text_field e
             else field_at rest (I64.sub i 1i64)
     }
+
+/// Start SDL's text input while a field has focus, stop it otherwise. Without
+/// this an IME never shows its composition window and committed text never
+/// arrives; printable keys alone are not text input.
+def studio_text_input_sync (w : Window) (es : List (Element StudioMsg))
+    (focused : I64) : IO Bool :=
+    if field_at es focused
+    then start_text_input w
+    else stop_text_input w
 
 /// A copy/cut chord is translated into the clipboard event only when a text
 /// field has focus, exactly as `canopy_desktop::widget_loop` does.
@@ -212,7 +222,7 @@ def finish (w : Window) (frames : I64) (why : String) : IO (Result String Studio
 
 #[terminating]
 def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (r : StudioTextRenderer)
+    (model : StudioModel) (widgets : WidgetStates) (font : Font)
     (focused : I64) (pointer : Point)
     (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
     : IO (Result String StudioOutcome) := do {
@@ -225,7 +235,7 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
                 match pending {
                     Pair.pair nw nh =>
                         if Bool.and (I64.beq nw 0i64) (I64.beq nh 0i64)
-                        then loop w c m t model widgets r focused pointer
+                        then loop w c m t model widgets font focused pointer
                             frames started quit_after_ms no_resize
                         else do {
                             let cw : I64 := if I64.lt nw 320i64 then 320i64 else nw;
@@ -240,8 +250,8 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
                                 },
                                 Result.ok w2 => do {
                                     let c2 <- Canvas.new cw ch;
-                                    let r2 <- paint_studio w2 c2 m t model widgets r;
-                                    loop w2 c2 m t model widgets r2 focused pointer
+                                    let _ <- paint_studio w2 c2 m t model widgets font;
+                                    loop w2 c2 m t model widgets font focused pointer
                                         frames started quit_after_ms no_resize
                                 }
                             }
@@ -250,16 +260,16 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
             Option.some sev =>
                 match to_canopy w sev {
                     Option.none =>
-                        loop w c m t model widgets r focused pointer
+                        loop w c m t model widgets font focused pointer
                             frames started quit_after_ms pending,
                     Option.some cev =>
                         match cev {
                             Event.close_requested => finish w frames "close_requested",
                             Event.resized sz _ =>
-                                loop w c m t model widgets r focused pointer
+                                loop w c m t model widgets font focused pointer
                                     frames started quit_after_ms
                                     (Pair.pair (F64.to_i64 sz.width) (F64.to_i64 sz.height)),
-                            _ => handle_ev w c m t model widgets r focused pointer
+                            _ => handle_ev w c m t model widgets font focused pointer
                                 frames started quit_after_ms pending cev
                         }
                 }
@@ -267,25 +277,19 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     }
 }
 
-/// `canopy::event::dispatch`, bound through a typed function value.
-///
-/// A bare `dispatch` in this program is ambiguous: `canopy_desktop`'s
-/// `desktop.mo` declares a private `dispatch (w : Window) ...`, and the
-/// whole-program name resolution can pick it for the bare name (PLAN.md's
-/// G19/G25 family). The annotation here forces the routing signature, so the
-/// call cannot resolve to the window-opening one.
-def route_dispatch (es : List (Element StudioMsg)) (rs : List Rect)
-    (ws : WidgetStates) (focused : I64) (at : Point) (ev : Event) : Routed StudioMsg :=
-    let f : (List (Element StudioMsg) -> List Rect -> WidgetStates -> I64 -> Point -> Event -> Routed StudioMsg) := dispatch in
-    f es rs ws focused at ev
-
 #[terminating]
 def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (r : StudioTextRenderer)
+    (model : StudioModel) (widgets : WidgetStates) (font : Font)
     (focused : I64) (pointer : Point)
     (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
     (ev : Event) : IO (Result String StudioOutcome) := do {
-    let f : Frame StudioMsg := layout_frame m (view model) (area_of w);
+    let area : Rect := area_of w;
+    let screen : Element StudioMsg := view model;
+    // Layout first, so a scroll region knows how far its content runs; a wheel
+    // or drag then clamps against a real maximum instead of zero.
+    let ws0 : WidgetStates :=
+        WidgetStates.record_extents widgets (scroll_extents m screen area);
+    let f : Frame StudioMsg := layout_frame_state m ws0 screen area;
     let chord <- chord_for ev (Frame.elements f) focused;
     let routed_ev : Event :=
         match chord {
@@ -293,14 +297,15 @@ def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
             Option.none => ev
         };
     let routed : Routed StudioMsg :=
-        route_dispatch (Frame.elements f) (Frame.rects_of f) widgets focused pointer routed_ev;
+        dispatch_metrics m (Frame.elements f) (Frame.rects_of f) ws0 focused pointer routed_ev;
     copy_to_clipboard (Routed.clipboard routed);
     let focused2 : I64 := moved_focus routed focused;
+    let _ <- studio_text_input_sync w (Frame.elements f) focused2;
     let widgets2 : WidgetStates := Routed.widgets routed;
     let model2 <- fold_msgs model (Routed.messages routed);
     let pointer2 : Point := pointer_after pointer routed_ev;
-    let r2 <- paint_studio w c m t model2 widgets2 r;
-    loop w c m t model2 widgets2 r2 focused2 pointer2 (I64.add frames 1i64) started
+    let _ <- paint_studio w c m t model2 widgets2 font;
+    loop w c m t model2 widgets2 font focused2 pointer2 (I64.add frames 1i64) started
         quit_after_ms pending
 }
 
@@ -318,10 +323,10 @@ def open_canvas (w : Window) (initial : StudioModel) (quit_after_ms : I64)
     let c <- Canvas.new (Window.width w) (Window.height w);
     let widgets : WidgetStates := WidgetStates.empty;
     let focused : I64 := 0i64 - 1i64;
-    let r : StudioTextRenderer := studio_text_renderer_make (Shared.of (the_font unit));
-    let r2 <- paint_studio w c m t initial widgets r;
+    let font : Font := the_font unit;
+    let _ <- paint_studio w c m t initial widgets font;
     let started : I64 := ticks unit;
-    loop w c m t initial widgets r2 focused Point.origin 1i64 started quit_after_ms no_resize
+    loop w c m t initial widgets font focused Point.origin 1i64 started quit_after_ms no_resize
 }
 
 def open_window (initial : StudioModel) (quit_after_ms : I64)
@@ -458,13 +463,6 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
     if Bool.not (String.beq status "ready")
     then fail_smoke (String.concat "the initial document did not load: " status)
     else do {
-        let upright <- studio_text_probe (Shared.of (the_font unit)) 48.0;
-        let _ <- IO.println (if upright
-            then "forge-studio: text orientation upright"
-            else "forge-studio: text orientation MIRRORED");
-        if Bool.not upright
-        then fail_smoke "the glyph mask is mirrored"
-        else do {
             let screen : Element StudioMsg := view initial;
             let area : Rect := { x := 0.0, y := 0.0,
                 width := I64.to_f64 studio_width, height := I64.to_f64 studio_height };
@@ -492,6 +490,5 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
                             }
                     }
             }
-        }
     }
 }

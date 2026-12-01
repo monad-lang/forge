@@ -61,7 +61,7 @@ def node_row (m : StudioModel) (n : StudioNode) (t : Theme) : Element StudioMsg 
     let raw : String := node_row_text n in
     let label : String := if model_selected m == i then String.concat "> " raw else raw in
     let id : String := String.concat "node-" (I64.to_string i) in
-    button id label 13.0 (Theme.text t) (Length.fill) (StudioMsg.select i)
+    button t id label 13.0 (Length.fill) (StudioMsg.select i)
 
 // ── The three panes ───────────────────────────────────────────────────
 
@@ -71,13 +71,13 @@ def toolbar (m : StudioModel) (t : Theme) : Element StudioMsg :=
     Element.row 8.0 Align.align_center [
         Element.text "Forge Studio" 18.0 ink,
         Element.text "Path" 12.0 muted,
-        text_input_sized "path" (model_path m) 14.0 (Length.fixed 360.0)
+        text_input_sized t "path" (model_path m) 14.0 (Length.fixed 360.0)
             StudioMsg.path_typed,
-        button "open" "Open" 14.0 ink (Length.fixed 76.0) StudioMsg.open_path,
-        button "sample" "Sample" 14.0 ink (Length.fixed 86.0) StudioMsg.load_sample,
-        button "plugins" "Plugins" 14.0 ink (Length.fixed 90.0)
+        button t "open" "Open" 14.0 (Length.fixed 76.0) StudioMsg.open_path,
+        button t "sample" "Sample" 14.0 (Length.fixed 86.0) StudioMsg.load_sample,
+        button t "plugins" "Plugins" 14.0 (Length.fixed 90.0)
             StudioMsg.toggle_plugins_menu,
-        button "export" "Export .glb" 14.0 ink (Length.fixed 110.0) StudioMsg.export_glb,
+        button t "export" "Export .glb" 14.0 (Length.fixed 110.0) StudioMsg.export_glb,
         Element.text (model_source m) 12.0 muted
     ]
 
@@ -188,8 +188,8 @@ def plugin_row (m : StudioModel) (p : StudioPlugin) (t : Theme) : Element Studio
     let on : Bool := plugin_enabled m name in
     Element.row 8.0 Align.align_center [
         Element.text (plugin_line p) 13.0 (Theme.text t),
-        button (String.concat "plugin-" name) (if on then "Disable" else "Enable")
-            13.0 (Theme.text t) (Length.fixed 90.0)
+        button t (String.concat "plugin-" name) (if on then "Disable" else "Enable")
+            13.0 (Length.fixed 90.0)
             (StudioMsg.toggle_plugin name (Bool.not on))
     ]
 

@@ -19,11 +19,3 @@ pub use lib::model {
 }
 
 pub use lib::view {studio_theme, view}
-
-// Text is SDL-free (Canvas + canopy_text/raster only), so the native tests and
-// the shell both reach it through here.
-pub use lib::studio_text {
-    StudioTextRenderer, TextGlyphMask, TextMaskCache,
-    studio_text_renderer_make, studio_text_paint, studio_text_run, studio_text_probe,
-    studio_text_glyph_mask, studio_text_coverage, text_probe_pixel
-}

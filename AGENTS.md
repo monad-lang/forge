@@ -136,25 +136,34 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
-`abs`. The current pin `85b011a7` (the MLIR kernel write path:
-`memref.load`/`memref.store`, the counted `scf.for` walk, the kernel artifact
-cache, and the saxpy/matmul examples) has a matching nightly
-(`nightly-2026-11-30-85b011a7`), so the `MONAD_HOME` workaround is only for a
-pin newer than the newest nightly. `monadup update` installs the nightly;
-Canopy and `sdl3` themselves are git motes in `mote.toml`, not part of the
-unpacked toolchain.
+`abs`. The current pin `1694892b` (the canopy render overhaul: `DisplayList`
+chrome/caret/clip, correct text/scroll/DPI, the `mask_row` reverse fix and
+theme-aware widgets; plus the MLIR probe/verification tooling) has a matching
+nightly (`nightly-2026-12-01-1694892b`), so the `MONAD_HOME` workaround is
+only for a pin newer than the newest nightly. `monadup update` installs the
+nightly; Canopy and `sdl3` themselves are git motes in `mote.toml`, not part
+of the unpacked toolchain.
 
-### The `#[kernel]` subset (85b011a7)
+If `monad update` dies in the git-mote checkout with a git-lfs smudge error on
+`fixtures/canopy/*.ppm`, rerun it with `GIT_LFS_SKIP_SMUDGE=1`. The bare
+mirror monad creates has no LFS remote, and those repo-root fixtures are not
+part of any mote's checksum, so skipping the smudge is safe for this
+workspace.
+
+### The `#[kernel]` subset (1694892b)
 
 `monad kernels <file-or-mote> -v` is the diagnostic; a kernel that is not
 ready still compiles as its ordinary body, and `__ref` bodies are the
-differential oracle. The limits that bite when writing one:
+differential oracle. `monad kernels --probe-dir` writes a per-kernel
+`mlir-runner` probe (and `mlir-runner` needs `-e`); `MONAD_KERNEL=off` builds
+the reference bodies. The limits that bite when writing one:
 
-- **Every explicit `I64` parameter is a call-site-literal dimension**
-  (`mono.mo`'s `dim_positions_of`). Runtime `I64` scalars are not expressible;
-  pass data through a `Buf` or use a non-`I64` scalar.
-- Buf shapes are flat and static; dimensions are literal at the call site and
-  every call site must agree.
+- **A dimension is an `I64` parameter that follows a `Buf`** (a run of
+  consecutive `I64`s after the buffer all count); a standalone `I64` is an
+  ordinary scalar. Every dimension value must be a call-site integer literal
+  (`plan.mo`'s `first_site_dims`), and every call site must agree -- so a
+  runtime-sized buffer cannot be a kernel argument.
+- Buf shapes are flat and static.
 - The subset emits `I64`/`F32`/`F64` arithmetic, `I64` comparisons,
   `memref.load/store` and counted `scf.for` walks — **no `U8`↔`I64` casts**
   (so a `Buf U8` pixel cannot enter arithmetic) and no non-`I64` literals
@@ -220,11 +229,15 @@ differential oracle. The limits that bite when writing one:
   collisions that per-mote `check` does not see: `Color` (`forge_render` vs
   `canopy_paint`), `Transform` (`forge_scene` vs `canopy_text`) and `close`
   (`forge_render::light` vs `sdl3`) were renamed at their declarations to
-  `RenderColor`, `NodeTransform` and `close_enough`; a bare `dispatch`, `run`
-  or `Outcome` can resolve to `canopy_desktop`'s same-named def, so the native
-  shell binds `dispatch` through a typed `route_dispatch` wrapper and names its
-  entry points `run_studio` / `StudioOutcome`. When adding a type or a
-  top-level def that Canopy also names, give it a Forge-specific name. A
+  `RenderColor`, `NodeTransform` and `close_enough`; `run` or `Outcome` can
+  resolve to `canopy_desktop`'s same-named def, so the native shell names its
+  entry points `run_studio` / `StudioOutcome` and calls
+  `canopy::event::dispatch_metrics` (the bare `dispatch` is private at this
+  pin). `Walk` is declared privately by both `forge_gltf::scene_in` and
+  `canopy::render`, and the whole-program test driver can elaborate neither,
+  so the Forge type is `SceneWalk` (private, not a public API change). When
+  adding a type or a top-level def that Canopy also names, give it a
+  Forge-specific name. A
   *dependency* can collide the same way: depending on `parsec` pulls its
   `Bytes` struct in alongside `canopy_text::bytes::Bytes`, and the native build
   fails to elaborate both (G32). Prefer a small direct reader over adding a
@@ -240,18 +253,19 @@ differential oracle. The limits that bite when writing one:
   binary never links WebGL externs. Put logic in native modules and test
   it there; the web side gets only thin glue.
 - `motes/forge-studio-native` is the desktop display. Its `lib.mo` re-exports
-  `model`, `view` and the SDL-free `studio_text`; `shell.mo` is the one file
+  the pure `model` and `view`; `shell.mo` is the one file
   that reaches SDL3 and `canopy_desktop`, so `monad test` never links SDL. The
   shell owns a local event loop because `canopy_desktop::run_widgets` cannot
   perform IO and does not expose raw pointer/key events; keep that loop small
-  and borrow Canopy's `to_canopy`/`dispatch`/`frame_prims`/`show` rather than
-  reimplementing them.
-- **Text in the native Studio goes through `src/studio_text.mo`, never
-  `canopy_desktop::paint_font`.** `canopy_raster::mask_row` mirrors every glyph
-  row (PLAN.md G34), so the module builds masks from `canopy_text` outlines and
-  the public coverage helpers with the row reversed, owns the mask cache, and
-  is threaded through the loop (the font is parsed once). A fix upstream
-  collapses this to a delegation.
+  and borrow Canopy's `to_canopy`/`dispatch_metrics`/`frame_prims`/
+  `paint_font_images`/`show` rather than reimplementing them.
+- **Text in the native Studio goes through canopy's registered-font paint**
+  (`canopy_desktop::paint_font_images` over `layout_frame_state` +
+  `frame_prims (Frame.items f)`). `canopy_raster::mask_row` was fixed upstream
+  at `1694892b` (PLAN.md G34, closed), so there is no Forge-side text path;
+  parse the bundled face once and thread it. Widget builders take the `Theme`
+  first (`button t id label px size msg`, `text_input_sized t …`), and
+  `Element.text_input` carries five fields (`id value px ink on_input`).
 - The native canvas is the window's **logical** size, 1:1 with the texture
   `Window.create` allocates; a density-scaled canvas only uploads its top-left
   region (G35). `Event.resized` is coalesced: the loop records the size and
@@ -264,9 +278,7 @@ differential oracle. The limits that bite when writing one:
 - The native shell carries `[affine] mode = "warn"` for the same reason
   `canopy_desktop` does (the window, canvas and element values are read many
   times per turn). The pure `model`/`view` modules must stay warning-free; do
-  not let a new affine warning there pass. `studio_text` gives its immutable
-  structs identity `Copy` instances so its own warnings stay out of the shell's
-  noise.
+  not let a new affine warning there pass.
 - `forge-gltf` reads and writes both `.gltf` and `.glb`. `glb.mo` is the
   container (direct `Buf` offsets: magic, version, length, JSON/BIN chunks);
   `gltf.mo` is the document (`gltf_read_buf`, `gltf_glb`, `gltf_to_glb`,
