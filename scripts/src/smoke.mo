@@ -1,10 +1,10 @@
 // Build the forge web apps and drive them over monad's recording stub DOM +
 // stub WebGL in Node (CI has no browser).
 //
-// The build is `forge_scripts::web`'s, the lock dance is its
-// `with_lock_copies`, and the selection is `forge_scripts::args`'s. What is
-// left here is what a smoke actually is: which harness, which GL modes, and
-// the first-failure-wins status.
+// The build is `forge_scripts::web`'s, and the selection is
+// `forge_scripts::args`'s. What is left here is what a smoke actually is:
+// which harness, which GL modes, and the first-failure-wins status. A member
+// build reads the workspace-root lock, so there is no lock copy.
 //
 // The stubs (`stub_dom.mjs`, `stub_gl.mjs`) are not shipped with the toolchain
 // either, so they come from the same monad checkout at the pinned rev.
@@ -13,7 +13,7 @@ use std::path {Path}
 use std::process {exec_cmd, Proc.shell_quote}
 use forge_scripts::repo {say_err, monad_bin, run_in, status_ok, keep_first, env_flag}
 use forge_scripts::web {
-    out_dir, stage_smoke_stubs, build_unless_no_build, with_lock_copies,
+    out_dir, stage_smoke_stubs, build_unless_no_build,
 }
 
 /// One app's smoke: build (unless `NO_BUILD`), stage its harness, then run it
@@ -108,25 +108,16 @@ pub def smoke_no_autopilot (root : String) : IO I64 := do {
     exec_cmd "sh" ["-c", line]
 }
 
-/// The members that reach `web_wasm` on the way to the assets tool.
-pub def levels_lock_targets : List String :=
-    ["games/mo-venture-assets", "games/mo-venture", "motes/forge-app", "motes/forge-webgl"]
-
-/// Build the assets tool with the root lock copied into each member that
-/// reaches `web_wasm`.
+/// Build the assets tool. A member build reads the workspace-root lock, so no
+/// lock copy is needed.
 def build_levels_tool (root : String) (tool : String) : IO I64 := do {
     let monad <- monad_bin;
-    with_lock_copies root levels_lock_targets
-        (fn (_ : Unit) => run_in root monad ["build", "games/mo-venture-assets", "-o", tool])
+    run_in root monad ["build", "games/mo-venture-assets", "-o", tool]
 }
 
 /// The shipped glTF levels must be exactly what the code levels export: the
 /// native playthroughs test the code, the page plays the files.
 /// `mo-venture-assets check` compares them.
-///
-/// It is a member build that reaches `web_wasm`, so the root lock is copied in
-/// for the build and removed again (PLAN.md G2) -- the shared dance, since this
-/// builds a different mote from the web apps.
 ///
 /// `NO_BUILD` skips the build when the tool is already there, which is what
 /// makes `web-smoke` on a warm tree cost only the smokes.

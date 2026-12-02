@@ -88,15 +88,17 @@ The next cut adds the centre pane:
    write) are written as `Buf`-parameterized functions with the scalar
    signatures the `#[kernel]` subset accepts.
 
-**Why no kernel yet.** The MLIR backend at the `1694892b` pin lowers the
+**Why no kernel yet.** The MLIR backend at the `7a9bd5e2` pin lowers the
 memref write path (a writable `#[kernel]` returns `IO Unit`, `Buf` load/store,
 and one counted `scf.for` walk), and it now carries the verification tooling:
 per-kernel probe modules, `monad kernels --probe-dir`, `mlir-runner -e`, a
-kill-gate bench, and `MONAD_KERNEL=off`. The subset itself did not grow. A
-`Buf`'s shape still comes only from call-site integer literals
-(`first_site_dims`), so the runtime-sized canvas and glyph masks cannot be
-kernel memrefs; and `scalar.mo` emits no `U8`↔`I64` casts, so byte pixels
-cannot enter arithmetic (PLAN.md G37). The intended first kernel remains the
+kill-gate bench, and `MONAD_KERNEL=off`. It also fixes the inlined
+buffer-read `Pair` destructure (`iota_buf_pair`), so a kernel's
+`Buf.get_*` lowers. The shape limits remain: a `Buf`'s shape still comes
+only from call-site integer literals (`first_site_dims`), so the
+runtime-sized canvas and glyph masks cannot be kernel memrefs; and
+`scalar.mo` emits no `U8`↔`I64` casts, so byte pixels cannot enter
+arithmetic (PLAN.md G37). The intended first kernel remains the
 per-frame coverage blend (or, later, the viewport rasterizer); both need that
 subset extension. `mlir-opt`/`mlir-translate`/`llc` also need to be on `PATH`
 (add `pkgs.llvmPackages.mlir` to `devenv.nix` then).
@@ -123,8 +125,8 @@ LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
 
 ## Verified
 
-- 29/29 native tests (`monad test motes/forge-studio-native`, with the G2
-  lock copy): 20 model, 2 text (`src/tests/text_tests.mo`) and 7 view.
+- 29/29 native tests (`monad test motes/forge-studio-native`, one root
+  `mote.lock`): 20 model, 2 text (`src/tests/text_tests.mo`) and 7 view.
 - The text tests pin canopy's mask orientation (`F` at 48 px: a fully covered
   pixel whose mirror is empty) and the painter (`State.with_font` +
   `draw_with`: ink on the stem, background at the mirror).

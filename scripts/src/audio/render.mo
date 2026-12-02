@@ -10,7 +10,9 @@
 // place. `Array F64` cannot serve: its `set` is copy-then-write, which for a
 // twenty-second track means millions of full-array copies.
 
-use std::buf {Buf, Buf.new_f64, Buf.get_f64, Buf.set_f64, Buf.length}
+// `init/buf` is the real surface; `std/buf`'s shim re-exports an explicit
+// name list that does not yet include `Buf.new_f64`.
+use init::buf {Buf, Buf.new_f64, Buf.get_f64, Buf.set_f64, Buf.length}
 use forge_scripts::audio::noise {Noise, noise_of, noise_next}
 use forge_scripts::audio::synth {
     env_at, wave_at, fract_of, biquad_coeffs, biquad_step,

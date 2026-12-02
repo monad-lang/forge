@@ -73,7 +73,8 @@ path = "scripts/native-smoke.mo"
 path = "scripts"
 
 # Convert a `.gltf`/`.glb` document to `.glb` with forge-gltf's document bridge.
-# The script's own build needs `MONAD_FEATURES=std/buf` (the devshell sets it).
+# The script's own build needs `MONAD_FEATURES=init/buf,std/buf` (the devshell
+# sets it).
 [[script]]
 name = "gltf-convert"
 path = "scripts/gltf-convert.mo"

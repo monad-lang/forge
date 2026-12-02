@@ -10,8 +10,8 @@ edition = "2026"
 # caller's `Buf` by offset directly (a GLB is length-prefixed); it deliberately
 # does not use parsec, whose `Bytes` type collides with `canopy_text`'s in a
 # whole-program native build (PLAN.md's gap table). The document-level
-# conversion lives in `gltf.mo`, so this mote needs no `std/buf` feature (the
-# caller that reads a file or a fetch into a `Buf` does).
+# conversion lives in `gltf.mo`, so this mote needs no `init/buf`/`std/buf`
+# feature (the caller that reads a file or a fetch into a `Buf` does).
 #
 # It does NOT use the `json` mote: that parser reads `1.5` as the integer 1
 # (see PLAN.md's gap table), and glTF is all decimals. `lib::jv` is a small

@@ -21,7 +21,7 @@
 //   repo         where the checkout is, which compiler, env, child processes
 //   apps         the app table (mote, bin, page) every web script names
 //   lock         a pinned commit out of mote.lock
-//   web          the wasm build, the G2 lock dance, the build-unless-NO_BUILD step
+//   web          the wasm build, the generated JS, the build-unless-NO_BUILD step
 //   smoke        the stub-GL harnesses, the mode loop, the levels check
 //   audio::      the WAV writer, the oscillators, the noise, the track tables
 //   audio_assets the asset table over `audio::`, which render-audio renders
@@ -51,14 +51,12 @@ pub use forge_scripts::repo {
 }
 
 pub use forge_scripts::web {
-    BuildRequest, build_request, out_dir, lock_copy_targets, web_build,
-    pinned_rev, copy_locks, remove_locks, with_lock_copies,
+    BuildRequest, build_request, out_dir, web_build, pinned_rev,
     build_unless_no_build, stage_smoke_stubs,
 }
 
 pub use forge_scripts::smoke {
     modes_for, smoke_app, smoke_coop, smoke_no_autopilot, levels_check,
-    levels_lock_targets,
 }
 
 pub use forge_scripts::audio_assets {audio_dir, render_all, tracked_files}

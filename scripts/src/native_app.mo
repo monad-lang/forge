@@ -8,7 +8,6 @@
 
 use std::process {exec_cmd, Proc.capture, Proc.shell_quote}
 use forge_scripts::repo {say, fail_as, monad_bin, run_in, env_flag, status_ok}
-use forge_scripts::web {with_lock_copies}
 
 /// The mote and bin every native command names, once.
 pub def native_mote : String := "motes/forge-studio-native"
@@ -57,10 +56,10 @@ pub def native_smoke (root : String) : IO I64 := do {
     let skip : Bool := env_flag "NO_BUILD";
     let build <- if skip
         then IO.pure 0i64
-        else with_lock_copies root [native_mote] (fn (_ : Unit) => do {
+        else do {
             let monad <- monad_bin;
             run_in root monad (native_build_args (native_out root))
-        });
+        };
     if Bool.not (status_ok build)
     then fail_as "native-smoke" "the native build failed" (report_build build)
     else do {

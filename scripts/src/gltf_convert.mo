@@ -8,8 +8,9 @@
 // single buffer as the BIN chunk. A `.glb` input needs an explicit output so
 // the tool never overwrites the file it just read.
 //
-// `IO.read_file_buf` is the `std/buf` native, so the script's own build needs
-// the devshell's `MONAD_FEATURES=std/buf`.
+// `IO.read_file_buf` is the `std/buf` reader over `init/buf`'s `Buf`
+// natives, so the script's own build needs the devshell's
+// `MONAD_FEATURES=init/buf,std/buf`.
 
 use std::path {Path}
 use init::shared {Shared}

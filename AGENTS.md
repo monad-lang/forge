@@ -15,7 +15,7 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 |---|---|---|
 | typecheck all | `monad check -w` | ~5–10 min, run in background |
 | test all (the real gate) | `monad test -w` | ~10+ min, run in background |
-| one mote, fast | copy the lock in first (below) | ~2–3 min |
+| one mote, fast | `monad test motes/<mote>` (reads the root lock) | ~2–3 min |
 | typecheck / test the scripts | `monad check scripts`, `monad test scripts` | seconds / ~1 min |
 | wasm build + Node smoke | `monad script web-smoke [demo\|mo-venture\|studio\|coop\|levels]` | ~3 min per app |
 | serve the demo / the game | `monad script web-serve [mo-venture\|studio]` (port 8080) | |
@@ -31,15 +31,13 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 - **`monad check` passing is not enough.** Some failures only show up in
   `monad test`, at lowering or at run time. Before calling work done, run
   `test`.
-- **Member-scoped commands** (`monad test motes/forge-app`) fail with
-  "web_wasm not in mote.lock" (G2). For a quick single-mote loop, copy the
-  root lock into the mote for the duration of the command, then remove it,
-  and never commit it:
-  `for d in motes/forge-app motes/forge-webgl motes/forge-studio-native games/mo-venture; do cp mote.lock $d/mote.lock; done`,
-  run `monad test motes/forge-app` (or `games/mo-venture`), then
-  `rm -f motes/forge-app/mote.lock motes/forge-webgl/mote.lock motes/forge-studio-native/mote.lock games/mo-venture/mote.lock`.
-  Motes that don't reach `web_wasm` (forge-core, forge-math, forge-collide,
-  ...) test without the copies.
+- **Member-scoped commands read the workspace root's `mote.lock`.**
+  `monad test motes/forge-app` and `monad build games/mo-venture-assets`
+  resolve the root lock directly (monad `856591f7`, `Mote.read_lock_for` /
+  `Build.read_lock_for`), so a member that inherits `web_wasm` needs no
+  lock copy. There is exactly one `mote.lock`, at the root; never copy it
+  into a member. A leftover member lock is ignored (the root wins) but is
+  still a mistake to commit.
 - `games/mo-venture` compiles slowly (minutes per file); run its tests in
   the background.
 - Don't put `rm` inside `bash -c '...'`: the harness blocks the whole
@@ -78,7 +76,7 @@ the part specific to it:
 | `repo.mo` | checkout root, `$MONAD`/`$MONAD_SRC`/`$PORT`, env flags, `run_in`, `fail_as`, `keep_first` |
 | `apps.mo` | the app table (`demo`, `mo-venture`, `studio` -> mote, bin, page) |
 | `lock.mo` | one pinned commit out of `mote.lock`, by mote name |
-| `web.mo` | the wasm build, the G2 lock dance (`with_lock_copies`), `build_unless_no_build` |
+| `web.mo` | the wasm build, the generated web JS, `build_unless_no_build` |
 | `smoke.mo` | the stub-GL harnesses, the GL-mode loop, the levels check |
 | `audio/` | the WAV writer, oscillators, noise, the track tables |
 | `audio_assets.mo` | the asset table over `audio/`: which effects and loops, their rates, and the write-or-check step `render-audio` runs |
@@ -97,12 +95,11 @@ The rules that fall out of that split, and are worth keeping:
   app is a usage error (`2`) and a build that ran and failed answers its own
   status (`1`). The shell got that from `set -e` plus `web-build.sh`'s
   `exit 2`, so the returned code is part of the contract.
-- **A member build that reaches `web_wasm` wraps its child in
-  `with_lock_copies`** (PLAN.md G2). Never `cp` + `rm` by hand: the removal is
-  the half that gets forgotten, and a forgotten copy is a lock that would be
-  committed. The native Studio build uses the same helper; `native_app.mo` is
-  the one non-wasm build, so it owns its `NO_BUILD` check rather than going
-  through the wasm app table's `build_unless_no_build`.
+- **A member build reads the root lock; do not copy it into the member.**
+  Monad resolves a member's workspace-root lock (G2 is fixed upstream), so
+  the wasm, assets-tool and native builds all run directly. `native_app.mo`
+  is the one non-wasm build, so it owns its `NO_BUILD` check rather than
+  going through the wasm app table's `build_unless_no_build`.
 - **`fail_as "label" message code`** is the one way a script reports a failure,
   so every message keeps its `web-build:`/`web-serve:` prefix.
 - **A multi-step script folds with `keep_first`**, so it reports the first
@@ -136,21 +133,23 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
-`abs`. The current pin `1694892b` (the canopy render overhaul: `DisplayList`
-chrome/caret/clip, correct text/scroll/DPI, the `mask_row` reverse fix and
-theme-aware widgets; plus the MLIR probe/verification tooling) has a matching
-nightly (`nightly-2026-12-01-1694892b`), so the `MONAD_HOME` workaround is
+`abs`. The current pin `7a9bd5e2` (the `Buf`/`ByteBuf` move to `init` with
+`Pair`-returning reads, generated web JS, and the GPU/MLIR kernel work,
+including the inlined buffer-read `Pair` destructure fix) has a matching
+nightly (`nightly-2026-12-02-7a9bd5e2`), so the `MONAD_HOME` workaround is
 only for a pin newer than the newest nightly. `monadup update` installs the
-nightly; Canopy and `sdl3` themselves are git motes in `mote.toml`, not part
-of the unpacked toolchain.
+newest nightly; `monadup install <tag>` installs a specific one. Canopy and
+`sdl3` themselves are git motes in `mote.toml`, not part of the unpacked
+toolchain.
 
-If `monad update` dies in the git-mote checkout with a git-lfs smudge error on
-`fixtures/canopy/*.ppm`, rerun it with `GIT_LFS_SKIP_SMUDGE=1`. The bare
-mirror monad creates has no LFS remote, and those repo-root fixtures are not
-part of any mote's checksum, so skipping the smudge is safe for this
-workspace.
+If `monad fetch`/`monad update` dies in the git-mote checkout with a git-lfs
+smudge error on `fixtures/canopy/*.ppm`, rerun it with
+`GIT_LFS_SKIP_SMUDGE=1`. The bare mirror monad creates has no LFS remote, and
+those repo-root fixtures are not part of any mote's checksum, so skipping the
+smudge is safe for this workspace. Do not set it devshell-wide: Forge's own
+`games/mo-venture/web/audio/*.wav` assets are LFS files that must smudge.
 
-### The `#[kernel]` subset (1694892b)
+### The `#[kernel]` subset (7a9bd5e2)
 
 `monad kernels <file-or-mote> -v` is the diagnostic; a kernel that is not
 ready still compiles as its ordinary body, and `__ref` bodies are the
@@ -164,11 +163,18 @@ the reference bodies. The limits that bite when writing one:
   (`plan.mo`'s `first_site_dims`), and every call site must agree -- so a
   runtime-sized buffer cannot be a kernel argument.
 - Buf shapes are flat and static.
+- A kernel's `Buf.get_*` call lowers: its surface result is a `Pair`, and
+  `7a9bd5e2`'s `iota_buf_pair` substitutes the read for the value field
+  (the handle field must not be named, or the kernel gets a `hole`
+  diagnostic).
 - The subset emits `I64`/`F32`/`F64` arithmetic, `I64` comparisons,
   `memref.load/store` and counted `scf.for` walks — **no `U8`↔`I64` casts**
   (so a `Buf U8` pixel cannot enter arithmetic) and no non-`I64` literals
   (they emit as `i64` while tracked as `i8`). This is why the glyph blit
   kernel is deferred (PLAN.md G37).
+- GPU kernels exist too: `--gpu-dir` writes the assembled GPU module and the
+  NVVM pipeline maps the outermost counted walk to a 1-D grid; Forge builds
+  none.
 - `mlir-opt`/`mlir-translate`/`llc` must be on `PATH` for a kernel to lower;
   without them the ordinary body runs. They are not in the devshell yet (a
   future kernel cut adds `pkgs.llvmPackages.mlir`).
@@ -284,8 +290,9 @@ the reference bodies. The limits that bite when writing one:
   `gltf.mo` is the document (`gltf_read_buf`, `gltf_glb`, `gltf_to_glb`,
   `world_to_glb`). Never decode the BIN chunk through `String` (lossy for
   invalid UTF-8) -- slice the `Buf` by offset. The pure library and its tests
-  need no `std/buf`; the callers that build a `Buf` (`IO.read_file_buf`,
-  `Buf.of_bytebuf`) do, and `devenv.nix` sets `MONAD_FEATURES=std/buf`.
+  need no `init/buf`/`std/buf`; the callers that build a `Buf`
+  (`IO.read_file_buf`, `Buf.of_bytebuf`) do, and `devenv.nix` sets
+  `MONAD_FEATURES=init/buf,std/buf` (the two move together).
 - Backend-neutral rendering decisions go in `forge-render`
   (`frame_plan`). `forge-webgl` only executes a `FramePlan`.
 - A game lives in `games/<name>`: game logic in native modules with tests,

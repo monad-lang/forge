@@ -47,11 +47,12 @@ in
 
   # The `.glb` open/convert path builds a `Buf U8` from a file
   # (`IO.read_file_buf`), and the web Studio builds one from a fetch
-  # (`Buf.of_bytebuf`). Those constructors are the off-by-default `std/buf`
-  # feature, and the active nightly (1694892b) codegens them; the gltf and
-  # Studio builds below exercise that path. The pure forge-gltf library
-  # compiles without it.
-  env.MONAD_FEATURES = "std/buf";
+  # (`Buf.of_bytebuf`). The constructors are the off-by-default `init/buf`
+  # feature; `std/buf` gates the `std/io.mo` readers built on them, so the
+  # two move together (`init/mote.toml`, `std/mote.toml`). The active
+  # nightly (7a9bd5e2) codegens them; the gltf and Studio builds below
+  # exercise that path. The pure forge-gltf library compiles without it.
+  env.MONAD_FEATURES = "init/buf,std/buf";
 
   # https://devenv.sh/basics/
   enterShell = "";

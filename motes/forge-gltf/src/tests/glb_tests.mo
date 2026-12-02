@@ -2,7 +2,7 @@
 //
 // The parser tests build their `Buf` with the unconditional `Buf.new_u8` /
 // `Buf.set_u8` natives (`std/src/buf_tests.mo`'s pattern), so they run without
-// the `std/buf` feature the file/fetch callers need.
+// the `init/buf`/`std/buf` features the file/fetch callers need.
 
 use std::list {}
 use std::buf {Buf}
@@ -20,7 +20,7 @@ use lib::gltf {
     gltf_text, gltf_glb, gltf_read_glb, gltf_read_buf, gltf_to_glb, gltf_mesh
 }
 
-// ── A Buf from a byte list (no `std/buf` feature) ────────────────────
+// ── A Buf from a byte list (no `buf` feature) ────────────────────────
 
 #[terminating]
 def glb_fill_buf (s : Shared (Buf U8)) (xs : List U8) (i : I64) : IO Unit :=
