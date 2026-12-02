@@ -339,3 +339,8 @@ the smallest example, see `motes/forge-app/src/main.mo`:
    #[export "c"]
    def oak_tick : IO Unit := web_tick
    ```
+
+## License
+
+Forge is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE)
+for the full text.

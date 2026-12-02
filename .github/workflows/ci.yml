@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: forge-studio
+
+jobs:
+  test:
+    # A self-hosted runner must never execute a fork's pull request.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, linux, monad-heavy]
+    timeout-minutes: 120
+    env:
+      MONAD_SRC: ${{ github.workspace }}/monad
+    steps:
+      - name: Check out Forge
+        uses: actions/checkout@v4
+        with:
+          path: forge-studio
+          lfs: false
+
+      - name: Resolve the monad pin and its nightly tag
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(grep '^git_commit' mote.lock | sort | uniq -c | sort -rn | head -1 \
+                | awk '{print $NF}' | tr -d '"')
+          short=${sha:0:8}
+          tag=$(git ls-remote --tags --refs https://github.com/monad-lang/monad.git \
+                "refs/tags/nightly-*-$short" | awk -F/ '{print $NF}' | sort -r | head -1)
+          test -n "$sha"
+          test -n "$tag"
+          { echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "MONAD_SHA=$sha"
+            echo "MONAD_SHORT=$short"
+            echo "MONAD_TAG=$tag"
+          } >> "$GITHUB_ENV"
+
+      - name: Check out the monad sources at the pin
+        uses: actions/checkout@v4
+        with:
+          repository: monad-lang/monad
+          ref: ${{ steps.pin.outputs.sha }}
+          path: monad
+          lfs: false
+
+      - name: Assert the runner toolchain matches the pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v devenv
+          command -v monad
+          echo "runner monad: $(monad version)"
+          if ! monad version | grep -q "^${MONAD_SHA:0:7}"; then
+            echo "runner monad is not the pin $MONAD_SHA (expected nightly $MONAD_TAG)."
+            echo "Update the runner with: monadup install $MONAD_TAG && monadup use $MONAD_TAG"
+            exit 1
+          fi
+
+      - name: Fetch the lock's git motes
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: monad fetch
+
+      - name: monad test -w
+        run: devenv shell -- monad test -w
+
+  studio:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 60
+    env:
+      MONAD_SRC: ${{ github.workspace }}/monad
+    steps:
+      - name: Check out Forge
+        uses: actions/checkout@v4
+        with:
+          path: forge-studio
+          lfs: false
+
+      - name: Resolve the monad pin and its nightly tag
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(grep '^git_commit' mote.lock | sort | uniq -c | sort -rn | head -1 \
+                | awk '{print $NF}' | tr -d '"')
+          short=${sha:0:8}
+          tag=$(git ls-remote --tags --refs https://github.com/monad-lang/monad.git \
+                "refs/tags/nightly-*-$short" | awk -F/ '{print $NF}' | sort -r | head -1)
+          test -n "$sha"
+          test -n "$tag"
+          { echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "MONAD_SHA=$sha"
+            echo "MONAD_SHORT=$short"
+            echo "MONAD_TAG=$tag"
+          } >> "$GITHUB_ENV"
+
+      - name: Check out the monad sources at the pin
+        uses: actions/checkout@v4
+        with:
+          repository: monad-lang/monad
+          ref: ${{ steps.pin.outputs.sha }}
+          path: monad
+          lfs: false
+
+      - name: Assert the runner toolchain matches the pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v devenv
+          command -v monad
+          echo "runner monad: $(monad version)"
+          if ! monad version | grep -q "^${MONAD_SHA:0:7}"; then
+            echo "runner monad is not the pin $MONAD_SHA (expected nightly $MONAD_TAG)."
+            echo "Update the runner with: monadup install $MONAD_TAG && monadup use $MONAD_TAG"
+            exit 1
+          fi
+
+      - name: Fetch the lock's git motes
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: monad fetch
+
+      - name: Build the web Studio
+        run: devenv shell -- monad script web-build studio
+
+      - name: Build and smoke the native Studio
+        run: devenv shell -- monad script native-smoke

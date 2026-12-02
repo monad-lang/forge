@@ -1,0 +1,4 @@
+# The monad repo's self-hosted Linux runners carry this custom label.
+self-hosted-runner:
+  labels:
+    - monad-heavy
