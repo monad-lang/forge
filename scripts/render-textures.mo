@@ -5,10 +5,13 @@
 //
 // (The `--` matters: without it `--check` is read by the script runner.)
 //
-// The work is `forge_scripts::texture_assets`; this file parses argv and
-// reports.
+// The work is `forge_scripts::texture_assets`; this file declares the clap
+// spec and reports.
 
-use forge_scripts::args {has_flag}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.flag, Cli.flag_set, Cli.Parsed
+}
+use clap::parse {Cli.run}
 use forge_scripts::repo {repo_root_or, say, say_err, status_ok}
 use forge_scripts::texture_assets {textures_dir, render_textures, texture_count}
 
@@ -32,13 +35,21 @@ pub def render_textures_at (root : String) (do_check : Bool) : IO I64 := do {
     }
 }
 
-def render_textures_main (args : List String) : IO I64 := do {
-    let do_check : Bool := has_flag "--check" args;
+def render_textures_run (do_check : Bool) : IO I64 := do {
     let root <- repo_root_or "render-textures";
-    match root {
+    match (root) {
         Option.none => IO.pure 1,
-        Option.some r => render_textures_at r do_check
+        Option.some r => render_textures_at r do_check,
     }
 }
 
-def main (args : List String) : IO I64 := render_textures_main args
+def render_textures_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.flag "check" "" "fail if any file is out of date instead of writing"]
+        (Cli.command "render-textures" "Render Mo Venture's tiled surface textures (or check them)")
+
+def render_textures_decode (p : Cli.Parsed) : Result String Bool :=
+    Result.ok (Cli.flag_set "check" p)
+
+def main (args : List String) : IO I64 :=
+    Cli.run render_textures_spec args render_textures_decode render_textures_run
