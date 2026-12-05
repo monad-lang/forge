@@ -138,6 +138,18 @@ jobs:
           GIT_LFS_SKIP_SMUDGE: "1"
         run: monad fetch
 
+      - name: Check the vertex-transform kernel is ready
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=$(devenv shell -- monad kernels motes/forge-soft/src/render.mo -v)
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -q "soft_transform_block"
+          if printf '%s\n' "$out" | grep -q "not a kernel"; then
+            echo "the vertex-transform kernel is not ready"
+            exit 1
+          fi
+
       - name: Build the web Studio
         run: devenv shell -- monad script web-build studio
 

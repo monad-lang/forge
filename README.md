@@ -32,7 +32,7 @@ backend. `games/mo-venture` is an example game built on it. See
 ```sh
 devenv shell -- monad check -w     # typecheck every mote
 devenv shell -- monad test -w      # native tests for every mote
-devenv shell -- monad script native-smoke   # desktop pixel gate (SDL3 offscreen)
+devenv shell -- monad script native-smoke   # desktop pixel + viewport gate (SDL3 offscreen)
 ```
 
 Run these from the repo root. Member-scoped commands such as
@@ -252,15 +252,31 @@ devenv shell -- monad script web-smoke studio
 ```
 
 The native display (`motes/forge-studio-native`) is the same core in a
-Canopy/SDL3 window. Its M0/M1 chrome (tree, inspector, plugins, status bar)
-is live; the 3D viewport is the next cut.
+Canopy/SDL3 window: the M0/M1 chrome (tree, inspector, plugins, status bar)
+plus the 3D viewport. `forge-soft` executes the same `FramePlan` the web
+backend does into an RGBA8 image with a depth buffer (flat/unlit shading,
+one sun, backface culling, near-plane clipping); the shell registers it in
+Canopy's `ImageStore`. In the viewport:
+
+| Input | Effect |
+|---|---|
+| right-drag | orbit |
+| middle-drag | pan |
+| mouse wheel | zoom |
+| left click | select the node under the cursor |
 
 ```sh
-devenv shell -- monad script native-smoke         # build + offscreen pixel gate
+devenv shell -- monad script native-smoke         # build + viewport ink + offscreen pixel gate
 LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
     ./target/native/forge-studio [scene.gltf|.glb] # real window
 devenv shell -- monad script gltf-convert -- scene.gltf scene.glb
 ```
+
+The viewport re-renders only when the camera, document or pane size changes
+(the shell's `ViewportCache`), blocks on events when idle, and renders at
+half resolution while a drag is in progress; the per-draw 4x4 vertex
+transform is Forge's first `#[kernel]` (`motes/forge-soft/src/kernel.mo`,
+lowered through MLIR when the devshell's tools are present).
 
 The window opens either format (the importer dispatches on the GLB magic) and
 its **Export .glb** button writes the current scene beside the opened file.

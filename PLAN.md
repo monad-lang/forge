@@ -1471,7 +1471,7 @@ Recorded in full, with repros and the workarounds above, in
 | G34 | `canopy_raster::raster.mask_row` returned its consed coverage row without reversing it, so every glyph mask was drawn horizontally mirrored inside its box. The symmetric fixture glyphs ('H','i','l') could not see it; `monad check` and the old pixel gate passed because they asserted only "some ink" | **fixed upstream in `9f5ab137` (pin `1694892b`)**: `mask_row` now returns `List.reverse acc`, and the native Studio paints through `paint_font_images`; the Forge-side `studio_text` module is deleted and `text_tests` pins the upright mask |
 | G35 | the native shell allocated its canvas at `logical × pixel_density` (`canopy_desktop::pixels_of`) while `sdl3::Window.create` makes a logical-size texture, so on a density>1 display only the canvas's top-left logical region reaches the texture and the density pixels are wasted. A crisp HiDPI frame needs `SDL_WINDOW_HIGH_PIXEL_DENSITY` plus a texture at pixel size, neither exposed by the `sdl3` mote | the shell renders at the logical size (1:1 with the texture); the screen is soft but correctly sized on HiDPI |
 | G36 | `sdl3::Window.create` hardcodes `window_resizable` and creates the texture at the creation size; there is no `Window.set_size`/texture-resize extern and `Window.width/height` return the stored creation values, so a shell cannot resize in place | Forge matches `Event.resized` and, once the event queue goes quiet, closes and recreates the window + canvas at the new logical size |
-| G37 | a `#[kernel]` cannot express a glyph blit: a `Buf`'s shape comes only from call-site integer literals (`plan.mo`'s `first_site_dims`), so a runtime-sized canvas/glyph mask cannot be a memref; and `scalar.mo` emits no `U8`↔`I64` casts (`arith.extui`/`trunci` exist in the dialect but are never emitted), so byte pixels in the `Buf U8` canvas cannot enter arithmetic. Separately, non-`I64` literals are emitted as `i64` while tracked as `i8`, which `mlir-opt` rejects. The `1694892b` range adds probe/verification tooling (`--probe-dir`, `mlir-runner -e`, kill-gate, `MONAD_KERNEL=off`) but does not extend the subset. `7a9bd5e2` fixes the inlined buffer-read `Pair` destructure (`iota_buf_pair`), so a kernel's `Buf.get_*` lowers; the dimension and `U8` limits remain | no kernel in this cut; the intended hot path is recorded in `motes/forge-studio-native/PLAN.md` and blocked on extending `codegen/src/kernel` |
+| G37 | a `#[kernel]` cannot express the viewport's pixel path: a `Buf`'s shape comes only from call-site integer literals (`plan.mo`'s `first_site_dims`), so a runtime-sized canvas cannot be a memref; and `scalar.mo` emits no `U8`↔`I64` casts, so byte pixels cannot enter arithmetic. `74d9b3cf`'s vertex-transform kernel (`motes/forge-soft/src/kernel.mo`) works around the first limit with fixed 64-vertex blocks and a runtime `base` scalar before the buffers; the pixel path stays ordinary Monad | the viewport's triangle fill is CPU by design; a kernel rasterizer waits on `U8` casts and dynamic shapes |
 | G38 | `canopy`'s `Element.text_input` renderer hardcoded its text to 14 px and pure black (`canopy/src/render.mo`), ignoring the `text_input_sized` `px` argument and the theme, so the Path field's text was nearly invisible on the dark theme | **fixed upstream in `9f5ab137` (pin `1694892b`)**: `Element.text_input` now carries `px` and `ink`, and the `canopy_widgets` builders pass `Theme.text t` |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge dropped the G2 lock-copy workaround at `7a9bd5e2`; the other adaptations remain. G4 now makes an unresolved `use` an error.
@@ -1479,6 +1479,27 @@ The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (co
 The `0da9c1f6` pin (2026-11-25) carries `init::math`: `F64.sqrt`, `F64.sin`/`cos`/`atan2`, `F64.abs`/`min`/`max`/`clamp`, the rounding family, `F64.exp`/`ln`/`pow`, and `I64.to_f64`. It is pure Monad over the arithmetic natives, so it works natively and on wasm. Forge's `motes/forge-math/src/num.mo` is now a set of one-line aliases onto it (two keep a guard: `f64_sqrt` of a negative is 0, `f64_round` is ties-to-even).
 
 The `282912f5` pin (2026-11-27) carries Web Audio and media control (G27): the pure `SoundFx`/`MediaCmd` vocabulary in `web_event`, the imperative `Audio`/`MediaElement` surface in `web_wasm`, `Command.sound`/`Command.media` in oak, and the `oak_wasm` runtime that plays them. Mo Venture plays rendered asset files through `web/audio.js` (`AUDIO.md`); the vocabulary is available to other apps. The pin also adds the `log` mote (used by the broker). `nightly-2026-11-27-282912f5` matches it, so the `MONAD_HOME` workaround above is no longer needed for this pin. The stricter whole-program qualifier in this nightly required explicit `forge_app::input` imports and unique recursive helper names in mo-venture; see the pin commit.
+
+The `74d9b3cf` pin (2026-12-04) adds GPU kernel execution (`--gpu-chip` /
+`MONAD_GPU_CHIP`, `runtime/src/cuda_shim.c`, the launch wrapper), the Phase 6
+linalg front door (a `Tensor.matmul_kernel` body lowers to a tiled
+`linalg.matmul`, with the provisional `motes/tensor` surface), and ungates the
+pure `_own` `Buf`/`ByteBuf` surface. It keeps the `7a9bd5e2` `init` move, the
+generated web JS, and `iota_buf_pair`. `nightly-2026-12-04-74d9b3cf` matches
+public `main`. Forge's first `#[kernel]` (`soft_transform_block`, the native
+Studio's per-draw vertex transform) lands with this pin; `scalar.mo` is
+unchanged, so G37's pixel-path limits stand. The devshell adds
+`pkgs.llvmPackages_21.mlir`, so `monad kernels` and kernel lowering run in a
+normal `monad build`.
+
+Adaptation note: per-mote tests pass at `74d9b3cf` (forge-app 118/118,
+forge-soft 13/13, studio-core 16/16, studio-native 33/33, gltf 30/30,
+scripts 122/122, online green), but a local `monad test -w` reached 82/172 in
+30 minutes and stopped (the known multi-file emit/elaboration stall). One unit
+in that run reported `web_wasm::types` missing `RtcPeer`; it does not reproduce
+per-mote or in a direct import probe, so it belongs to the same whole-program
+elaboration issue family. CI keeps the requested `monad test -w` with its
+timeout; per-mote runs are the local gate.
 
 The `7a9bd5e2` pin (2026-12-02) moves `Buf`/`ByteBuf` into `init/` (reads
 return `Pair value handle` at the C layer; the `Shared`/`IO` wrappers are
@@ -1572,5 +1593,5 @@ when executed. Keep every transformer-stack path exercised by a test.
 - [x] Mo Venture v3: Xiaozhu and Xiaomao as companions (swap control), climb, spin and slam abilities, crates/switches/gates, Vine Wall and Brick Yard, the page as an Oak program
 - [x] Mo Venture v4: two players over a WebSocket — the wire, the broker relay, the game seam and the page; `monad script web-smoke coop` drives host and guest through a scripted broker
 - [ ] Phase 12: forge-physics (rigid bodies, sequential-impulse solver over a generic `Constraint` class, joints, sleeping, render interpolation, deterministic step, character controller)
-- [x] Forge Studio M0/M1 (`motes/forge-studio-core`, `motes/forge-studio`): a generic glTF scene importer, a hierarchy/inspector/viewport web viewer with orbit/pan/zoom and picking, and a host-owned Loom-style plugin registry with a Scene info plugin. The native M0/M1 chrome (Canopy/SDL3: tree, inspector, plugins, status bar) is `motes/forge-studio-native`; editing/save and the native 3D viewport are later milestones (`motes/forge-studio/PLAN.md`).
+- [x] Forge Studio M0/M1 (`motes/forge-studio-core`, `motes/forge-studio`): a generic glTF scene importer, a hierarchy/inspector/viewport web viewer with orbit/pan/zoom and picking, and a host-owned Loom-style plugin registry with a Scene info plugin. The native M0/M1 chrome (Canopy/SDL3: tree, inspector, plugins, status bar) is `motes/forge-studio-native`; editing/save, native texturing and shadows are later milestones (`motes/forge-studio/PLAN.md`); the native 3D viewport (forge-soft CPU executor, orbit/pan/zoom, click-pick) is now live in `motes/forge-studio-native`.
 - [x] Web input: `forge_app::input` (`Input` resource, `app_frame_input`) + keyboard/pointer/wheel listeners in `forge_app::web`; demo WASD movement; browser run setup (`monad script web-serve`, `web/`, README.md)

@@ -20,7 +20,7 @@ Run everything from the repo root, inside `devenv shell` (or prefix
 | wasm build + Node smoke | `monad script web-smoke [demo\|mo-venture\|studio\|coop\|levels]` | ~3 min per app |
 | serve the demo / the game | `monad script web-serve [mo-venture\|studio]` (port 8080) | |
 | wasm build only | `monad script web-build [demo\|mo-venture\|studio]` | ~2 min |
-| native build + offscreen pixel gate | `monad script native-smoke` (`NO_BUILD=1` to reuse the last build) | ~3 min |
+| native build + viewport ink + offscreen pixel gate | `monad script native-smoke` (`NO_BUILD=1` or `-- --no-build` reuses the last build) | ~3 min |
 | run the desktop Studio | build, then `./target/native/forge-studio [scene.gltf\|.glb]` (see README) | |
 | convert `.gltf`/`.glb` to `.glb` | `monad script gltf-convert -- <in> [out.glb]` | seconds after the build |
 | page + auth broker | `monad script serve-online [mo-venture]` | |
@@ -72,7 +72,7 @@ the part specific to it:
 
 | Module | Owns |
 |---|---|
-| `args.mo` | reading a command line: `first_arg_or`, `has_flag`, `selects` |
+| `args.mo` | the `selects` rule `web-smoke` shares; each entry point's clap spec owns its argv |
 | `repo.mo` | checkout root, `$MONAD`/`$MONAD_SRC`/`$PORT`, env flags, `run_in`, `fail_as`, `keep_first` |
 | `apps.mo` | the app table (`demo`, `mo-venture`, `studio` -> mote, bin, page) |
 | `lock.mo` | one pinned commit out of `mote.lock`, by mote name |
@@ -85,9 +85,12 @@ the part specific to it:
 
 The rules that fall out of that split, and are worth keeping:
 
-- **One app-name default per script, never per step.** `first_arg_or "demo"`
-  (or `"mo-venture"` for `serve-online`, `"all"` for `web-smoke`) is the whole
-  argv contract; a script takes at most one positional.
+- **One app-name default per script, never per step.** Each script's clap
+  spec declares at most one positional, and its decoder applies the default
+  (`demo` for `web-build`/`web-serve`, `mo-venture` for `serve-online`, `all`
+  for `web-smoke`). The spec also gives every script `--help` and usage
+  errors for free; the native binary and `games/mo-venture-assets` use the
+  same `clap` parser (the native asset tool with subcommands).
 - **Builds go through `build_unless_no_build`.** It wraps `web_build` *and*
   honours `NO_BUILD`; a caller never spells `web_build` plus an env check of
   its own, which is how the three copies' "unknown app" messages had already
@@ -133,11 +136,13 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
-`abs`. The current pin `7a9bd5e2` (the `Buf`/`ByteBuf` move to `init` with
-`Pair`-returning reads, generated web JS, and the GPU/MLIR kernel work,
-including the inlined buffer-read `Pair` destructure fix) has a matching
-nightly (`nightly-2026-12-02-7a9bd5e2`), so the `MONAD_HOME` workaround is
-only for a pin newer than the newest nightly. `monadup update` installs the
+`abs`. The current pin `74d9b3cf` (2026-12-04) is the head that adds GPU
+kernel execution (`--gpu-chip` / `MONAD_GPU_CHIP`, the CUDA driver shim), the
+Phase 6 linalg front door (a `Tensor.matmul_kernel` body lowers to a tiled
+`linalg.matmul`), and the ungated pure `_own` `Buf`/`ByteBuf` surface; it keeps
+the `Buf`/`ByteBuf` move to `init` and the generated web JS from `7a9bd5e2`.
+`nightly-2026-12-04-74d9b3cf` matches public `main`, so the `MONAD_HOME`
+workaround is only for a pin newer than the newest nightly. `monadup update` installs the
 newest nightly; `monadup install <tag>` installs a specific one. Canopy and
 `sdl3` themselves are git motes in `mote.toml`, not part of the unpacked
 toolchain.
@@ -149,7 +154,7 @@ those repo-root fixtures are not part of any mote's checksum, so skipping the
 smudge is safe for this workspace. Do not set it devshell-wide: Forge's own
 `games/mo-venture/web/audio/*.wav` assets are LFS files that must smudge.
 
-### The `#[kernel]` subset (7a9bd5e2)
+### The `#[kernel]` subset (74d9b3cf)
 
 `monad kernels <file-or-mote> -v` is the diagnostic; a kernel that is not
 ready still compiles as its ordinary body, and `__ref` bodies are the
@@ -161,7 +166,9 @@ the reference bodies. The limits that bite when writing one:
   consecutive `I64`s after the buffer all count); a standalone `I64` is an
   ordinary scalar. Every dimension value must be a call-site integer literal
   (`plan.mo`'s `first_site_dims`), and every call site must agree -- so a
-  runtime-sized buffer cannot be a kernel argument.
+  runtime-sized buffer cannot be a kernel argument. Put a runtime offset
+  BEFORE the buffers (`soft_transform_block (base) (src) ...`) when a fixed
+  block size must coexist with a per-block base.
 - Buf shapes are flat and static.
 - A kernel's `Buf.get_*` call lowers: its surface result is a `Pair`, and
   `7a9bd5e2`'s `iota_buf_pair` substitutes the read for the value field
@@ -172,12 +179,19 @@ the reference bodies. The limits that bite when writing one:
   (so a `Buf U8` pixel cannot enter arithmetic) and no non-`I64` literals
   (they emit as `i64` while tracked as `i8`). This is why the glyph blit
   kernel is deferred (PLAN.md G37).
-- GPU kernels exist too: `--gpu-dir` writes the assembled GPU module and the
-  NVVM pipeline maps the outermost counted walk to a 1-D grid; Forge builds
-  none.
-- `mlir-opt`/`mlir-translate`/`llc` must be on `PATH` for a kernel to lower;
-  without them the ordinary body runs. They are not in the devshell yet (a
-  future kernel cut adds `pkgs.llvmPackages.mlir`).
+- Forge's first kernel is `soft_transform_block` in
+  `motes/forge-soft/src/kernel.mo`: a per-draw 4x4 vertex transform over
+  64-vertex blocks with call-site dims `256 256 16`. The viewport's pixel path
+  stays ordinary Monad (G37); the kernel is an accelerator, with the ordinary
+  body as its fallback and differential oracle.
+- GPU kernels exist too: `--gpu-dir` writes the assembled GPU module, the NVVM
+  pipeline maps the outermost counted walk to a 1-D grid, and
+  `monad build --gpu-chip` / `MONAD_GPU_CHIP` executes it through the CUDA
+  driver shim on a real device. `monad kernels -v` marks the Phase 6 body
+  `[structured]`. Forge builds no GPU kernel and no structured matmul.
+- `mlir-opt`/`mlir-translate`/`mlir-runner`/`llc` are on the devshell's `PATH`
+  (`pkgs.llvmPackages_21.mlir` + `llvm`); a kernel lowers in a normal
+  `monad build`. Without the tools the ordinary body runs instead.
 
 ## Monad idioms that save a failed compile
 
@@ -265,6 +279,15 @@ the reference bodies. The limits that bite when writing one:
   perform IO and does not expose raw pointer/key events; keep that loop small
   and borrow Canopy's `to_canopy`/`dispatch_metrics`/`frame_prims`/
   `paint_font_images`/`show` rather than reimplementing them.
+- **The viewport is a two-pass paint.** The view always contains the keyed
+  `viewport#image` element (handle 0 draws Canopy's placeholder). Pass 1 lays
+  the view out, finds that key's rect, and either reuses `ViewportCache` (same
+  camera/document revision/pane size) or rasterizes `FramePlan` through
+  `forge_soft::soft_render_plan`, wraps the pixels with
+  `canopy_raster::Image.of_parts`, and registers them in a fresh `ImageStore`
+  (handle 1). Pass 2 rebuilds with the real handle, paints with the store, and
+  presents. An idle loop calls `wait -1` (a `--quit-after` budget or a pending
+  resize keeps a 16 ms timeout), and a drag renders at half resolution.
 - **Text in the native Studio goes through canopy's registered-font paint**
   (`canopy_desktop::paint_font_images` over `layout_frame_state` +
   `frame_prims (Frame.items f)`). `canopy_raster::mask_row` was fixed upstream
@@ -292,9 +315,13 @@ the reference bodies. The limits that bite when writing one:
   invalid UTF-8) -- slice the `Buf` by offset. The pure library and its tests
   need no `init/buf`/`std/buf`; the callers that build a `Buf`
   (`IO.read_file_buf`, `Buf.of_bytebuf`) do, and `devenv.nix` sets
-  `MONAD_FEATURES=init/buf,std/buf` (the two move together).
+  `MONAD_FEATURES=init/buf,std/buf` (the two move together). The pure `_own`
+  surface is ungated since `74d9b3cf`.
 - Backend-neutral rendering decisions go in `forge-render`
-  (`frame_plan`). `forge-webgl` only executes a `FramePlan`.
+  (`frame_plan`). `forge-webgl` only executes a `FramePlan`; `motes/forge-soft`
+  is the native CPU executor (RGBA8 + depth, flat shading) and the home of the
+  first `#[kernel]`. It must not depend on Canopy: it returns a pixel buffer
+  and the shell wraps it in `canopy_raster::Image`.
 - A game lives in `games/<name>`: game logic in native modules with tests,
   a web bin `src/main.mo`. It builds its `App` with `forge_app` and names
   engine types from their own motes (G12).
