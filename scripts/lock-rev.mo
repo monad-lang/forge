@@ -10,7 +10,11 @@
 // (empty output), made explicit.
 
 use std::path {Path}
-use forge_scripts::args {first_arg_or}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional, Cli.positional_optional,
+    Cli.flag, Cli.flag_set, Cli.Parsed, Cli.positional_value, Cli.command_name
+}
+use clap::parse {Cli.run}
 use forge_scripts::lock {lock_rev_for}
 use forge_scripts::repo {repo_root_or, say_err}
 
@@ -37,8 +41,7 @@ pub def lock_rev_read (want : String) (root : String) : IO I64 := do {
     }
 }
 
-def lock_rev_main (args : List String) : IO I64 := do {
-    let want : String := first_arg_or "web_wasm" args;
+def lock_rev_run (want : String) : IO I64 := do {
     let root <- repo_root_or "lock-rev";
     match (root) {
         Option.none => IO.pure 1,
@@ -46,4 +49,16 @@ def lock_rev_main (args : List String) : IO I64 := do {
     }
 }
 
-def main (args : List String) : IO I64 := lock_rev_main args
+def lock_rev_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.positional_optional "mote" "web_wasm (default) or an atproto mote"]
+        (Cli.command "lock-rev" "Print a mote's pinned commit from mote.lock")
+
+def lock_rev_decode (p : Cli.Parsed) : Result String String :=
+    match Cli.positional_value 0i64 p {
+        Option.some a => Result.ok a,
+        Option.none => Result.ok "web_wasm"
+    }
+
+def main (args : List String) : IO I64 :=
+    Cli.run lock_rev_spec args lock_rev_decode lock_rev_run

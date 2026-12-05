@@ -13,8 +13,13 @@
 // reports. Every selected step runs even after one fails (a later step's
 // output often explains the first), and the exit code is the first failure's.
 
-use forge_scripts::args {first_arg_or, selects}
-use forge_scripts::repo {repo_root_or, say_err, keep_first}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional, Cli.positional_optional,
+    Cli.flag, Cli.flag_set, Cli.Parsed, Cli.positional_value, Cli.command_name
+}
+use clap::parse {Cli.run}
+use forge_scripts::args {selects}
+use forge_scripts::repo {repo_root_or, keep_first}
 use forge_scripts::smoke {levels_check, smoke_app, smoke_coop, smoke_no_autopilot}
 
 /// The selections this script accepts, in the order they run.
@@ -66,21 +71,29 @@ pub def smoke_mo_venture (root : String) : IO I64 := do {
     IO.pure (keep_first modes origin)
 }
 
-def web_smoke_main (args : List String) : IO I64 := do {
-    let only : String := first_arg_or "all" args;
-    if Bool.not (smoke_known only smoke_selections) then do {
-        let _ <- say_err (String.concat_list
-            ["web-smoke: unknown selection '", only,
-                "' (demo, mo-venture, studio, coop, levels, all)"]);
-        IO.pure 2
-    }
-    else do {
-        let root <- repo_root_or "web-smoke";
-        match (root) {
-            Option.none => IO.pure 1,
-            Option.some r => smoke_at only r,
-        }
+def web_smoke_run (only : String) : IO I64 := do {
+    let root <- repo_root_or "web-smoke";
+    match (root) {
+        Option.none => IO.pure 1,
+        Option.some r => smoke_at only r,
     }
 }
 
-def main (args : List String) : IO I64 := web_smoke_main args
+def web_smoke_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.positional_optional "selection" "levels, demo, studio, mo-venture, coop or all (default)"]
+        (Cli.command "web-smoke" "Build and drive the web apps under Node's stub DOM + WebGL")
+
+def web_smoke_decode (p : Cli.Parsed) : Result String String :=
+    let only : String :=
+        match Cli.positional_value 0i64 p {
+            Option.some a => a,
+            Option.none => "all"
+        } in
+    if Bool.not (smoke_known only smoke_selections)
+    then Result.err (String.concat_list
+        ["unknown selection '", only, "' (demo, mo-venture, studio, coop, levels, all)"])
+    else Result.ok only
+
+def main (args : List String) : IO I64 :=
+    Cli.run web_smoke_spec args web_smoke_decode web_smoke_run

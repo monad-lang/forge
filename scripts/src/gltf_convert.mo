@@ -19,17 +19,6 @@ use forge_scripts::repo {say, fail_as}
 
 // ── Arguments ────────────────────────────────────────────────────────
 
-/// The non-flag words of argv, in order.
-#[terminating]
-pub def gltf_positionals (args : List String) (acc : List String) : List String :=
-    match args {
-        List.empty => List.reverse acc,
-        List.cons a rest =>
-            if String.starts_with "-" a
-            then gltf_positionals rest acc
-            else gltf_positionals rest (List.cons a acc)
-    }
-
 /// The output a one-argument invocation writes: `x.gltf` becomes `x.glb`, and
 /// anything else gets `.glb` appended.
 pub def gltf_default_output (input : String) : String :=
@@ -39,7 +28,7 @@ pub def gltf_default_output (input : String) : String :=
 
 // ── The conversion ────────────────────────────────────────────────────
 
-def gltf_convert_file (input : String) (output : String) : IO I64 := do {
+pub def gltf_convert_file (input : String) (output : String) : IO I64 := do {
     let read <- IO.read_file_buf (Path.unsafe input);
     match read {
         Result.err e =>
@@ -75,34 +64,7 @@ def gltf_convert_file (input : String) (output : String) : IO I64 := do {
     }
 }
 
-/// `gltf-convert <in.gltf|in.glb> [out.glb]`.
-pub def gltf_convert_run (args : List String) : IO I64 := do {
-    let sps : Shared (List String) := Shared.of (gltf_positionals args List.empty);
-    match (List.get 0i64 (Shared.get sps)) {
-        Option.none =>
-            fail_as "gltf-convert"
-                "usage: gltf-convert <in.gltf|in.glb> [out.glb]" 2i64,
-        Option.some in0 =>
-            let input : String := in0 in
-            let out_opt : Option String := List.get 1i64 (Shared.get sps) in
-            let output : String :=
-                match out_opt {
-                    Option.some o => o,
-                    Option.none =>
-                        if String.ends_with input ".glb" then ""
-                        else gltf_default_output input
-                } in
-            if String.is_empty output
-            then fail_as "gltf-convert" "a .glb input needs an explicit output path" 2i64
-            else gltf_convert_file input output
-    }
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────
-
-#[test]
-def test_gltf_positionals_skip_flags : Bool :=
-    gltf_positionals ["--verbose", "a.gltf", "b.glb"] List.empty == ["a.gltf", "b.glb"]
 
 #[test]
 def test_gltf_default_output_replaces_gltf : Bool :=

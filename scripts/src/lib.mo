@@ -14,10 +14,10 @@
 // The entry points are thin. The logic and its tests live here, in a real
 // mote, because a single-file script is never covered by `monad check -w`.
 //
-// The modules are split by what they know, and the split is what keeps the six
-// entry points from repeating each other:
+// The modules are split by what they know, and the split is what keeps the
+// eight entry points from repeating each other:
 //
-//   args         reading a command line (the first positional, `--flags`)
+//   args         the one selection rule `web-smoke` shares (clap parses argv)
 //   repo         where the checkout is, which compiler, env, child processes
 //   apps         the app table (mote, bin, page) every web script names
 //   lock         a pinned commit out of mote.lock
@@ -35,7 +35,7 @@
 // dependency is a one-line fact. This list is the mote's index, and
 // `monad check` verifies every name in it.
 
-pub use forge_scripts::args {first_arg_or, has_flag, selects}
+pub use forge_scripts::args {selects}
 
 pub use forge_scripts::lock {
     LockEntry, lock_rev_for, lock_monad_rev, lock_atproto_rev, lock_monad_rev_at,
@@ -61,7 +61,7 @@ pub use forge_scripts::smoke {
 
 pub use forge_scripts::audio_assets {audio_dir, render_all, tracked_files}
 
-pub use forge_scripts::gltf_convert {gltf_positionals, gltf_default_output, gltf_convert_run}
+pub use forge_scripts::gltf_convert {gltf_default_output, gltf_convert_file}
 
 pub use forge_scripts::native_app {
     native_mote, native_bin, native_out, native_build_args, sdl_libdir, smoke_line,

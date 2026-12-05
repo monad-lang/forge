@@ -30,3 +30,7 @@ workspace = true
 
 [dependencies.forge_render]
 workspace = true
+
+# The tool's subcommand spec, help and usage errors.
+[dependencies.clap]
+workspace = true

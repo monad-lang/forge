@@ -12,6 +12,11 @@
 // and the code (which the native playthrough tests use) cannot drift apart.
 
 use std::io {IO.read_file, IO.write_file, IO.println, IO.write_stderr}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.with_subcommands, Cli.positional,
+    Cli.Parsed, Cli.positional_value, Cli.command_name
+}
+use clap::parse {Cli.run}
 use std::path {Path, Path.of}
 use forge_core::ecs {World, Spawned, empty_world}
 use forge_math {vec3}
@@ -134,23 +139,59 @@ def import_level (path : String) : IO I64 := do {
     }
 }
 
-def usage : IO I64 := do {
-    let _ <- say_err "usage: mo-venture-assets export-levels <dir> | check <dir> | export-hero <piggy|kitty> <file> | import <file.gltf>";
-    IO.pure 2
+pub type AssetsCmd {
+    cmd_export_levels (dir : String),
+    cmd_check (dir : String),
+    cmd_export_hero (who : String) (file : String),
+    cmd_import (file : String)
 }
 
-def main (args : List String) : IO I64 :=
-    match args {
-        List.cons cmd rest =>
-            match rest {
-                List.cons a more =>
-                    if cmd == "export-levels" then export_levels a
-                    else if cmd == "check" then check_levels a
-                    else if cmd == "import" then import_level a
-                    else if cmd == "export-hero" then
-                        (match more { List.cons f _ => export_hero a f, List.empty => usage })
-                    else usage,
-                List.empty => usage
-            },
-        List.empty => usage
+def assets_spec : Cli.CommandSpec :=
+    Cli.with_subcommands [
+        Cli.with_args [Cli.positional "dir" "the levels directory"]
+            (Cli.command "export-levels" "Write every campaign level plus index.json"),
+        Cli.with_args [Cli.positional "dir" "the levels directory"]
+            (Cli.command "check" "Fail if the shipped level files differ from the code"),
+        Cli.with_args [Cli.positional "who" "piggy or kitty", Cli.positional "file" "the .gltf to write"]
+            (Cli.command "export-hero" "Export one hero, part by part, as a glTF scene"),
+        Cli.with_args [Cli.positional "file" "a .gltf level to read"]
+            (Cli.command "import" "Read a level and print what it holds")
+    ] (Cli.command "mo-venture-assets" "Mo Venture's levels and heroes as glTF 2.0")
+
+def assets_decode (p : Cli.Parsed) : Result String AssetsCmd :=
+    let name : String := Cli.command_name p in
+    if String.beq name "export-levels"
+    then match Cli.positional_value 0i64 p {
+        Option.some d => Result.ok (AssetsCmd.cmd_export_levels d),
+        Option.none => Result.err "missing levels directory"
     }
+    else if String.beq name "check"
+    then match Cli.positional_value 0i64 p {
+        Option.some d => Result.ok (AssetsCmd.cmd_check d),
+        Option.none => Result.err "missing levels directory"
+    }
+    else if String.beq name "export-hero"
+    then match Cli.positional_value 0i64 p {
+        Option.some who0 => match Cli.positional_value 1i64 p {
+            Option.some file => Result.ok (AssetsCmd.cmd_export_hero who0 file),
+            Option.none => Result.err "missing output file"
+        },
+        Option.none => Result.err "missing hero (piggy or kitty)"
+    }
+    else if String.beq name "import"
+    then match Cli.positional_value 0i64 p {
+        Option.some file => Result.ok (AssetsCmd.cmd_import file),
+        Option.none => Result.err "missing .gltf file"
+    }
+    else Result.err (String.concat "unknown command: " name)
+
+def assets_run (cmd : AssetsCmd) : IO I64 :=
+    match cmd {
+        AssetsCmd.cmd_export_levels dir => export_levels dir,
+        AssetsCmd.cmd_check dir => check_levels dir,
+        AssetsCmd.cmd_export_hero who file => export_hero who file,
+        AssetsCmd.cmd_import file => import_level file
+    }
+
+def main (args : List String) : IO I64 :=
+    Cli.run assets_spec args assets_decode assets_run

@@ -117,18 +117,6 @@ instance Copy BiquadState {
     def copy (b : BiquadState) : Pair BiquadState BiquadState := Pair.pair b b
 }
 
-/// A biquad's state, so `noiseBurst` and `hat` can run sample by sample.
-pub struct BiquadState {
-    x1 : F64,
-    x2 : F64,
-    y1 : F64,
-    y2 : F64,
-}
-
-instance Copy BiquadState {
-    def copy (b : BiquadState) : Pair BiquadState BiquadState := Pair.pair b b
-}
-
 /// The five RBJ coefficients. A struct rather than a tuple: a tuple TYPE is
 /// refused in a signature, and named fields read better at the step site.
 pub struct BiquadCoeffs {

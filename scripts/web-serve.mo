@@ -13,7 +13,11 @@
 
 use std::path {Path}
 use std::process {exec_cmd}
-use forge_scripts::args {first_arg_or}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional, Cli.positional_optional,
+    Cli.flag, Cli.flag_set, Cli.Parsed, Cli.positional_value, Cli.command_name
+}
+use clap::parse {Cli.run}
 use forge_scripts::repo {repo_root_or, say, say_err, env_or, status_ok, run_in}
 use forge_scripts::web {out_dir, build_unless_no_build}
 
@@ -69,8 +73,7 @@ def serve_at (name : String) (root : String) : IO I64 := do {
     }
 }
 
-def serve_main (args : List String) : IO I64 := do {
-    let name : String := first_arg_or "demo" args;
+def serve_app (name : String) : IO I64 := do {
     let root <- repo_root_or "web-serve";
     match (root) {
         Option.none => IO.pure 1,
@@ -78,4 +81,16 @@ def serve_main (args : List String) : IO I64 := do {
     }
 }
 
-def main (args : List String) : IO I64 := serve_main args
+def web_serve_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.positional_optional "app" "demo (default), mo-venture or studio"]
+        (Cli.command "web-serve" "Build and serve a forge web app (PORT, NO_BUILD)")
+
+def web_serve_decode (p : Cli.Parsed) : Result String String :=
+    match Cli.positional_value 0i64 p {
+        Option.some a => Result.ok a,
+        Option.none => Result.ok "demo"
+    }
+
+def main (args : List String) : IO I64 :=
+    Cli.run web_serve_spec args web_serve_decode serve_app

@@ -13,7 +13,11 @@
 // then sets the four variables and hands over to `monad run services/forge-online`.
 
 use std::process {exec_cmd, Proc.shell_quote}
-use forge_scripts::args {first_arg_or}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional, Cli.positional_optional,
+    Cli.flag, Cli.flag_set, Cli.Parsed, Cli.positional_value, Cli.command_name
+}
+use clap::parse {Cli.run}
 use forge_scripts::repo {repo_root_or, say, say_err, env_or, status_ok}
 use forge_scripts::web {out_dir, build_unless_no_build}
 
@@ -73,8 +77,7 @@ def online_at (name : String) (root : String) : IO I64 := do {
     }
 }
 
-def online_main (args : List String) : IO I64 := do {
-    let name : String := first_arg_or "mo-venture" args;
+def online_app (name : String) : IO I64 := do {
     let root <- repo_root_or "serve-online";
     match (root) {
         Option.none => IO.pure 1,
@@ -82,4 +85,16 @@ def online_main (args : List String) : IO I64 := do {
     }
 }
 
-def main (args : List String) : IO I64 := online_main args
+def serve_online_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.positional_optional "app" "mo-venture (default)"]
+        (Cli.command "serve-online" "Build an app and serve its page plus the auth broker")
+
+def serve_online_decode (p : Cli.Parsed) : Result String String :=
+    match Cli.positional_value 0i64 p {
+        Option.some a => Result.ok a,
+        Option.none => Result.ok "mo-venture"
+    }
+
+def main (args : List String) : IO I64 :=
+    Cli.run serve_online_spec args serve_online_decode online_app

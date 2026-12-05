@@ -7,16 +7,30 @@
 //
 // Apps: demo (motes/forge-app, bin forge-app-web, page web/), mo-venture
 // (games/mo-venture, bin mo-venture-web) and studio (motes/forge-studio, bin
-// forge-studio-web). The work is `forge_scripts::web`; this file parses argv
-// and reports.
+// forge-studio-web). The work is `forge_scripts::web`; this file declares the
+// clap spec and reports.
 
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional, Cli.positional_optional,
+    Cli.flag, Cli.flag_set, Cli.Parsed, Cli.positional_value, Cli.command_name
+}
+use clap::parse {Cli.run}
 use forge_scripts::apps {app_of, app_names}
-use forge_scripts::args {first_arg_or}
 use forge_scripts::repo {repo_root_or, fail_as}
 use forge_scripts::web {web_build}
 
-def web_build_main (args : List String) : IO I64 := do {
-    let name : String := first_arg_or "demo" args;
+def web_build_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.positional_optional "app" "demo (default), mo-venture or studio"]
+        (Cli.command "web-build" "Build a forge web app into target/web/<app>/")
+
+def web_build_decode (p : Cli.Parsed) : Result String String :=
+    match Cli.positional_value 0i64 p {
+        Option.some a => Result.ok a,
+        Option.none => Result.ok "demo"
+    }
+
+def web_build_app (name : String) : IO I64 := do {
     match (app_of name) {
         Option.none => fail_as "web-build"
             (String.concat_list ["unknown app '", name, "' (", app_names, ")"]) 2,
@@ -38,4 +52,5 @@ def web_build_main (args : List String) : IO I64 := do {
     }
 }
 
-def main (args : List String) : IO I64 := web_build_main args
+def main (args : List String) : IO I64 :=
+    Cli.run web_build_spec args web_build_decode web_build_app

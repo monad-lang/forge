@@ -51,9 +51,10 @@ pub def smoke_line (root : String) (libdir : String) : String :=
 def report_build (code : I64) : I64 :=
     if I64.lt code 0i64 then 1i64 else code
 
-/// Build (unless `NO_BUILD`), then run the offscreen probe.
-pub def native_smoke (root : String) : IO I64 := do {
-    let skip : Bool := env_flag "NO_BUILD";
+/// Build (unless `--no-build`/`NO_BUILD`), then run the offscreen probe.
+pub def native_smoke (root : String) (no_build : Bool) : IO I64 := do {
+    let env_skip <- env_flag "NO_BUILD";
+    let skip : Bool := no_build || env_skip;
     let build <- if skip
         then IO.pure 0i64
         else do {
