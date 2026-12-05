@@ -20,8 +20,13 @@ use forge_studio_core::document {
     studio_document_materials, studio_node_count, studio_rows, studio_node_at,
     studio_node_index, studio_node_name, studio_node_parent, studio_node_depth,
     studio_node_translation, studio_node_scale, studio_node_mesh, studio_node_material,
-    studio_node_entity, studio_extras_text, studio_summary, studio_warnings_text,
+    studio_node_entity, studio_node_of_entity, studio_extras_text, studio_summary,
+    studio_warnings_text,
     studio_mesh_index, studio_mesh_name, studio_material_index, studio_material_name
+}
+use forge_studio_core::camera {
+    StudioOrbit, studio_orbit_default, studio_orbit_rotate, studio_orbit_pan,
+    studio_orbit_zoom, studio_camera, studio_pick
 }
 use forge_studio_core::registry {
     StudioPlugin, StudioRegistry, StudioPanelSlot, StudioPanelSpec, StudioToolSpec,
@@ -51,7 +56,10 @@ pub struct StudioModel {
     selected : I64,
     plugins_open : Bool,
     error : String,
-    notice : String
+    notice : String,
+    orbit : StudioOrbit,
+    viewport_image : I64,
+    doc_revision : I64
 }
 
 pub instance Copy StudioModel {
@@ -66,7 +74,11 @@ pub type StudioMsg {
     export_glb,
     select (i : I64),
     toggle_plugin (name : String) (on : Bool),
-    toggle_plugins_menu
+    toggle_plugins_menu,
+    orbit_rotate (dyaw : F64) (dpitch : F64),
+    orbit_pan (dx : F64) (dy : F64),
+    orbit_zoom (factor : F64),
+    pick_viewport (x : F64) (y : F64) (w : F64) (h : F64)
 }
 
 /// An effect the shell performs after `update`. The model is pure, so reading
@@ -85,7 +97,9 @@ pub def model_initial : StudioModel :=
         Result.err e =>
             { status := "failed", source := "", path := "", doc := Option.none,
               registry := studio_sample_registry, selected := 0 - 1,
-              plugins_open := false, error := e, notice := "" : StudioModel },
+              plugins_open := false, error := e, notice := "",
+              orbit := studio_orbit_default, viewport_image := 0, doc_revision := 0
+              : StudioModel },
         Result.ok d0 =>
             let d : StudioDocument := d0 in
             model_ready d "built-in sample"
@@ -103,14 +117,16 @@ pub def model_sample (m : StudioModel) : StudioModel :=
 def model_ready (d : StudioDocument) (source : String) : StudioModel :=
     { status := "ready", source := source, path := "", doc := Option.some d,
       registry := studio_sample_registry, selected := 0 - 1, plugins_open := false,
-      error := "", notice := studio_warnings_text d : StudioModel }
+      error := "", notice := studio_warnings_text d,
+      orbit := studio_orbit_default, viewport_image := 0, doc_revision := 0 : StudioModel }
 
 /// A new document keeps the registry and the path field; only the document
 /// and selection reset, exactly as the web app's `apply_document` does.
 def model_ready_preserving (m : StudioModel) (d : StudioDocument) (source : String)
     : StudioModel :=
     { m with status := "ready", source := source, doc := Option.some d,
-             selected := 0 - 1, error := "", notice := studio_warnings_text d }
+             selected := 0 - 1, error := "", notice := studio_warnings_text d,
+             doc_revision := m.doc_revision + 1 }
 
 /// Apply a load result. The shell has already read the bytes; this is the
 /// pure half, so a bad file changes the model without an effect.
@@ -122,7 +138,8 @@ pub def model_loaded (m : StudioModel) (path : String)
             let d : StudioDocument := d0 in
             { m with path := path, status := "ready", source := path,
                      doc := Option.some d, selected := 0 - 1, error := "",
-                     notice := studio_warnings_text d }
+                     notice := studio_warnings_text d,
+                     doc_revision := m.doc_revision + 1 }
     }
 
 /// Report a read/import failure from the shell.
@@ -186,7 +203,33 @@ pub def update (m : StudioModel) (msg : StudioMsg) : Pair StudioModel (List Stud
                 if on then studio_registry_enable m.registry name
                 else studio_registry_disable m.registry name },
         StudioMsg.toggle_plugins_menu =>
-            settled { m with plugins_open := Bool.not m.plugins_open }
+            settled { m with plugins_open := Bool.not m.plugins_open },
+        StudioMsg.orbit_rotate dyaw dpitch =>
+            settled { m with orbit := studio_orbit_rotate m.orbit dyaw dpitch },
+        StudioMsg.orbit_pan dx dy =>
+            settled { m with orbit := studio_orbit_pan m.orbit dx dy },
+        StudioMsg.orbit_zoom factor =>
+            settled { m with orbit := studio_orbit_zoom m.orbit factor },
+        StudioMsg.pick_viewport x y w h =>
+            settled (pick_viewport_model m x y w h)
+    }
+
+/// The node under the pane-local pixel, if the ray hits a drawable entity.
+def pick_viewport_model (m : StudioModel) (x : F64) (y : F64) (w : F64) (h : F64)
+    : StudioModel :=
+    match m.doc {
+        Option.none => m,
+        Option.some d0 =>
+            let d : StudioDocument := d0 in
+            let cam := studio_camera m.orbit w h in
+            let e : I64 :=
+                studio_pick (studio_document_world d) (studio_document_assets d) cam w h x y in
+            if e < 0
+            then m
+            else match studio_node_of_entity d (I64.to_u64 e) {
+                Option.none => m,
+                Option.some i => { m with selected := i }
+            }
     }
 
 def select_model (m : StudioModel) (i : I64) : StudioModel :=
@@ -211,6 +254,17 @@ pub def model_selected (m : StudioModel) : I64 := m.selected
 pub def model_plugins_open (m : StudioModel) : Bool := m.plugins_open
 pub def model_error (m : StudioModel) : String := m.error
 pub def model_notice (m : StudioModel) : String := m.notice
+pub def model_orbit (m : StudioModel) : StudioOrbit := m.orbit
+pub def model_viewport_image (m : StudioModel) : I64 := m.viewport_image
+
+/// Bumped whenever the document changes, so the shell can key its rendered
+/// viewport image without comparing the document.
+pub def model_doc_revision (m : StudioModel) : I64 := m.doc_revision
+
+/// The shell sets this after it registers the rendered viewport in an
+/// `ImageStore`. Pure, so the view stays testable without a window.
+pub def model_set_viewport_image (m : StudioModel) (handle : I64) : StudioModel :=
+    { m with viewport_image := handle }
 
 // ── Text shaping ─────────────────────────────────────────────────────
 

@@ -25,6 +25,17 @@ workspace = true
 [dependencies.forge_math]
 workspace = true
 
+# The viewport executor: `FramePlan` -> RGBA8. Named directly (G12).
+[dependencies.forge_render]
+workspace = true
+
+[dependencies.forge_soft]
+workspace = true
+
+# The binary's command line (spec/help/error), shared with the script CLIs.
+[dependencies.clap]
+workspace = true
+
 # The importer's byte entry (the shell) and the `.glb` export (the model/view).
 [dependencies.forge_gltf]
 workspace = true

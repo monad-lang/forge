@@ -12,9 +12,10 @@
 
 use std::list {}
 use std::path {Path}
+use init::buf {Buf, Buf.get_u8}
 use canopy {
     Element, Event, Frame, Primitive, Point, Point.origin, Rect, WidgetStates,
-    WidgetStates.record_extents,
+    WidgetStates.record_extents, MouseButton,
     FontId, FontId.of_id,
     layout_frame, layout_frame_state, Frame.prims, Frame.items, scroll_extents,
     Drawn, Drawn.key, Drawn.bounds
@@ -28,7 +29,10 @@ use canopy_layout {TextMetrics, TextMetrics.font}
 use canopy_paint {Color}
 use canopy_theme {Theme, Theme.bg}
 use canopy_text {Font, metrics}
-use canopy_raster {Canvas, Canvas.new, ImageStore, ImageStore.empty}
+use canopy_raster {
+    Canvas, Canvas.new, Image, Image.of_parts, Image.width, Image.height, Image.pixels,
+    ImageStore, ImageStore.empty, ImageStore.add
+}
 use canopy_desktop {
     frame_prims, paint_font_images, show, area_of, to_canopy,
     clipboard_event, copy_to_clipboard, the_font,
@@ -44,10 +48,23 @@ use sdl3 {
     start_text_input, stop_text_input
 }
 use forge_studio_core::importer {studio_document_of_gltf_buf}
+use forge_studio_core::document {
+    StudioDocument, studio_document_world, studio_document_assets
+}
+use forge_studio_core::camera {
+    StudioOrbit, studio_camera, studio_orbit_default, studio_orbit_same, studio_orbit_drag_speed,
+    studio_orbit_zoom_speed, studio_viewport_clear
+}
+use forge_render {Camera, RenderColor, color_r, color_g, color_b, extract, frame_plan}
+use forge_soft {
+    soft_render_plan, soft_u8, soft_frame_width, soft_frame_height, soft_frame_pixels
+}
+use forge_math {f64_clamp}
 use lib::model {
     StudioModel, StudioMsg, StudioFx,
     model_initial, model_loaded, model_failed_load, model_exported, model_export_failed, update,
-    model_source, model_status, node_count_text
+    model_source, model_status, node_count_text, model_doc, model_orbit,
+    model_viewport_image, model_set_viewport_image, model_doc_revision
 }
 use lib::view {studio_theme, view}
 
@@ -57,6 +74,51 @@ use lib::view {studio_theme, view}
 /// out at exactly the size `draw_once` opens its window at.
 pub def studio_width : I64 := 1200i64
 pub def studio_height : I64 := 800i64
+
+/// The viewport drag mode the loop is in.
+pub type StudioNav {
+    nav_none,
+    nav_orbit,
+    nav_pan
+}
+
+pub instance Copy StudioNav {
+    def copy (n : StudioNav) : Pair StudioNav StudioNav := Pair.pair n n
+}
+
+/// One rasterized viewport: the image, the store that holds it, and the handle
+/// the view names it by. A fresh `ImageStore` always hands out handle 1.
+struct RenderedViewport {
+    handle : I64,
+    image : Image,
+    store : ImageStore
+}
+
+pub instance Copy RenderedViewport {
+    def copy (v : RenderedViewport) : Pair RenderedViewport RenderedViewport := Pair.pair v v
+}
+
+/// What the last viewport raster was keyed on. A chrome-only event that leaves
+/// the camera, document and pane size untouched reuses the image and skips the
+/// raster entirely.
+pub struct ViewportCache {
+    valid : Bool,
+    handle : I64,
+    store : ImageStore,
+    w : I64,
+    h : I64,
+    den : I64,
+    rev : I64,
+    orbit : StudioOrbit
+}
+
+pub instance Copy ViewportCache {
+    def copy (c : ViewportCache) : Pair ViewportCache ViewportCache := Pair.pair c c
+}
+
+pub def viewport_cache_empty : ViewportCache :=
+    { valid := false, handle := 0, store := ImageStore.empty, w := 0, h := 0, den := 1,
+      rev := 0, orbit := studio_orbit_default : ViewportCache }
 
 /// What a windowed run ended with: how many frames it presented, and why.
 pub struct StudioOutcome {
@@ -146,21 +208,173 @@ def fold_msgs (m : StudioModel) (msgs : List StudioMsg) : IO StudioModel :=
         }
     }
 
+// ── The viewport ──────────────────────────────────────────────────────
+
+def max_i (a : I64) (b : I64) : I64 := if I64.lt a b then b else a
+
+/// The first display-list entry keyed `key`.
+#[terminating]
+pub def find_rect (key : String) (ds : List Drawn) : Option Rect :=
+    match ds {
+        List.empty => Option.none,
+        List.cons d rest =>
+            let k : String := Drawn.key d in
+            let r : Rect := Drawn.bounds d in
+            if String.beq k key then Option.some r else find_rect key rest
+    }
+
+def inside_rect (p : Point) (r : Rect) : Bool :=
+    p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
+
+/// Render `model`'s document through `camera` at `w` x `h`, register the image
+/// in a fresh store, and return it.
+def render_viewport (model : StudioModel) (camera : Camera) (w : I64) (h : I64)
+    : IO (Option RenderedViewport) :=
+    match model_doc model {
+        Option.none => IO.pure Option.none,
+        Option.some d0 => do {
+            let d : StudioDocument := d0;
+            let cmds := extract (studio_document_world d) camera studio_viewport_clear;
+            let plan := frame_plan (studio_document_assets d) cmds;
+            let f <- soft_render_plan (studio_document_assets d) plan w h;
+            let img : Image :=
+                Image.of_parts (soft_frame_width f) (soft_frame_height f) (soft_frame_pixels f);
+            match ImageStore.add ImageStore.empty img {
+                Pair.pair handle store =>
+                    IO.pure (Option.some
+                        ({ handle := handle, image := img, store := store } : RenderedViewport))
+            }
+        }
+    }
+
+/// Viewport messages for one event: pick on left press, rotate/pan on a drag,
+/// zoom on the wheel while the pointer is over the pane. `pointer` is the last
+/// pointer position the router saw (a wheel event carries no coordinates).
+#[terminating]
+def nav_msgs (ev : Event) (nav : StudioNav) (last : Point) (pointer : Point)
+    (rect : Option Rect) : List StudioMsg :=
+    match rect {
+        Option.none => List.empty,
+        Option.some r0 =>
+            let r : Rect := r0 in
+            match ev {
+                Event.mouse_down button p =>
+                    if Bool.not (inside_rect p r) then List.empty
+                    else match button {
+                        MouseButton.left =>
+                            [StudioMsg.pick_viewport (p.x - r.x) (p.y - r.y) r.width r.height],
+                        _ => List.empty
+                    },
+                Event.cursor_moved p =>
+                    if Bool.not (inside_rect p r) then List.empty
+                    else match nav {
+                        StudioNav.nav_orbit =>
+                            [StudioMsg.orbit_rotate
+                                (0.0 - (p.x - last.x) * studio_orbit_drag_speed)
+                                ((p.y - last.y) * studio_orbit_drag_speed)],
+                        StudioNav.nav_pan =>
+                            [StudioMsg.orbit_pan (p.x - last.x) (p.y - last.y)],
+                        StudioNav.nav_none => List.empty
+                    },
+                Event.wheel _dx dy =>
+                    if Bool.not (inside_rect pointer r) then List.empty
+                    else [StudioMsg.orbit_zoom
+                        (f64_clamp 0.2 5.0 (1.0 + dy * studio_orbit_zoom_speed))],
+                _ => List.empty
+            }
+    }
+
+/// Right press starts an orbit, middle press a pan; release ends either.
+def next_nav (ev : Event) (nav : StudioNav) (rect : Option Rect) : StudioNav :=
+    match rect {
+        Option.none => nav,
+        Option.some r0 =>
+            let r : Rect := r0 in
+            match ev {
+                Event.mouse_down button p =>
+                    if Bool.not (inside_rect p r) then nav
+                    else match button {
+                        MouseButton.right => StudioNav.nav_orbit,
+                        MouseButton.middle => StudioNav.nav_pan,
+                        MouseButton.left => nav
+                    },
+                Event.mouse_up _button _p => StudioNav.nav_none,
+                _ => nav
+            }
+    }
+
+/// The drag anchor: the event's position for pointer events, otherwise the
+/// previous anchor.
+def next_last (ev : Event) (last : Point) : Point :=
+    match ev {
+        Event.cursor_moved p => p,
+        Event.mouse_down _button p => p,
+        Event.mouse_up _button p => p,
+        _ => last
+    }
+
 // ── Painting ──────────────────────────────────────────────────────────
 
 /// Lay out the view, apply the theme, draw with canopy's registered font,
 /// present. The face is parsed once and threaded (`canopy_text::font` rebuilds
 /// its tables per call).
 def paint_studio (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (font : Font) : IO Unit := do {
+    (model : StudioModel) (widgets : WidgetStates) (font : Font) (den : I64)
+    (cache : ViewportCache) : IO (Pair StudioModel ViewportCache) := do {
     let area : Rect := area_of w;
-    let screen : Element StudioMsg := view model;
-    let f : Frame StudioMsg := layout_frame_state m widgets screen area;
-    let prims : List Primitive := frame_prims (Frame.items f) t;
-    let _ <- paint_font_images c prims ImageStore.empty (Theme.bg t)
-        (FontId.of_id (TextMetrics.font m)) font;
-    let _ <- show w c;
-    IO.pure unit
+    // Pass 1: lay the current view out to find the viewport pane. The image
+    // element is present even with handle 0 (canopy draws a placeholder), so
+    // the rect exists before the first raster.
+    let screen0 : Element StudioMsg := view model;
+    let f0 : Frame StudioMsg := layout_frame_state m widgets screen0 area;
+    let rectOpt : Option Rect := find_rect "viewport#image" (Frame.prims f0);
+    let chosen <- match rectOpt {
+        Option.none => IO.pure (Pair.pair (model_set_viewport_image model 0) viewport_cache_empty),
+        Option.some r0 => do {
+            let r : Rect := r0;
+            let pane_w : I64 := max_i (F64.to_i64 r.width) 1;
+            let pane_h : I64 := max_i (F64.to_i64 r.height) 1;
+            let rw : I64 := max_i (I64.div pane_w (max_i den 1)) 1;
+            let rh : I64 := max_i (I64.div pane_h (max_i den 1)) 1;
+            let rev : I64 := model_doc_revision model;
+            let orbit : StudioOrbit := model_orbit model;
+            if cache.valid && I64.beq cache.w rw && I64.beq cache.h rh && I64.beq cache.den den
+                && I64.beq cache.rev rev && studio_orbit_same cache.orbit orbit
+            then IO.pure (Pair.pair model cache)
+            else do {
+                let camera : Camera :=
+                    studio_camera orbit (I64.to_f64 pane_w) (I64.to_f64 pane_h);
+                let vp <- render_viewport model camera rw rh;
+                match vp {
+                    Option.none =>
+                        IO.pure (Pair.pair (model_set_viewport_image model 0)
+                            viewport_cache_empty),
+                    Option.some v0 => do {
+                        let v : RenderedViewport := v0;
+                        let cache2 : ViewportCache :=
+                            { valid := true, handle := v.handle, store := v.store,
+                              w := rw, h := rh, den := den, rev := rev, orbit := orbit
+                              : ViewportCache };
+                        IO.pure (Pair.pair (model_set_viewport_image model v.handle) cache2)
+                    }
+                }
+            }
+        }
+    };
+    match chosen {
+        Pair.pair model2 cache2 => do {
+            // Pass 2: rebuild with the real handle and paint. The geometry is
+            // unchanged (the handle is not a size), so the rect is the same.
+            let screen : Element StudioMsg := view model2;
+            let f : Frame StudioMsg := layout_frame_state m widgets screen area;
+            let prims : List Primitive := frame_prims (Frame.items f) t;
+            let store : ImageStore := if cache2.valid then cache2.store else ImageStore.empty;
+            let _ <- paint_font_images c prims store (Theme.bg t)
+                (FontId.of_id (TextMetrics.font m)) font;
+            let _ <- show w c;
+            IO.pure (Pair.pair model2 cache2)
+        }
+    }
 }
 
 /// The "no pending resize" size; a real request is clamped above zero.
@@ -223,19 +437,30 @@ def finish (w : Window) (frames : I64) (why : String) : IO (Result String Studio
 #[terminating]
 def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     (model : StudioModel) (widgets : WidgetStates) (font : Font)
-    (focused : I64) (pointer : Point)
+    (focused : I64) (pointer : Point) (nav : StudioNav) (last : Point)
+    (cache : ViewportCache)
     (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
     : IO (Result String StudioOutcome) := do {
     if studio_time_is_up quit_after_ms started
     then finish w frames "quit_after_ms"
     else do {
-        let ev <- wait 16i64;
+        // Block on events when idle; a pending resize, or a `--quit-after`
+        // budget, needs a short timeout so it can be applied on the next quiet
+        // iteration.
+        let timeout : I64 :=
+            match pending {
+                Pair.pair nw nh =>
+                    if Bool.and (I64.beq nw 0i64) (I64.beq nh 0i64)
+                    then (if I64.beq quit_after_ms 0i64 then 0i64 - 1i64 else 16i64)
+                    else 16i64
+            };
+        let ev <- wait timeout;
         match ev {
             Option.none =>
                 match pending {
                     Pair.pair nw nh =>
                         if Bool.and (I64.beq nw 0i64) (I64.beq nh 0i64)
-                        then loop w c m t model widgets font focused pointer
+                        then loop w c m t model widgets font focused pointer nav last cache
                             frames started quit_after_ms no_resize
                         else do {
                             let cw : I64 := if I64.lt nw 320i64 then 320i64 else nw;
@@ -250,9 +475,13 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
                                 },
                                 Result.ok w2 => do {
                                     let c2 <- Canvas.new cw ch;
-                                    let _ <- paint_studio w2 c2 m t model widgets font;
-                                    loop w2 c2 m t model widgets font focused pointer
-                                        frames started quit_after_ms no_resize
+                                    let pair2 <- paint_studio w2 c2 m t model widgets font 1i64 cache;
+                                    match pair2 {
+                                        Pair.pair model2 cache2 =>
+                                            loop w2 c2 m t model2 widgets font focused pointer
+                                                StudioNav.nav_none Point.origin cache2
+                                                frames started quit_after_ms no_resize
+                                    }
                                 }
                             }
                         }
@@ -260,17 +489,17 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
             Option.some sev =>
                 match to_canopy w sev {
                     Option.none =>
-                        loop w c m t model widgets font focused pointer
+                        loop w c m t model widgets font focused pointer nav last cache
                             frames started quit_after_ms pending,
                     Option.some cev =>
                         match cev {
                             Event.close_requested => finish w frames "close_requested",
                             Event.resized sz _ =>
-                                loop w c m t model widgets font focused pointer
+                                loop w c m t model widgets font focused pointer nav last cache
                                     frames started quit_after_ms
                                     (Pair.pair (F64.to_i64 sz.width) (F64.to_i64 sz.height)),
-                            _ => handle_ev w c m t model widgets font focused pointer
-                                frames started quit_after_ms pending cev
+                            _ => handle_ev w c m t model widgets font focused pointer nav last
+                                cache frames started quit_after_ms pending cev
                         }
                 }
         }
@@ -280,7 +509,8 @@ def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
 #[terminating]
 def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     (model : StudioModel) (widgets : WidgetStates) (font : Font)
-    (focused : I64) (pointer : Point)
+    (focused : I64) (pointer : Point) (nav : StudioNav) (last : Point)
+    (cache : ViewportCache)
     (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
     (ev : Event) : IO (Result String StudioOutcome) := do {
     let area : Rect := area_of w;
@@ -290,6 +520,10 @@ def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     let ws0 : WidgetStates :=
         WidgetStates.record_extents widgets (scroll_extents m screen area);
     let f : Frame StudioMsg := layout_frame_state m ws0 screen area;
+    let vpRect : Option Rect := find_rect "viewport#image" (Frame.prims f);
+    let vpmsgs : List StudioMsg := nav_msgs ev nav last pointer vpRect;
+    let nav2 : StudioNav := next_nav ev nav vpRect;
+    let last2 : Point := next_last ev last;
     let chord <- chord_for ev (Frame.elements f) focused;
     let routed_ev : Event :=
         match chord {
@@ -302,11 +536,21 @@ def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
     let focused2 : I64 := moved_focus routed focused;
     let _ <- studio_text_input_sync w (Frame.elements f) focused2;
     let widgets2 : WidgetStates := Routed.widgets routed;
-    let model2 <- fold_msgs model (Routed.messages routed);
+    let model2 <- fold_msgs model (List.append (Routed.messages routed) vpmsgs);
     let pointer2 : Point := pointer_after pointer routed_ev;
-    let _ <- paint_studio w c m t model2 widgets2 font;
-    loop w c m t model2 widgets2 font focused2 pointer2 (I64.add frames 1i64) started
-        quit_after_ms pending
+    // A drag re-renders the viewport at a third of the pane's resolution; the
+    // release repaints it at full resolution. The CPU fill is dominated by
+    // per-pixel runtime calls, so the pixel count is the lever.
+    let den : I64 := match nav2 {
+        StudioNav.nav_none => 1i64,
+        _ => 3i64
+    };
+    let pair3 <- paint_studio w c m t model2 widgets2 font den cache;
+    match pair3 {
+        Pair.pair model3 cache2 =>
+            loop w c m t model3 widgets2 font focused2 pointer2 nav2 last2 cache2
+                (I64.add frames 1i64) started quit_after_ms pending
+    }
 }
 
 // ── Opening the window ────────────────────────────────────────────────
@@ -324,9 +568,13 @@ def open_canvas (w : Window) (initial : StudioModel) (quit_after_ms : I64)
     let widgets : WidgetStates := WidgetStates.empty;
     let focused : I64 := 0i64 - 1i64;
     let font : Font := the_font unit;
-    let _ <- paint_studio w c m t initial widgets font;
+    let pair0 <- paint_studio w c m t initial widgets font 1i64 viewport_cache_empty;
     let started : I64 := ticks unit;
-    loop w c m t initial widgets font focused Point.origin 1i64 started quit_after_ms no_resize
+    match pair0 {
+        Pair.pair model0 cache0 =>
+            loop w c m t model0 widgets font focused Point.origin StudioNav.nav_none Point.origin
+                cache0 1i64 started quit_after_ms no_resize
+    }
 }
 
 def open_window (initial : StudioModel) (quit_after_ms : I64)
@@ -419,7 +667,7 @@ def smoke_probe (m : TextMetrics) (t : Theme) (initial : StudioModel) (row : Rec
 /// The three display-list keys the smoke probe needs, found in ONE walk (a
 /// `List` is affine, so three `find_key` calls cannot share `ds`).
 pub type Found {
-    found (row : Option Rect) (insp : Option Rect) (status : Option Rect)
+    found (row : Option Rect) (insp : Option Rect) (status : Option Rect) (vp : Option Rect)
 }
 
 pub instance Copy Found {
@@ -433,7 +681,7 @@ def first_of (key : String) (want : String) (r : Rect) (current : Option Rect) :
     }
 
 #[terminating]
-def find_three (ds : List Drawn) (k1 : String) (k2 : String) (k3 : String)
+def find_four (ds : List Drawn) (k1 : String) (k2 : String) (k3 : String) (k4 : String)
     (acc : Found) : Found :=
     match ds {
         List.empty => acc,
@@ -441,14 +689,65 @@ def find_three (ds : List Drawn) (k1 : String) (k2 : String) (k3 : String)
             let key : String := Drawn.key d in
             let r : Rect := Drawn.bounds d in
             match acc {
-                Found.found rowOpt inspOpt statusOpt =>
-                    find_three rest k1 k2 k3
+                Found.found rowOpt inspOpt statusOpt vpOpt =>
+                    find_four rest k1 k2 k3 k4
                         (Found.found
                             (first_of key k1 r rowOpt)
                             (first_of key k2 r inspOpt)
-                            (first_of key k3 r statusOpt))
+                            (first_of key k3 r statusOpt)
+                            (first_of key k4 r vpOpt))
             }
     }
+
+/// Pixels that differ from the viewport clear colour, in the rasterized image.
+/// Tail-recursive with an accumulator: a non-tail `acc + count_ink ...` over a
+/// full pane overflows the stack.
+#[terminating]
+def count_ink (px : Shared (Buf U8)) (i : I64) (n : I64)
+    (r : I64) (g : I64) (b : I64) (acc : I64) : I64 :=
+    if I64.gt i (n - 1)
+    then acc
+    else
+        let at : I64 := i * 4 in
+        let rr : I64 := U8.to_i64 (Buf.get_u8 px at) in
+        let gg : I64 := U8.to_i64 (Buf.get_u8 px (at + 1)) in
+        let bb : I64 := U8.to_i64 (Buf.get_u8 px (at + 2)) in
+        let same : Bool :=
+            Bool.and (I64.beq rr r) (Bool.and (I64.beq gg g) (I64.beq bb b)) in
+        let next : I64 := if same then acc else I64.add acc 1i64 in
+        count_ink px (i + 1) n r g b next
+
+/// Rasterize the sample viewport through the same path the window uses and
+/// assert geometry landed. This is the viewport half of the gate; the four
+/// SDL probes below cover the chrome.
+def viewport_smoke (model : StudioModel) (r : Rect) : IO I64 := do {
+    let pane_w : I64 := max_i (F64.to_i64 r.width) 1;
+    let pane_h : I64 := max_i (F64.to_i64 r.height) 1;
+    let camera : Camera :=
+        studio_camera (model_orbit model) (I64.to_f64 pane_w) (I64.to_f64 pane_h);
+    let t0 <- IO.epoch_time_nano;
+    let vp <- render_viewport model camera pane_w pane_h;
+    let t1 <- IO.epoch_time_nano;
+    let ms : I64 := I64.div (I64.sub t1 t0) 1000000i64;
+    match vp {
+        Option.none => fail_smoke "the viewport did not render",
+        Option.some v0 => do {
+            let v : RenderedViewport := v0;
+            let w : I64 := Image.width v.image;
+            let h : I64 := Image.height v.image;
+            let ink : I64 := count_ink (Image.pixels v.image) 0 (w * h)
+                (U8.to_i64 (soft_u8 (color_r studio_viewport_clear)))
+                (U8.to_i64 (soft_u8 (color_g studio_viewport_clear)))
+                (U8.to_i64 (soft_u8 (color_b studio_viewport_clear))) 0i64;
+            let _ <- IO.println (String.concat_list
+                ["forge-studio: viewport ", I64.to_string w, "x", I64.to_string h,
+                    ", ink=", I64.to_string ink, ", ", I64.to_string ms, " ms"]);
+            if I64.lt ink 50i64
+            then fail_smoke "the viewport rendered no geometry"
+            else IO.pure 0i64
+        }
+    }
+}
 
 /// Lay the sample view out at the window's default size and assert the panes
 /// painted. This is the gate `monad script native-smoke` runs; it needs no
@@ -469,10 +768,10 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
             let f : Frame StudioMsg := layout_frame m screen area;
             let ds : List Drawn := Frame.prims f;
             let found : Found :=
-                find_three ds "node-0#button" "inspector#card" "statusbar#card"
-                    (Found.found Option.none Option.none Option.none);
+                find_four ds "node-0#button" "inspector#card" "statusbar#card" "viewport#image"
+                    (Found.found Option.none Option.none Option.none Option.none);
             match found {
-                Found.found rowOpt inspOpt statusOpt =>
+                Found.found rowOpt inspOpt statusOpt vpOpt =>
                     match rowOpt {
                         Option.none => fail_smoke "the tree row key node-0#button was not laid out",
                         Option.some row0 =>
@@ -485,7 +784,17 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
                                         Option.none => fail_smoke "the status bar key was not laid out",
                                         Option.some status0 =>
                                             let status_rect : Rect := status0 in
-                                            smoke_probe m t initial row insp status_rect
+                                            match vpOpt {
+                                                Option.none =>
+                                                    fail_smoke "the viewport image key was not laid out",
+                                                Option.some vp0 => do {
+                                                    let vp : Rect := vp0;
+                                                    let code <- viewport_smoke initial vp;
+                                                    if I64.beq code 0i64
+                                                    then smoke_probe m t initial row insp status_rect
+                                                    else IO.pure code
+                                                }
+                                            }
                                     }
                             }
                     }

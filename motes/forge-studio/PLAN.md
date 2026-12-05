@@ -10,7 +10,7 @@ future "heavy" native app can reuse the document, editing and plugin logic.
 |---|---|---|
 | Core | `motes/forge-studio-core` | pure, native-tested: `StudioDocument` (an imported glTF scene), node↔entity selection, mesh/material tables, the plugin registry and the built-in sample. |
 | Web display | `motes/forge-studio` | `targets = ["web"]`: an Oak view over the core, a stable `<canvas>` viewport, `forge-webgl` frames, orbit/pan/zoom and picking. |
-| Native display | `motes/forge-studio-native` | a native bin over the same core. Canopy `Element` chrome in an SDL3 window; the 3D viewport is the next cut (`motes/forge-studio-native/PLAN.md`). |
+| Native display | `motes/forge-studio-native` | a native bin over the same core. Canopy `Element` chrome in an SDL3 window, plus a live 3D viewport through `motes/forge-soft` (`motes/forge-studio-native/PLAN.md`). |
 
 The display seam is forge's existing one: the core produces a `World` +
 `Assets`; `forge-render`'s `extract` → `frame_plan` is backend-neutral, and a
@@ -30,10 +30,12 @@ same studio state through Canopy's `Element`/`Primitive` tree.
 - **M2 — editing.** Transform gizmos, undo/redo, save/export `.gltf`/`.glb`, a
   command model over `StudioDocument` (the document is already values the
   core can rewrite). Not in this change.
-- **M3 — native heavy version (shell landed).** `motes/forge-studio-native`
-  now runs the M0/M1 chrome in a Canopy/SDL3 window. The 3D viewport, orbit and
-  picking are the next cut; see `motes/forge-studio-native/PLAN.md` for the
-  `FramePlan`/software-rasterizer and MLIR-kernel seam.
+- **M3 — native heavy version (viewport landed).** `motes/forge-studio-native`
+  runs the M0/M1 chrome and the M2 3D viewport in a Canopy/SDL3 window:
+  `forge-soft` executes the same `FramePlan`, with orbit/pan/zoom and
+  click-to-select. The per-draw vertex transform is Forge's first `#[kernel]`.
+  Selection highlight, textures and shadows remain; see
+  `motes/forge-studio-native/PLAN.md`.
 
 ## Plugins
 
@@ -73,7 +75,7 @@ exposes file metadata but no `FileReader`/`Blob`/object-URL contents, so the
 web M0 loads a URL or the built-in sample. Adding a read-file extern would
 light up `Ui.file_input` without touching the core. The native display
 (`motes/forge-studio-native`) opens a path directly (argv or its Path field)
-and has a placeholder where the 3D viewport will be.
+and shows it in the live viewport.
 
 ## Risks
 

@@ -3,7 +3,15 @@
 // `monad script native-smoke`'s pixel probe).
 
 use std::list {}
-use forge_studio_core::document {StudioDocument, StudioNode, studio_node_at, studio_node_count}
+use forge_math {Vec3, Vec4, vec4, mat4_mul_vec4, f64_abs}
+use forge_render {Camera, camera_view_projection}
+use forge_studio_core::document {
+    StudioDocument, StudioNode, studio_node_at, studio_node_count,
+    studio_document_world, studio_document_assets, studio_node_translation
+}
+use forge_studio_core::camera {
+    studio_camera, studio_orbit_yaw, studio_orbit_distance
+}
 use forge_studio_core::importer {studio_document_of_gltf}
 use forge_studio_core::sample {studio_sample_gltf}
 use lib::model {
@@ -11,7 +19,8 @@ use lib::model {
     model_doc, model_selected, model_status, model_notice, model_error,
     model_path, model_plugins_open, right_panels, active_plugin_names,
     node_rows, selected_node, spaces, node_row_text, summary_text,
-    glb_output_path, model_exported, model_export_failed
+    glb_output_path, model_exported, model_export_failed, model_orbit,
+    model_viewport_image, model_set_viewport_image
 }
 
 def fx_count (p : Pair StudioModel (List StudioFx)) : I64 :=
@@ -171,3 +180,39 @@ def test_studio_export_reports_failure : Bool :=
     let m : StudioModel := model_initial in
     let m2 : StudioModel := model_export_failed m "scene.glb" "denied" in
     String.is_empty (model_error m2) == false
+
+#[test]
+def test_studio_orbit_messages_move_the_camera : Bool :=
+    let m : StudioModel := model_initial in
+    let rotated : StudioModel := model_of (update m (StudioMsg.orbit_rotate 0.5 0.0)) in
+    let zoomed : StudioModel := model_of (update rotated (StudioMsg.orbit_zoom 0.5)) in
+    f64_abs (studio_orbit_yaw (model_orbit rotated) - 1.3) < 0.0001
+        && studio_orbit_distance (model_orbit zoomed) < studio_orbit_distance (model_orbit rotated)
+
+#[test]
+def test_studio_viewport_image_is_settable : Bool :=
+    let m : StudioModel := model_initial in
+    model_viewport_image m == 0 && model_viewport_image (model_set_viewport_image m 1) == 1
+
+#[test]
+def test_studio_viewport_pick_selects_the_left_cube : Bool :=
+    let m : StudioModel := model_initial in
+    match model_doc m {
+        Option.none => false,
+        Option.some d0 =>
+            let d : StudioDocument := d0 in
+            match studio_node_at d 0 {
+                Option.none => false,
+                Option.some n0 =>
+                    let n : StudioNode := n0 in
+                    let cam : Camera := studio_camera (model_orbit m) 200.0 100.0 in
+                    let p : Vec3 := studio_node_translation n in
+                    let clip : Vec4 :=
+                        mat4_mul_vec4 (camera_view_projection cam) (vec4 p.x p.y p.z 1.0) in
+                    let sx : F64 := (clip.x / clip.w * 0.5 + 0.5) * 200.0 in
+                    let sy : F64 := (0.5 - clip.y / clip.w * 0.5) * 100.0 in
+                    let m2 : StudioModel :=
+                        model_of (update m (StudioMsg.pick_viewport sx sy 200.0 100.0)) in
+                    model_selected m2 == 0
+            }
+    }

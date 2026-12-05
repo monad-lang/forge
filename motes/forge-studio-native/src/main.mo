@@ -1,59 +1,52 @@
-// Forge Studio, native: the binary's argument line and the two run modes.
+// Forge Studio, native: the binary's command line and the two run modes.
 //
 //   forge-studio [scene.gltf|scene.glb]  open the sample or a glTF/GLB file
 //   forge-studio --quit-after 2000      close after a budget (CI/users)
-//   forge-studio --smoke               the offscreen pixel gate, then exit
+//   forge-studio --smoke                the offscreen pixel gate, then exit
+//   forge-studio --help                 usage
 //
-// Everything else lives in `lib::shell` (the window) and `lib::model` / `lib::view`
-// (the pure half).
+// Everything else lives in `lib::shell` (the window) and `lib::model` /
+// `lib::view` (the pure half). The spec is clap's, so flag order, `--help` and
+// a non-numeric `--quit-after` are handled by the shared parser.
 
-use std::list {}
 use std::io {IO.println}
 use std::parse {Parse.i64}
+use clap::spec {
+    Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional_optional, Cli.flag,
+    Cli.option_i64_optional, Cli.Parsed, Cli.positional_value, Cli.option_value,
+    Cli.flag_set
+}
+use clap::parse {Cli.run}
 use lib::model {StudioModel}
 use lib::shell {StudioOutcome, initial_model, outcome_line, run_studio, smoke}
 
-#[terminating]
-def has_flag (flag : String) (args : List String) : Bool :=
-    match args {
-        List.empty => false,
-        List.cons a rest =>
-            if String.beq a flag then true else has_flag flag rest
-    }
+pub struct StudioCliArgs {
+    scene : Option String,
+    smoke : Bool,
+    quit_after : I64
+}
 
-/// The first argument that is not a flag: the glTF path. `--quit-after` and its
-/// value are skipped so the budget cannot be mistaken for a filename.
-#[terminating]
-def first_positional (args : List String) : Option String :=
-    match args {
-        List.empty => Option.none,
-        List.cons a rest =>
-            if String.beq a "--quit-after"
-            then match rest {
-                List.empty => Option.none,
-                List.cons _ tail => first_positional tail
-            }
-            else if String.starts_with "-" a then first_positional rest
-            else Option.some a
-    }
+pub def studio_cli_spec : Cli.CommandSpec :=
+    Cli.with_args
+        [Cli.positional_optional "scene" "a .gltf or .glb file (default: the built-in sample)",
+         Cli.flag "smoke" "" "run the offscreen pixel gate and exit",
+         Cli.option_i64_optional "quit-after" "" "MS" "close after a budget"]
+        (Cli.command "forge-studio" "Forge Studio's native glTF viewer")
 
-/// `--quit-after <ms>`, or `0` for "run until the window is closed".
-#[terminating]
-def parse_quit_after (args : List String) : I64 :=
-    match args {
-        List.empty => 0i64,
-        List.cons a rest =>
-            if String.beq a "--quit-after"
-            then match rest {
-                List.empty => 0i64,
-                List.cons v _ =>
-                    match (Parse.i64 v) {
-                        Option.some n => n,
-                        Option.none => 0i64
-                    }
-            }
-            else parse_quit_after rest
-    }
+def studio_cli_decode (p : Cli.Parsed) : Result String StudioCliArgs :=
+    let quit : I64 :=
+        match Cli.option_value "quit-after" p {
+            Option.some s =>
+                (match (Parse.i64 s) {
+                    Option.some n => n,
+                    Option.none => 0i64
+                }),
+            Option.none => 0i64
+        } in
+    Result.ok
+        { scene := Cli.positional_value 0i64 p,
+          smoke := Cli.flag_set "smoke" p,
+          quit_after := quit : StudioCliArgs }
 
 def report (r : Result String StudioOutcome) : IO I64 :=
     match r {
@@ -72,9 +65,12 @@ def run_main (initial : StudioModel) (quit_after_ms : I64) : IO I64 := do {
     report r
 }
 
-def main (args : List String) : IO I64 := do {
-    let initial <- initial_model (first_positional args);
-    if has_flag "--smoke" args
+def studio_cli_run (a : StudioCliArgs) : IO I64 := do {
+    let initial <- initial_model a.scene;
+    if a.smoke
     then smoke initial
-    else run_main initial (parse_quit_after args)
+    else run_main initial a.quit_after
 }
+
+def main (args : List String) : IO I64 :=
+    Cli.run studio_cli_spec args studio_cli_decode studio_cli_run

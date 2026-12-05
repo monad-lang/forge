@@ -42,3 +42,11 @@ pub use lib::sample {
     studio_base_services, studio_scene_info_plugin, studio_sample_registry,
     studio_sample_gltf, studio_sample_document
 }
+
+pub use lib::camera {
+    StudioOrbit, studio_orbit, studio_orbit_default,
+    studio_orbit_target, studio_orbit_yaw, studio_orbit_pitch, studio_orbit_distance,
+    studio_orbit_fovy, studio_orbit_eye, studio_orbit_rotate, studio_orbit_pan,
+    studio_orbit_zoom, studio_orbit_same, studio_camera, studio_viewport_clear, studio_pick,
+    studio_orbit_drag_speed, studio_orbit_zoom_speed, studio_orbit_pan_speed
+}

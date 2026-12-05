@@ -25,7 +25,7 @@ use forge_studio_core::registry {
 use lib::model {
     StudioModel, StudioMsg,
     model_doc, model_status, model_source, model_path, model_selected,
-    model_plugins_open, model_error, model_notice,
+    model_plugins_open, model_error, model_notice, model_viewport_image,
     node_rows, node_row_text, node_name_text, node_entity_text, node_parent_text,
     node_translation_text, node_scale_text, node_count_text, scene_counts_text,
     mesh_label, material_label, extras_text, summary_text, warnings_text,
@@ -95,11 +95,21 @@ def tree (m : StudioModel) (t : Theme) : Element StudioMsg :=
 def center (m : StudioModel) (t : Theme) : Element StudioMsg :=
     let ink : Color := Theme.text t in
     let muted : Color := Theme.muted t in
-    let base : List (Element StudioMsg) := [
-        heading "Viewport" ink,
-        Element.text "The 3D viewport arrives in the next change." 14.0 muted,
-        Element.text (scene_counts_text m) 13.0 muted
-    ] in
+    let header : Element StudioMsg :=
+        Element.row 10.0 Align.align_center [
+            heading "Viewport" ink,
+            Element.text (scene_counts_text m) 13.0 muted
+        ] in
+    let body : Element StudioMsg :=
+        match model_doc m {
+            Option.none => Element.text "No document loaded." 14.0 muted,
+            Option.some _ =>
+                // Handle 0 draws canopy's placeholder block for the first
+                // layout pass; the shell rasterizes and rebuilds with the real
+                // handle before the frame is shown.
+                Element.keyed "viewport#image"
+                    (Element.image (Length.fill) (Length.fill) (model_viewport_image m))
+        } in
     let status : List (Element StudioMsg) :=
         if String.is_empty (model_error m)
         then
@@ -113,8 +123,9 @@ def center (m : StudioModel) (t : Theme) : Element StudioMsg :=
             (Element.text (String.concat "Error: " (model_error m)) 13.0
                 (Color.rgb 232i64 120i64 120i64))
             List.empty in
-    card "viewport"
-        (Element.column 8.0 Align.align_start (List.append base status))
+    Element.keyed "viewport#card"
+        (Element.container (Edges.all 8.0) (Length.fill) (Length.fill)
+            (Element.column 6.0 Align.stretch (List.append [header, body] status)))
 
 def inspector_node (m : StudioModel) (d : StudioDocument) (t : Theme) : Element StudioMsg :=
     let ink : Color := Theme.text t in

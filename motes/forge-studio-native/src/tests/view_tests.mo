@@ -109,3 +109,22 @@ def test_studio_view_panes_are_ordered : Bool :=
                     v.x < i.x
             }
     }
+
+#[terminating]
+def prim_of (key : String) (ds : List Drawn) : Option Primitive :=
+    match ds {
+        List.empty => Option.none,
+        List.cons d rest =>
+            if String.beq (Drawn.key d) key then Option.some (Drawn.prim d) else prim_of key rest
+    }
+
+#[test]
+def test_studio_view_has_a_keyed_viewport_image : Bool :=
+    let m : StudioModel := model_initial in
+    match prim_of "viewport#image" (Frame.prims (layout_of m)) {
+        Option.none => false,
+        Option.some p => match p {
+            Primitive.image _ handle => handle == 0,
+            _ => false
+        }
+    }
