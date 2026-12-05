@@ -1,0 +1,20 @@
+[mote]
+name = "forge_soft"
+version = "0.1.0"
+edition = "2026"
+
+# The CPU executor for `forge_render::FramePlan`: a software rasterizer for the
+# native Studio viewport (and any other native display). Pure of Canopy and
+# SDL; its output is an RGBA8 `Buf U8` in the layout `canopy_raster::Image`
+# expects, so a shell only has to wrap it.
+#
+# The first `#[kernel]` lives here: the per-block 4x4 vertex transform. The
+# pixel path stays ordinary Monad because the subset cannot express a
+# runtime-sized `Buf U8` (PLAN.md G37); the kernel's ordinary body is also the
+# fallback when the MLIR tools are absent.
+
+[dependencies.forge_render]
+workspace = true
+
+[dependencies.forge_math]
+workspace = true

@@ -27,12 +27,18 @@ path = "scripts/web-build.mo"
 [script-dependencies.web-build.forge_scripts]
 path = "scripts"
 
+[script-dependencies.web-build.clap]
+workspace = true
+
 [[script]]
 name = "web-serve"
 path = "scripts/web-serve.mo"
 
 [script-dependencies.web-serve.forge_scripts]
 path = "scripts"
+
+[script-dependencies.web-serve.clap]
+workspace = true
 
 [[script]]
 name = "web-smoke"
@@ -41,12 +47,18 @@ path = "scripts/web-smoke.mo"
 [script-dependencies.web-smoke.forge_scripts]
 path = "scripts"
 
+[script-dependencies.web-smoke.clap]
+workspace = true
+
 [[script]]
 name = "serve-online"
 path = "scripts/serve-online.mo"
 
 [script-dependencies.serve-online.forge_scripts]
 path = "scripts"
+
+[script-dependencies.serve-online.clap]
+workspace = true
 
 [[script]]
 name = "render-audio"
@@ -55,12 +67,18 @@ path = "scripts/render-audio.mo"
 [script-dependencies.render-audio.forge_scripts]
 path = "scripts"
 
+[script-dependencies.render-audio.clap]
+workspace = true
+
 [[script]]
 name = "lock-rev"
 path = "scripts/lock-rev.mo"
 
 [script-dependencies.lock-rev.forge_scripts]
 path = "scripts"
+
+[script-dependencies.lock-rev.clap]
+workspace = true
 
 # The native Studio gate: build the Canopy binary and run its offscreen pixel
 # probe (`SDL_VIDEO_DRIVER=offscreen`), so a machine with no display still
@@ -72,6 +90,9 @@ path = "scripts/native-smoke.mo"
 [script-dependencies.native-smoke.forge_scripts]
 path = "scripts"
 
+[script-dependencies.native-smoke.clap]
+workspace = true
+
 # Convert a `.gltf`/`.glb` document to `.glb` with forge-gltf's document bridge.
 # The script's own build needs `MONAD_FEATURES=init/buf,std/buf` (the devshell
 # sets it).
@@ -81,6 +102,9 @@ path = "scripts/gltf-convert.mo"
 
 [script-dependencies.gltf-convert.forge_scripts]
 path = "scripts"
+
+[script-dependencies.gltf-convert.clap]
+workspace = true
 
 [script-dependencies.gltf-convert.forge_gltf]
 path = "motes/forge-gltf"
@@ -95,6 +119,18 @@ path = "motes/forge-core"
 
 [workspace.dependencies.forge_render]
 path = "motes/forge-render"
+
+# Clap-style argv parsing (the spec/help/error surface the monad CLI uses).
+# The scripts and the native binary name their own specs against it.
+[workspace.dependencies.clap]
+git = "https://github.com/monad-lang/monad.git"
+branch = "main"
+subdir = "motes/clap"
+
+# The CPU `FramePlan` executor (`motes/forge-soft`): the native Studio's
+# viewport backend, and the first home of a Forge `#[kernel]`.
+[workspace.dependencies.forge_soft]
+path = "motes/forge-soft"
 
 [workspace.dependencies.forge_scene]
 path = "motes/forge-scene"

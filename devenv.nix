@@ -23,6 +23,9 @@ in
     shellcheck
     lld
     llvm
+    # `mlir-opt`, `mlir-translate` and `mlir-runner`, for `#[kernel]` lowering
+    # (`motes/forge-soft/src/kernel.mo`). `llc` comes from `llvm` above.
+    llvmPackages_21.mlir
     clang
     boehmgc-static
     # The online broker verifies atproto tokens and provider signatures with
@@ -50,8 +53,9 @@ in
   # (`Buf.of_bytebuf`). The constructors are the off-by-default `init/buf`
   # feature; `std/buf` gates the `std/io.mo` readers built on them, so the
   # two move together (`init/mote.toml`, `std/mote.toml`). The active
-  # nightly (7a9bd5e2) codegens them; the gltf and Studio builds below
-  # exercise that path. The pure forge-gltf library compiles without it.
+  # nightly (74d9b3cf) codegens them; its pure `_own` surface is ungated.
+  # The gltf and Studio builds below exercise that path. The pure
+  # forge-gltf library compiles without it.
   env.MONAD_FEATURES = "init/buf,std/buf";
 
   # https://devenv.sh/basics/
