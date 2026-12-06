@@ -9,13 +9,14 @@ use lib::{
     level_cannons, level_gravity_sources, planet_centre, planet_radius,
     planet_surface_g, planet_field_radius, cannon_at, cannon_dir, cannon_speed
 }
+use init::shared {Shared}
 use forge_core::ecs {entity_new}
 use forge_collide {
     Scene, Entry, scene_of, entry_new, collider, shape_sphere, pose_at
 }
 use forge_gravity {GravitySource, gravity_planet, gravity_at_sources, gravity_sources_accel}
 use forge_math {
-    Vec3, vec3, v3_zero, v3_add, v3_scale, v3_normalize, v3_cross, v3_length,
+    Vec3, vec3, v3_zero, v3_add, v3_sub, v3_scale, v3_normalize, v3_cross, v3_length,
     v3_distance, f64_min, f64_max, f64_pi
 }
 
@@ -162,13 +163,15 @@ def test_the_cannon_launches_mo_to_the_small_planet : Bool :=
 
 // ── Scale invariants ────────────────────────────────────────────────
 
+/// A lap of the big worlds takes 10-18 s (the small moons are quicker).
 #[terminating]
 def laps_walkable (ps : List Planet) : Bool :=
     match ps {
         List.empty => true,
         List.cons p rest =>
             let lap : F64 := (2.0 * f64_pi * planet_radius p) / tune.run_speed in
-            lap < 6.0 && laps_walkable rest
+            let floor : F64 := if planet_radius p >= 10.0 then 10.0 else 0.0 in
+            lap < 18.0 && lap > floor && laps_walkable rest
     }
 
 #[test]
@@ -192,15 +195,32 @@ def gravity_planet_of (p : Planet) : GravitySource :=
 def test_every_planet_field_reaches_its_surface : Bool :=
     fields_surround (level_planets lunar) && fields_surround (level_planets orbit)
 
+/// The platform route across the Orbit gap always has gravity: every sample
+/// between the big and small planet's surfaces is pulled somewhere.
 #[test]
-def test_the_orbit_fields_do_not_overlap : Bool :=
+def test_the_orbit_bridge_always_has_gravity : Bool :=
     match (level_planets orbit) {
         List.empty => false,
         List.cons a rest =>
             match rest {
                 List.empty => false,
                 List.cons b _ =>
-                    let d : F64 := v3_distance (planet_centre a) (planet_centre b) in
-                    d > planet_field_radius a + planet_field_radius b
+                    let dir : Vec3 := v3_normalize (v3_sub (planet_centre b) (planet_centre a)) in
+                    let from : Vec3 := v3_add (planet_centre a) (v3_scale dir (planet_radius a)) in
+                    let to : Vec3 := v3_add (planet_centre b) (v3_scale dir (0.0 - planet_radius b)) in
+                    let gap : Vec3 := v3_sub to from in
+                    let srcs : List GravitySource := level_gravity_sources orbit in
+                    let ts : List F64 := [0.18, 0.34, 0.5, 0.66, 0.82] in
+                    sample_ok (Shared.of srcs) from gap ts
             }
+    }
+
+#[terminating]
+def sample_ok (srcs : Shared (List GravitySource)) (from : Vec3) (gap : Vec3) (ts : List F64) : Bool :=
+    match ts {
+        List.empty => true,
+        List.cons t rest =>
+            let p : Vec3 := v3_add from (v3_scale gap t) in
+            v3_length (gravity_sources_accel (Shared.get srcs) p) > 0.5
+                && sample_ok srcs from gap rest
     }

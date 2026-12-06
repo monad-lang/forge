@@ -19,23 +19,29 @@ use std::derive {}
 use init::copy {Copy}
 use init::shared {Shared}
 use init::clone {Clone}
-use forge_math {Vec3, vec3, v3_add, v3_sub, v3_scale, v3_length, quat_identity, Mat4, mat4_transform_point, mat4_translation, mat4_col_x, mat4_col_y, mat4_col_z, Vec4}
+use forge_math {
+    Vec3, vec3, v3_add, v3_sub, v3_scale, v3_length, Quat, quat, quat_identity, Mat4, Mat4Trs, mat4_to_trs,
+    f64_abs,
+    mat4_transform_point, mat4_translation, mat4_col_x, mat4_col_y, mat4_col_z, Vec4
+}
 use forge_render {mesh_cube, mesh_sphere, mesh_cylinder}
 use forge_gltf {
     Jv, jv_num, jv_int, jv_str, jv_bool, jv_arr, jv_obj, jv_nums, kv, jv_get, jv_items, jv_as_num,
     jv_num_or, jv_int_or, jv_str_or, jv_bool_or, jv_nums_of, jv_list_of,
-    GltfOut, gltf_empty, Added, gltf_node_count, gltf_add_mesh, gltf_add_material, gltf_node, gltf_add_node, gltf_text,
+    GltfOut, gltf_empty, Added, gltf_node_count, gltf_add_mesh, gltf_add_material, gltf_node, gltf_add_node,
+    gltf_text, gltf_glb, gltf_read_buf,
     GltfIn, gltf_read, gltf_doc, gltf_nodes, NodeIn, node_mesh, node_extras, node_local, gltf_scene_extras,
     gltf_world_matrices, gltf_material_color, gltf_mesh
 }
 use lib::level {
-    Level, Plat, plat, mover, Way, way, Switch, switch_at, Gate, gate_box, LevelSky, level_sky_new,
+    Level, Plat, plat, mover, plat_full, Way, way, Switch, switch_at, Gate, gate_box, LevelSky, level_sky_new,
     level_new, level_puzzles, level_with_sky, sky_noon, sky_space, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
     kind_crumble, Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
     level_obstacles, Planet, planet, EnemySpec, enemy_spec, Cannon, cannon, PropSpec, prop,
-    level_with_world, level_planets, level_enemies, level_cannons, level_props, level_void_fall
+    level_with_world, level_planets, level_enemies, level_cannons, level_props, level_void_fall,
+    BoxSpec, box_at, box_extents, box_center, box_spec
 }
-use lib::look {crate_half}
+use std::buf {Buf}
 
 // ── Export ──────────────────────────────────────────────────────────
 
@@ -112,13 +118,27 @@ def v3j (v : Vec3) : Jv := jv_nums [num6 v.x, num6 v.y, num6 v.z]
 /// `v` with each component quantized to 1e-6 (see `num6`).
 def v3_6 (v : Vec3) : Vec3 := vec3 (num6 v.x) (num6 v.y) (num6 v.z)
 
+/// A rotation quantized to 1e-6 and in canonical sign: a matrix decomposes to
+/// `q` or `-q`, and the same rotation must export to the same text either way.
+def q4_6 (q : Quat) : Quat :=
+    let flip : Bool :=
+        if f64_abs q.x > 0.000001 then q.x < 0.0
+        else if f64_abs q.y > 0.000001 then q.y < 0.0
+        else if f64_abs q.z > 0.000001 then q.z < 0.0
+        else q.w < 0.0 in
+    let s : F64 := if flip then 0.0 - 1.0 else 1.0 in
+    quat (num6 (q.x * s)) (num6 (q.y * s)) (num6 (q.z * s)) (num6 (q.w * s))
+
 def one : Vec3 := vec3 1.0 1.0 1.0
 
 /// Add one node; the builder threads through. The node's transform (which the
 /// glTF writer stores directly, not through `v3j`) is quantized too.
-def put (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (scale : Vec3) (extras : Jv) : GltfOut :=
-    let a : Added := gltf_add_node g (gltf_node name mesh (v3_6 at) quat_identity (v3_6 scale) List.empty extras) in
+def put_rot (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (rot : Quat) (scale : Vec3) (extras : Jv) : GltfOut :=
+    let a : Added := gltf_add_node g (gltf_node name mesh (v3_6 at) (q4_6 rot) (v3_6 scale) List.empty extras) in
     a.g
+
+def put (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (scale : Vec3) (extras : Jv) : GltfOut :=
+    put_rot g name mesh at quat_identity scale extras
 
 def kind_mesh (k : I64) : I64 := if k == kind_crumble then mesh_crumble else if k >= 0 && k <= 4 then k else 0
 
@@ -127,8 +147,11 @@ def put_plats (g : GltfOut) (ps : List Plat) (tag : String) (i : I64) : GltfOut 
     match ps {
         List.empty => g,
         List.cons p rest =>
-            let ex : Jv := jv_obj [kv "mo" (jv_str tag), kv "kind" (jv_int p.kind), kv "moves" (jv_bool p.moves), kv "to" (v3j p.to)] in
-            put_plats (put g (String.concat tag (I64.to_string i)) (kind_mesh p.kind) p.center (v3_scale p.half 2.0) ex) rest tag (i + 1)
+            let q : Quat := q4_6 p.rot in
+            let ex : Jv := jv_obj [kv "mo" (jv_str tag), kv "kind" (jv_int p.kind), kv "moves" (jv_bool p.moves),
+                                   kv "to" (v3j p.to), kv "rot" (jv_nums [q.x, q.y, q.z, q.w])] in
+            put_plats (put_rot g (String.concat tag (I64.to_string i)) (kind_mesh p.kind) p.center p.rot
+                           (v3_scale p.half 2.0) ex) rest tag (i + 1)
     }
 
 #[terminating]
@@ -227,11 +250,20 @@ def put_props (g : GltfOut) (ps : List PropSpec) (i : I64) : GltfOut :=
             put_props (put g (String.concat "prop" (I64.to_string i)) mat_box p.at (v3_scale p.half 2.0) ex) rest (i + 1)
     }
 
-/// `lv` as a `.gltf` document's text.
-pub def level_to_gltf (lv : Level) : String :=
+#[terminating]
+def put_boxes (g : GltfOut) (bs : List BoxSpec) (i : I64) : GltfOut :=
+    match bs {
+        List.empty => g,
+        List.cons b rest =>
+            put_boxes (put g (String.concat "box" (I64.to_string i)) mat_box (box_center b)
+                           (v3_scale (box_extents b) 2.0) (jv_obj [kv "mo" (jv_str "box")])) rest (i + 1)
+    }
+
+/// The level's nodes and scene extras, before serialization.
+def level_built (lv : Level) : Pair GltfOut Jv :=
     let g1 : GltfOut := put_plats base_doc lv.plats "plat" 0 in
     let g2 : GltfOut := put_plats g1 lv.climbs "climb" 0 in
-    let g3 : GltfOut := put_points g2 lv.boxes "box" mat_box (v3_scale crate_half 2.0) 0 in
+    let g3 : GltfOut := put_boxes g2 lv.boxes 0 in
     let g4 : GltfOut := put_switches g3 lv.switches 0 in
     let g5 : GltfOut := put_gates g4 lv.gates 0 in
     let g6 : GltfOut := put_points g5 lv.sparks "spark" mat_spark (vec3 0.32 0.32 0.32) 0 in
@@ -247,7 +279,23 @@ pub def level_to_gltf (lv : Level) : String :=
     let extras : Jv := jv_obj [kv "mo_level" (jv_int 1), kv "name" (jv_str lv.name), kv "kill_y" (jv_num lv.kill_y),
                                kv "route" (route_jv lv.route), kv "sky" (sky_jv lv.sky),
                                kv "void" (jv_bool lv.void_fall)] in
-    gltf_text g9 (range_from 0 (gltf_node_count g9)) extras
+    Pair.pair g9 extras
+
+/// `lv` as a `.gltf` document's text.
+pub def level_to_gltf (lv : Level) : String :=
+    match level_built lv {
+        Pair.pair g0 ex =>
+            let g : GltfOut := g0 in
+            gltf_text g (range_from 0 (gltf_node_count g)) ex
+    }
+
+/// `lv` as a Binary glTF file's bytes.
+pub def level_to_glb (lv : Level) : List U8 :=
+    match level_built lv {
+        Pair.pair g0 ex =>
+            let g : GltfOut := g0 in
+            gltf_glb g (range_from 0 (gltf_node_count g)) ex
+    }
 
 // ── Import ──────────────────────────────────────────────────────────
 
@@ -255,7 +303,7 @@ pub def level_to_gltf (lv : Level) : String :=
 struct Parts {
     plats : List Plat,
     climbs : List Plat,
-    boxes : List Vec3,
+    boxes : List BoxSpec,
     switches : List Switch,
     gates : List Gate,
     sparks : List Vec3,
@@ -292,16 +340,24 @@ def v3_of (xs : List F64) (d : Vec3) : Vec3 :=
     let s : Shared (List F64) := Shared.of xs in
     if List.length (Shared.get s) >= 3 then vec3 (nth0 s 0) (nth0 s 1) (nth0 s 2) else d
 
+/// A quaternion from `extras` (a node's written rotation), else `d`.
+def q4_of (xs : List F64) (d : Quat) : Quat :=
+    let s : Shared (List F64) := Shared.of xs in
+    if List.length (Shared.get s) >= 4
+    then quat (nth0 s 0) (nth0 s 1) (nth0 s 2) (nth0 s 3)
+    else d
+
 /// One node with `mo` extras into the parts.
-def take_tagged (p : Parts) (tag : String) (ex : Jv) (at : Vec3) (half : Vec3) : Parts :=
+def take_tagged (p : Parts) (tag : String) (ex : Jv) (at : Vec3) (half : Vec3) (rot : Quat) : Parts :=
     if tag == "plat" || tag == "climb" then
         let k : I64 := jv_int_or ex "kind" (if tag == "climb" then kind_climb else kind_grass) in
         let moves : Bool := jv_bool_or ex "moves" false in
         let to : Vec3 := if moves then v3_of (jv_nums_of ex "to") at else at in
-        let pl : Plat := (if moves then mover at.x at.y at.z half.x half.y half.z k to.x to.y to.z
-                          else plat at.x at.y at.z half.x half.y half.z k) in
+        let r : Quat := q4_of (jv_nums_of ex "rot") rot in
+        let pl : Plat := plat_full at half k to moves r in
         if tag == "plat" then { p with plats := List.cons pl p.plats } else { p with climbs := List.cons pl p.climbs }
-    else if tag == "box" then { p with boxes := List.cons at p.boxes }
+    else if tag == "box" then
+        { p with boxes := List.cons (box_spec (vec3 at.x (at.y - half.y) at.z) half) p.boxes }
     else if tag == "switch" then { p with switches := List.cons (switch_at at.x at.y at.z (jv_int_or ex "gate" 0)) p.switches }
     else if tag == "gate" then { p with gates := List.cons (gate_box at.x at.y at.z half.x half.y half.z (jv_int_or ex "gate" 0)) p.gates }
     else if tag == "spark" then { p with sparks := List.cons at p.sparks }
@@ -418,10 +474,11 @@ def gather_parts (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I6
                         Option.some n0 =>
                             let n : NodeIn := n0 in
                             let tag : String := jv_str_or (node_extras n) "mo" "" in
+                            let tr : Mat4Trs := mat4_to_trs m in
                             let p1 : Parts :=
                                 if String.is_empty tag
                                 then (if node_mesh n >= 0 then take_mesh g p (node_mesh n) m else p)
-                                else take_tagged p tag (node_extras n) (mat4_translation m) (v3_scale (scale_of m) 0.5) in
+                                else take_tagged p tag (node_extras n) tr.translation (v3_scale tr.scale 0.5) tr.rotation in
                             gather_parts g nodes rest p1
                     }
             }
@@ -487,8 +544,18 @@ def lowest (ps : List Plat) (y : F64) : F64 :=
 pub def level_of_gltf (text : String) : Result String Level :=
     match gltf_read text {
         Result.err e => Result.err e,
-        Result.ok g0 =>
-            let g : GltfIn := g0 in
+        Result.ok g => level_of_in g
+    }
+
+/// A Binary glTF file's bytes as a level.
+pub def level_of_glb_buf (b : Shared (Buf U8)) : Result String Level :=
+    match gltf_read_buf b {
+        Result.err e => Result.err e,
+        Result.ok g => level_of_in g
+    }
+
+/// A parsed document as a level.
+pub def level_of_in (g : GltfIn) : Result String Level :=
             let p : Parts := gather_parts g (Shared.of (gltf_nodes g)) (List.reverse (gltf_world_matrices g)) parts_empty in
             let plats : Shared (List Plat) := Shared.of (List.reverse p.plats) in
             let first_opt : Option Plat := List.first (Shared.get plats) in
@@ -526,4 +593,3 @@ pub def level_of_gltf (text : String) : Result String Level :=
                     level_with_world full (List.reverse p.planets) (List.reverse p.enemies)
                         (List.reverse p.cannons) (List.reverse p.props) (jv_bool_or ex "void" false) in
                 Result.ok (level_obstacles (level_with_sky withw (sky_of ex)) (List.reverse p.hazards) (List.reverse p.signs))
-    }

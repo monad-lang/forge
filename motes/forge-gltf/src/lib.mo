@@ -18,12 +18,14 @@ pub use lib::glb {
 }
 
 pub use lib::gltf {
-    GltfOut, gltf_empty, Added, added_gltf, added_index, gltf_add_mesh, gltf_add_material, gltf_node,
+    GltfOut, gltf_empty, Added, added_gltf, added_index, gltf_add_mesh, gltf_add_material,
+    gltf_add_image_uri, gltf_add_texture, gltf_add_material_textured, gltf_node,
     gltf_add_node, gltf_node_count, gltf_text, gltf_bin, gltf_glb,
     GltfIn, gltf_doc, gltf_read, gltf_read_glb, gltf_read_buf, gltf_doc_to_glb, gltf_to_glb,
     gltf_accessor, gltf_mesh, NodeIn, node_name, node_mesh, node_local,
     node_children, node_extras, gltf_nodes, gltf_scene_roots, gltf_scene_extras, gltf_material_color,
-    gltf_world_matrices
+    gltf_material_name, GltfTexture, gltf_texture_index, gltf_texture_scale_x, gltf_texture_scale_y,
+    gltf_texture_uri, gltf_material_texture, gltf_world_matrices
 }
 
 pub use lib::world_io {world_to_gltf, world_to_glb}

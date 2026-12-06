@@ -37,12 +37,13 @@ use forge_collide {
 use forge_gravity {GravitySource, sources_of, world_set_sources, default_uniform}
 use forge_physics {RigidBody, body_from_collider, spawn_rigid_body}
 use lib::level {
-    Level, Plat, Planet, PropSpec, EnemySpec, Cannon, Switch, Gate, Hazard, Sign, hazard_at, hazard_half, hazard_to, sign_at,
+    Level, Plat, Planet, PropSpec, EnemySpec, Cannon, Switch, Gate, Hazard, Sign, BoxSpec, box_at, box_extents,
+    hazard_at, hazard_half, hazard_to, sign_at,
     plat_top, kind_grass, kind_stone, kind_wood, kind_gold, kind_climb, kind_crumble,
     mover_dwell, mover_travel, level_plats, level_climbs, level_boxes, level_switches, level_gates,
     switch_pos, switch_gate, gate_pos, gate_half, gate_id, level_up_at, level_planets, level_props,
     level_enemies, level_cannons, level_gravity_sources, planet_centre, planet_radius, prop_at, prop_half,
-    enemy_at, enemy_axis, cannon_at, cannon_dir
+    enemy_at, enemy_axis, enemy_kind, cannon_at, cannon_dir
 }
 use lib::tune {tune, mo_stand}
 use lib::enemy {Enemy, enemy_name, enemy_shape, enemy_from_spec, layer_enemy}
@@ -229,6 +230,18 @@ def named_part (w : World) (parent : Entity) (name : String) (p : Vec3) (s : Vec
     let e : Spawned := spawn_transform_child w (transform_new p quat_identity s) parent in
     set_name (set_mesh e.world e.entity (mesh_component m mt)) e.entity name
 
+/// Despawn `e` and everything parented under it (a model's parts).
+#[terminating]
+def despawn_kids (w : World) (es : List Entity) : World :=
+    match es {
+        List.empty => w,
+        List.cons c rest => despawn_kids (despawn_tree w c) rest
+    }
+
+#[terminating]
+pub def despawn_tree (w : World) (e : Entity) : World :=
+    despawn (despawn_kids w (children_of w e)) e
+
 def plat_material (lk : Looks) (k : I64) : MaterialHandle :=
     if k == kind_stone then lk.stone
     else if k == kind_wood then lk.wood
@@ -271,7 +284,7 @@ pub def layer_hazard : I64 := 8
 pub def sign_name : String := "mo.sign"
 
 def spawn_plat (lk : Looks) (w : World) (p : Plat) : World :=
-    let e : Spawned := shown w p.center quat_identity (v3_scale p.half 2.0) lk.cube (plat_material lk p.kind) in
+    let e : Spawned := shown w p.center p.rot (v3_scale p.half 2.0) lk.cube (plat_material lk p.kind) in
     let w1 : World :=
         if p.kind == kind_climb
         then set_collider e.world e.entity
@@ -294,17 +307,22 @@ def spawn_plats (lk : Looks) (w : World) (ps : List Plat) : World :=
 def spark_tilt : Quat :=
     quat_mul (quat_from_axis_angle (vec3 1.0 0.0 0.0) 0.6154797) (quat_from_axis_angle (vec3 0.0 0.0 1.0) 0.7853982)
 
-def spawn_spark (lk : Looks) (w : World) (p : Vec3) : World :=
+/// A spark's index in the level's list (a replay uses it to keep the ones
+/// collected before the checkpoint).
+pub def spark_index_name : String := "mo.spark_index"
+
+def spawn_spark (lk : Looks) (w : World) (p : Vec3) (i : I64) : World :=
     let e : Spawned := shown w p spark_tilt (vec3 0.32 0.32 0.32) lk.cube lk.spark in
     let w1 : World := set_collider e.world e.entity (collider_trigger (shape_sphere 0.5)) in
     let w2 : World := insert_component w1 e.entity spin_name (Any.any { speed := 2.5, tilt := spark_tilt : Spin }) in
-    insert_component w2 e.entity spark_name (Any.any { value := 1 : Spark })
+    let w3 : World := insert_component w2 e.entity spark_name (Any.any { value := 1 : Spark }) in
+    insert_component w3 e.entity spark_index_name (Any.any i)
 
 #[terminating]
-def spawn_sparks (lk : Looks) (w : World) (ps : List Vec3) : World :=
+def spawn_sparks (lk : Looks) (w : World) (ps : List Vec3) (i : I64) : World :=
     match ps {
         List.empty => w,
-        List.cons p rest => spawn_sparks lk (spawn_spark lk w p) rest
+        List.cons p rest => spawn_sparks lk (spawn_spark lk w p i) rest (i + 1)
     }
 
 /// A checkpoint at platform-top point `p`: a trigger across the platform,
@@ -466,15 +484,15 @@ pub def gate_name : String := "mo.gate"
 /// plus the air dash can reach -- the slam is the only way through.
 pub def crate_half : Vec3 := vec3 1.1 1.8 0.6
 
-/// A crate at ground point `p`: a wooden cube with a solid collider.
-def spawn_box (lk : Looks) (w : World) (p : Vec3) : World :=
-    let half : Vec3 := crate_half in
-    let centre : Vec3 := v3_add p (vec3 0.0 half.y 0.0) in
+/// A crate standing on `bs.at`: a wooden cube with a solid collider.
+def spawn_box (lk : Looks) (w : World) (bs : BoxSpec) : World :=
+    let half : Vec3 := box_extents bs in
+    let centre : Vec3 := v3_add (box_at bs) (vec3 0.0 half.y 0.0) in
     let e : Spawned := shown w centre quat_identity (v3_scale half 2.0) lk.cube lk.wood in
     insert_component (set_collider e.world e.entity (collider (shape_box half))) e.entity box_name (Any.any true)
 
 #[terminating]
-def spawn_boxes (lk : Looks) (w : World) (ps : List Vec3) : World :=
+def spawn_boxes (lk : Looks) (w : World) (ps : List BoxSpec) : World :=
     match ps {
         List.empty => w,
         List.cons p rest => spawn_boxes lk (spawn_box lk w p) rest
@@ -581,14 +599,33 @@ def spawn_props (lk : Looks) (w : World) (ps : List PropSpec) : World :=
         List.cons p rest => spawn_props lk (spawn_prop lk w p) rest
     }
 
+/// The robot's parts, under its root (local +y is up, +z its facing): a
+/// torso and head with a lit visor, arms, legs and antenna. `kind` 1 is the
+/// heavier brute.
+def dress_robot (lk : Looks) (w : World) (e : Entity) (kind : I64) : World :=
+    let big : F64 := if kind == 1 then 1.25 else 1.0 in
+    let s : F64 := big in
+    let w1 : World := part w e (vec3 0.0 (0.15 * s) 0.0) (vec3 (0.9 * s) (0.8 * s) (0.55 * s)) lk.cube lk.dark in
+    let w2 : World := part w1 e (vec3 0.0 (0.18 * s) (0.31 * s)) (vec3 (0.55 * s) (0.36 * s) (0.08 * s)) lk.cube lk.stone in
+    let w3 : World := part w2 e (vec3 0.0 (0.76 * s) 0.0) (vec3 (0.46 * s) (0.4 * s) (0.44 * s)) lk.cube lk.dark in
+    let w4 : World := part w3 e (vec3 0.0 (0.79 * s) (0.24 * s)) (vec3 (0.34 * s) (0.1 * s) (0.04 * s)) lk.cube lk.beacon in
+    let w5 : World := part w4 e (vec3 (0.13 * s) (1.03 * s) 0.0) (vec3 (0.05 * s) (0.22 * s) (0.05 * s)) lk.cylinder lk.hazard in
+    let w6 : World := part w5 e (vec3 (0.6 * s) (0.16 * s) 0.0) (vec3 (0.18 * s) (0.56 * s) (0.18 * s)) lk.cube lk.dark in
+    let w7 : World := part w6 e (vec3 (0.0 - 0.6 * s) (0.16 * s) 0.0) (vec3 (0.18 * s) (0.56 * s) (0.18 * s)) lk.cube lk.dark in
+    let w8 : World := part w7 e (vec3 (0.26 * s) (0.0 - 0.48 * s) 0.0) (vec3 (0.22 * s) (0.5 * s) (0.24 * s)) lk.cube lk.dark in
+    let w9 : World := part w8 e (vec3 (0.0 - 0.26 * s) (0.0 - 0.48 * s) 0.0) (vec3 (0.22 * s) (0.5 * s) (0.24 * s)) lk.cube lk.dark in
+    let w10 : World := part w9 e (vec3 (0.26 * s) (0.0 - 0.78 * s) (0.05 * s)) (vec3 (0.28 * s) (0.12 * s) (0.38 * s)) lk.cube lk.stone in
+    part w10 e (vec3 (0.0 - 0.26 * s) (0.0 - 0.78 * s) (0.05 * s)) (vec3 (0.28 * s) (0.12 * s) (0.38 * s)) lk.cube lk.stone
+
 /// An enemy at its ground point, standing 0.7 along the local up.
 def spawn_enemy (lk : Looks) (w : World) (spec : EnemySpec) (up : Vec3) : World :=
     let at : Vec3 := enemy_at spec in
     let centre : Vec3 := v3_add at (v3_scale up 0.7) in
-    let e : Spawned := shown w centre (look_quat up (enemy_axis spec)) (vec3 0.8 0.8 0.8) lk.sphere lk.hazard in
+    let e : Spawned := spawn_transform w (transform_new centre (look_quat up (enemy_axis spec)) (vec3 1.0 1.0 1.0)) in
     let w1 : World := set_collider e.world e.entity
         (collider_with_layers (collider_trigger enemy_shape) layer_enemy layer_all) in
-    insert_component w1 e.entity enemy_name (Any.any (enemy_from_spec spec up))
+    let w2 : World := insert_component w1 e.entity enemy_name (Any.any (enemy_from_spec spec up)) in
+    dress_robot lk w2 e.entity (enemy_kind spec)
 
 #[terminating]
 def spawn_enemies (lk : Looks) (w : World) (lv : Level) (es : List EnemySpec) : World :=
@@ -637,7 +674,7 @@ pub def spawn_level_as (lk : Looks) (h : I64) (w : World) (lv : Level) : World :
     let w3 : World := spawn_boxes lk w2 lv.boxes in
     let w4 : World := spawn_switches lk w3 lv.switches in
     let w5 : World := spawn_gates lk w4 lv.gates in
-    let w6 : World := spawn_sparks lk w5 lv.sparks in
+    let w6 : World := spawn_sparks lk w5 lv.sparks 0 in
     let w7 : World := spawn_posts lk w6 lv.posts lv 1 in
     let w8 : World := spawn_goal_up lk w7 lv.goal (level_up_at lv lv.goal) in
     let w8h : World := spawn_hazards lk w8 lv.hazards in

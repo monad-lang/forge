@@ -58,7 +58,12 @@ pub struct Orbit {
     distance : F64,
     fovy : F64,
     min_distance : F64,
-    max_distance : F64
+    max_distance : F64,
+    /// When set, the camera's tangent basis is this heading instead of the
+    /// world-reference `orbit_basis`. A follow camera re-anchors on the
+    /// player's facing each frame, so its heading never jumps at a basis
+    /// boundary.
+    anchor : Option Vec3
 }
 
 pub instance Copy Orbit {
@@ -81,9 +86,9 @@ pub def orbit_basis (up0 : Vec3) : Pair Vec3 Vec3 :=
     Pair.pair right forward
 
 def orbit_mk (target : Vec3) (up : Vec3) (yaw : F64) (pitch : F64) (distance : F64) (fovy : F64)
-    (lo : F64) (hi : F64) : Orbit :=
+    (lo : F64) (hi : F64) (anchor : Option Vec3) : Orbit :=
     { target := target, up := safe_up up, yaw := yaw, pitch := pitch, distance := distance,
-      fovy := fovy, min_distance := lo, max_distance := hi
+      fovy := fovy, min_distance := lo, max_distance := hi, anchor := anchor
       : Orbit }
 
 /// An orbit around `target`; zoom is limited to 1.5..50 units.
@@ -94,14 +99,44 @@ pub def orbit_new (target : Vec3) (yaw : F64) (pitch : F64) (distance : F64) (fo
 pub def orbit_new_up (target : Vec3) (up : Vec3) (yaw : F64) (pitch : F64) (distance : F64)
     (fovy : F64) : Orbit :=
     orbit_mk target up yaw (f64_clamp (0.0 - orbit_max_pitch) orbit_max_pitch pitch)
-        (f64_clamp 1.5 50.0 distance) fovy 1.5 50.0
+        (f64_clamp 1.5 50.0 distance) fovy 1.5 50.0 Option.none
+
+/// `v` projected onto the tangent plane of `up` (a unit vector); a facing
+/// parallel to `up` falls back to a world-reference tangent.
+pub def orbit_tangent (up0 : Vec3) (v : Vec3) : Vec3 :=
+    let up : Vec3 := safe_up up0 in
+    let t : Vec3 := v3_sub v (v3_scale up (v3_dot v up)) in
+    let l : F64 := v3_length t in
+    if l > 0.000001 then v3_scale t (1.0 / l)
+    else
+        let ref : Vec3 := if f64_abs up.z >= 0.9 then vec3 1.0 0.0 0.0 else vec3 0.0 0.0 1.0 in
+        let f : Vec3 := v3_sub ref (v3_scale up (v3_dot ref up)) in
+        let fl : F64 := v3_length f in
+        if fl > 0.000001 then v3_scale f (1.0 / fl) else vec3 0.0 0.0 (0.0 - 1.0)
+
+/// An orbit that trails a subject facing `facing`: the eye sits behind it,
+/// so `orbit_forward` matches `facing` (a `yaw` of 0).
+pub def orbit_new_follow (target : Vec3) (up : Vec3) (facing : Vec3) (pitch : F64)
+    (distance : F64) (fovy : F64) : Orbit :=
+    let o : Orbit :=
+        orbit_mk target up 0.0 (f64_clamp (0.0 - orbit_max_pitch) orbit_max_pitch pitch)
+            (f64_clamp 1.5 60.0 distance) fovy 1.5 60.0 Option.none in
+    orbit_with_anchor o facing
+
+/// The same orbit anchored on `facing` (its tangent basis).
+pub def orbit_with_anchor (o : Orbit) (facing : Vec3) : Orbit :=
+    orbit_mk o.target o.up o.yaw o.pitch o.distance o.fovy o.min_distance o.max_distance
+        (Option.some (orbit_tangent o.up facing))
+
+pub def orbit_clear_anchor (o : Orbit) : Orbit :=
+    orbit_mk o.target o.up o.yaw o.pitch o.distance o.fovy o.min_distance o.max_distance Option.none
 
 pub def orbit_with_limits (o : Orbit) (lo : F64) (hi : F64) : Orbit :=
-    orbit_mk o.target o.up o.yaw o.pitch (f64_clamp lo hi o.distance) o.fovy lo hi
+    orbit_mk o.target o.up o.yaw o.pitch (f64_clamp lo hi o.distance) o.fovy lo hi o.anchor
 
 /// The same orbit with a new local up.
 pub def orbit_with_up (o : Orbit) (up : Vec3) : Orbit :=
-    orbit_mk o.target up o.yaw o.pitch o.distance o.fovy o.min_distance o.max_distance
+    orbit_mk o.target up o.yaw o.pitch o.distance o.fovy o.min_distance o.max_distance o.anchor
 
 pub def orbit_target (o : Orbit) : Vec3 := o.target
 
@@ -115,12 +150,23 @@ pub def orbit_distance (o : Orbit) : F64 := o.distance
 
 pub def orbit_fovy (o : Orbit) : F64 := o.fovy
 
+/// `(right, eye-direction)` for this orbit: the anchor's tangent when one is
+/// set, else the world-reference basis.
+def orbit_pair (o : Orbit) : Pair Vec3 Vec3 :=
+    let up : Vec3 := safe_up o.up in
+    match o.anchor {
+        Option.none => orbit_basis up,
+        Option.some a =>
+            let f : Vec3 := v3_neg (orbit_tangent up a) in
+            Pair.pair (v3_cross up f) f
+    }
+
 /// The camera position: `distance` along the yawed forward tangent and
 /// `pitch` above the tangent plane.
 pub def orbit_eye (o : Orbit) : Vec3 :=
     let up : Vec3 := safe_up o.up in
     let q : Quat := quat_from_axis_angle up o.yaw in
-    match orbit_basis up {
+    match orbit_pair o {
         Pair.pair _ f0 =>
             let f : Vec3 := quat_rotate q f0 in
             let cp : F64 := f64_cos o.pitch in
@@ -133,7 +179,7 @@ pub def orbit_eye (o : Orbit) : Vec3 :=
 pub def orbit_forward (o : Orbit) : Vec3 :=
     let up : Vec3 := safe_up o.up in
     let q : Quat := quat_from_axis_angle up o.yaw in
-    match orbit_basis up {
+    match orbit_pair o {
         Pair.pair _ f0 => v3_neg (quat_rotate q f0)
     }
 
@@ -141,7 +187,7 @@ pub def orbit_forward (o : Orbit) : Vec3 :=
 pub def orbit_right (o : Orbit) : Vec3 :=
     let up : Vec3 := safe_up o.up in
     let q : Quat := quat_from_axis_angle up o.yaw in
-    match orbit_basis up {
+    match orbit_pair o {
         Pair.pair r0 _ => quat_rotate q r0
     }
 
@@ -165,7 +211,7 @@ pub def orbit_update (o : Orbit) (i : Input) (dt : F64) : Orbit :=
             (o.pitch + drag_y * orbit_drag_speed + input_axis i "KeyF" "KeyR" * orbit_key_speed * dt) in
     let scale : F64 := f64_clamp 0.2 5.0 (1.0 + input_wheel_delta i * orbit_zoom_speed) in
     let distance : F64 := f64_clamp o.min_distance o.max_distance (o.distance * scale) in
-    orbit_mk o.target o.up yaw pitch distance o.fovy o.min_distance o.max_distance
+    orbit_mk o.target o.up yaw pitch distance o.fovy o.min_distance o.max_distance o.anchor
 
 /// Pan speed: target units per drag pixel per world unit of distance.
 pub def orbit_pan_speed : F64 := 0.0015
@@ -188,7 +234,7 @@ pub def orbit_zoom (o : Orbit) (i : Input) : Orbit :=
     let scale : F64 := f64_clamp 0.2 5.0 (1.0 + input_wheel_delta i * orbit_zoom_speed) in
     orbit_mk o.target o.up o.yaw o.pitch
         (f64_clamp o.min_distance o.max_distance (o.distance * scale)) o.fovy
-        o.min_distance o.max_distance
+        o.min_distance o.max_distance o.anchor
 
 /// Editor navigation: secondary drag (or touch look) rotates, middle drag
 /// pans the target, the wheel zooms, Q/E and R/F rotate. The primary button
@@ -211,12 +257,18 @@ pub def app_add_orbit_nav_camera (a : App) (initial : Orbit) : App :=
 
 /// The same orbit around a new target.
 pub def orbit_set_target (o : Orbit) (target : Vec3) : Orbit :=
-    orbit_mk target o.up o.yaw o.pitch o.distance o.fovy o.min_distance o.max_distance
+    orbit_mk target o.up o.yaw o.pitch o.distance o.fovy o.min_distance o.max_distance o.anchor
 
 /// The same orbit with a new yaw and pitch (pitch clamped).
 pub def orbit_set_angles (o : Orbit) (yaw : F64) (pitch : F64) : Orbit :=
     orbit_mk o.target o.up yaw (f64_clamp (0.0 - orbit_max_pitch) orbit_max_pitch pitch) o.distance o.fovy
-        o.min_distance o.max_distance
+        o.min_distance o.max_distance o.anchor
+
+/// Ease the drag yaw offset back toward the anchor (a camera that trails the
+/// player's facing once they move).
+pub def orbit_ease_yaw (o : Orbit) (rate : F64) (dt : F64) : Orbit :=
+    let a : F64 := follow_alpha rate dt in
+    orbit_set_angles o (o.yaw * (1.0 - a)) (orbit_pitch o)
 
 /// The fraction of the remaining gap a follower closes in `dt` at `rate`
 /// (per second): `rate*dt / (1 + rate*dt)`, an exponential-like ease that
@@ -319,6 +371,19 @@ pub def world_orbit_follow_up (initial : Orbit) (up : Vec3) (min_pitch : F64)
     let o1 : Orbit :=
         orbit_set_angles o (orbit_yaw o) (f64_max min_pitch (orbit_pitch o)) in
     publish world (orbit_follow o1 goal (time_delta (world_time world)) rate)
+
+/// Follow `goal` from behind a subject facing `facing`: the orbit re-anchors
+/// on that tangent (and takes `up` and a minimum pitch) before the ease. With
+/// `ease > 0` the drag yaw eases back toward straight-behind while moving.
+pub def world_orbit_follow_facing (initial : Orbit) (up : Vec3) (facing : Vec3)
+    (min_pitch : F64) (goal : Vec3) (rate : F64) (ease : F64) (world : World) : World :=
+    let dt : F64 := time_delta (world_time world) in
+    let o0 : Orbit := orbit_with_up (orbit_or world initial) up in
+    let o1 : Orbit := orbit_with_anchor o0 facing in
+    let o2 : Orbit := if ease > 0.0 then orbit_ease_yaw o1 ease dt else o1 in
+    let o3 : Orbit :=
+        orbit_set_angles o2 (orbit_yaw o2) (f64_max min_pitch (orbit_pitch o2)) in
+    publish world (orbit_follow o3 goal dt rate)
 
 /// Install `o` as the world's orbit and camera rig (a level reset).
 pub def world_orbit_reset (world : World) (o : Orbit) : World := publish world o

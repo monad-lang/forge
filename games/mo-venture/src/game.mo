@@ -25,7 +25,10 @@ use init::id {Id}
 use forge_core::ecs {World, Entity, Spawned, spawn, insert_component, get_component_named}
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
-use forge_math {Vec3, vec3, v3_add, v3_scale, Quat, quat_mul, quat_from_axis_angle, f64_wrap_angle}
+use forge_math {
+    Vec3, vec3, v3_add, v3_scale, v3_length, v3_cross, v3_normalize, Quat, quat_mul,
+    quat_from_axis_angle, f64_wrap_angle
+}
 use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
 use forge_schedule {update_s, fixed_update_s, world_time, time_elapsed}
 use forge_render {
@@ -46,10 +49,10 @@ use lib::sound {world_sound, world_clear_sounds, music_for}
 use forge_animate {animate_step, tween_step}
 use forge_app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world, app_set_clear_color, app_set_light,
-    CameraRig, Orbit, orbit_new_up, orbit_rig, orbit_with_limits, orbit_max_pitch,
+    CameraRig, Orbit, orbit_new_up, orbit_new_follow, orbit_rig, orbit_with_limits, orbit_max_pitch,
     world_orbit_opt, app_add_orbit_camera,
-    world_orbit_follow_up, world_orbit_reset, world_input, app_initial_world, input_key_pressed, hud_set,
-    orbit_forward, orbit_right
+    world_orbit_follow_up, world_orbit_follow_facing, world_orbit_reset, world_input, app_initial_world,
+    input_key_pressed, hud_set, orbit_forward, orbit_right
 }
 use forge_app::input {Input}
 use lib::level {
@@ -66,12 +69,15 @@ use lib::look {
 }
 use lib::mo {
     world_set_intent, world_intent, find_mo, find_companion, mo_position, mo_up, entity_mo, mo_move,
-    mo_move_in, carriers_step, mo_swap, mo_hero, mo_facing, mo_grounded, world_set_follow_intent,
-    intent_swapped, intent_none, Intent, MoState
+    mo_move_in, carriers_step, mo_swap, mo_hero, mo_facing, mo_grounded, mo_vel, look_facing,
+    set_mo, mo_rest_up_for, place_mo_up,
+    world_set_follow_intent, intent_swapped, intent_none, Intent, MoState
 }
 use lib::rules {
     rules_step, rules_step_in, crumble_step, sign_step, stars_for, world_age_finished, GameState,
-    world_game_opt, game_sparks, game_total, game_falls, game_won, game_message_age, world_clear_game
+    world_game_opt, world_set_game, game_sparks, game_total, game_falls, game_won, game_message_age,
+    game_reset, game_replay, game_kept, game_checkpoint, game_respawn, game_respawn_up,
+    restore_collected, light_posts, world_clear_game
 }
 use lib::bot {Bot, Thought, world_bot, world_set_bot, bot_think, bot_toggle, bot_on, bot_is_on, bot_resync, bot_restart}
 use lib::enemy {enemies_step}
@@ -270,6 +276,8 @@ def key_level (world : World) : I64 :=
     else if input_key_pressed i "Digit6" then 5
     else if input_key_pressed i "Digit7" then 6
     else if input_key_pressed i "Digit8" then 7
+    else if input_key_pressed i "Digit9" then 8
+    else if input_key_pressed i "Digit0" then 9
     else 0 - 1
 
 def won_for (world : World) : F64 :=
@@ -385,13 +393,13 @@ def planetoid_level (lv : Level) : Bool :=
         List.cons _ _ => true
     }
 
-def camera_distance (lv : Level) : F64 := if planetoid_level lv then 10.0 else 8.0
+def camera_distance (lv : Level) : F64 := if planetoid_level lv then 34.0 else 8.0
 
-def camera_pitch (lv : Level) : F64 := if planetoid_level lv then 0.6 else 0.38
+def camera_pitch (lv : Level) : F64 := if planetoid_level lv then 0.55 else 0.38
 
-def camera_offset (lv : Level) : F64 := if planetoid_level lv then 1.0 else 1.2
+def camera_offset (lv : Level) : F64 := if planetoid_level lv then 2.0 else 1.2
 
-def camera_follow_offset (lv : Level) : F64 := if planetoid_level lv then 1.0 else 0.5
+def camera_follow_offset (lv : Level) : F64 := if planetoid_level lv then 2.0 else 0.5
 
 /// Planetoids never let the camera pitch below the local horizon: the target
 /// is only ~1 unit up, so a negative pitch can put the eye inside the sphere.
@@ -400,12 +408,24 @@ def camera_min_pitch (lv : Level) : F64 :=
 
 /// Behind Mo, a little above, looking down the course. Planetoids use a
 /// farther, higher camera so the whole small world fits the frame.
+/// The camera behind a point `p` with local up `up` (a level start, or a
+/// checkpoint after a replay).
+pub def camera_at_point (lv : Level) (p : Vec3) (up : Vec3) : Orbit :=
+    let target : Vec3 := v3_add p (v3_scale up (camera_offset lv)) in
+    if planetoid_level lv
+    then
+        // Trail the facing; the follow system re-anchors every frame.
+        orbit_with_limits
+            (orbit_new_follow target up (look_facing up (vec3 0.0 0.0 (0.0 - 1.0)))
+                (camera_pitch lv) (camera_distance lv) 0.9)
+            6.0 60.0
+    else
+        orbit_with_limits
+            (orbit_new_up target up 0.0 (camera_pitch lv) (camera_distance lv) 0.9)
+            3.0 18.0
+
 pub def level_camera (lv : Level) : Orbit :=
-    let up : Vec3 := level_up_at lv lv.start in
-    orbit_with_limits
-        (orbit_new_up (v3_add lv.start (v3_scale up (camera_offset lv))) up 0.0
-            (camera_pitch lv) (camera_distance lv) 0.9)
-        3.0 18.0
+    camera_at_point lv lv.start (level_up_at lv lv.start)
 
 pub def mo_rig (lv : Level) : CameraRig := orbit_rig (level_camera lv)
 
@@ -455,20 +475,27 @@ def place_sun (world : World) (p : Vec3) : World :=
 
 /// The camera follows Mo, and the sun disc stays out along the light from
 /// it. The shadow box does NOT move: `sun_for` fitted it to the level.
-def follow_at (world : World) (p : Vec3) (up : Vec3) : World :=
+def follow_at (world : World) (p : Vec3) (up : Vec3) (facing : Vec3) (moving : Bool) : World :=
     let lv : Level := world_level world in
     // The hemisphere ambient and the sky horizon follow the local surface.
     let lit : World := world_set_light world (light_with_up (world_light world) up) in
+    let goal : Vec3 := v3_add p (v3_scale up (camera_follow_offset lv)) in
     let w1 : World :=
-        world_orbit_follow_up (level_camera lv) up (camera_min_pitch lv)
-            (v3_add p (v3_scale up (camera_follow_offset lv))) 6.0 lit in
+        if planetoid_level lv
+        then
+            // Trail Mo's facing; the drag offset eases back while he moves.
+            world_orbit_follow_facing (level_camera lv) up facing (camera_min_pitch lv) goal 6.0
+                (if moving then 3.0 else 0.0) lit
+        else
+            world_orbit_follow_up (level_camera lv) up (camera_min_pitch lv) goal 6.0 lit in
     place_sun w1 p
 
 def follow (world : World) : World :=
     match find_mo world {
         Option.some e0 =>
             let e : Entity := e0 in
-            follow_at world (mo_position world e) (mo_up (entity_mo world e)),
+            let s : MoState := entity_mo world e in
+            follow_at world (mo_position world e) (mo_up s) (mo_facing s) (v3_length (mo_vel s) > 0.5),
         Option.none => world
     }
 
@@ -530,6 +557,73 @@ pub def think_playing (world : World) : World :=
 
 pub def move_playing (world : World) : World :=
     if world_finished world then world else move_step world
+
+// ── Death replays the section ───────────────────────────────────────
+
+/// A death replays the section: the level is respawned from its data, the
+/// run state returns to the last checkpoint (the timer, falls and
+/// pre-checkpoint sparks survive), and Mo and his companion stand there.
+def replay_step (world : World) : World :=
+    match world_game_opt world {
+        Option.some g0 =>
+            let g : GameState := g0 in
+            if Bool.not (game_reset g) then world else restart_at_checkpoint world g,
+        Option.none => world
+    }
+
+def restart_at_checkpoint (world : World) (g : GameState) : World :=
+    match world_campaign_opt world {
+        Option.none => world,
+        Option.some c0 =>
+            let c : Campaign := c0 in
+            let lv : Level := level_of c c.index in
+            let base0 : World :=
+                world_clear_sources
+                    (world_set_manifolds (world_clear_game (clear_level world)) empty_manifolds) in
+            let base : World := match take_commands base0 { Pair.pair w _ => w } in
+            let w1 : World := spawn_level_as c.looks c.hero base lv in
+            let w2 : World :=
+                world_set_campaign w1
+                    { levels := c.levels, index := c.index, looks := c.looks, hero := c.hero : Campaign } in
+            let w3 : World := world_set_follow_intent (world_clear_follow w2) intent_none in
+            let w4 : World := world_set_light w3 (sun_for lv) in
+            let up : Vec3 := game_respawn_up g in
+            let at : Vec3 := game_respawn g in
+            let w5 : World := world_orbit_reset w4 (camera_at_point lv at up) in
+            let w6 : World := world_set_bot w5 (bot_restart (world_bot w5)) in
+            let g1 : GameState := game_replay g lv (game_falls g) in
+            let w7 : World := world_set_game w6 g1 in
+            let w8 : World := restore_collected w7 (game_kept g) in
+            let w9 : World := light_posts w8 (game_checkpoint g) in
+            let w10 : World :=
+                match find_mo w9 {
+                    Option.some e0 =>
+                        let e : Entity := e0 in
+                        let s : MoState := entity_mo w9 e in
+                        place_mo_up w9 e at (mo_facing s) up,
+                    Option.none => w9
+                } in
+            let w11 : World :=
+                match find_mo w10 {
+                    Option.some e0 =>
+                        let e : Entity := e0 in
+                        let s : MoState := entity_mo w10 e in
+                        set_mo w10 e (mo_rest_up_for (mo_hero s) up),
+                    Option.none => w10
+                } in
+            match find_companion w11 {
+                Option.some e0 =>
+                    let e : Entity := e0 in
+                    let side0 : Vec3 := v3_cross (vec3 1.0 0.0 0.0) up in
+                    let side1 : Vec3 :=
+                        if v3_length side0 < 0.0001
+                        then v3_cross (vec3 0.0 0.0 1.0) up
+                        else side0 in
+                    let beside : Vec3 := v3_add at (v3_scale (v3_normalize side1) 1.2) in
+                    place_mo_up w11 e beside (mo_facing (entity_mo w11 e)) (level_up_at lv beside),
+                Option.none => w11
+            }
+    }
 
 /// No sign card over the finish card.
 pub def signs_playing (world : World) : World :=
@@ -616,9 +710,10 @@ pub def mo_venture_levels (levels : List Level) : App :=
     let a2 : App := app_add_orbit_camera a1c (level_camera first) in
     let a3 : App := app_add_system a2 "mo.animate" update_s (WorldM.modify animate_level) in
     let a5 : App := app_add_system a3 "mo.move" update_s (WorldM.modify move_playing) in
+    let a5r : App := app_add_system a5 "mo.replay" update_s (WorldM.modify replay_step) in
     // The play systems stop at the goal, so the win message's age (which the
     // autopilot's pause before the next level reads) is kept here.
-    let a5f : App := app_add_system a5 "mo.finish" update_s (WorldM.modify world_age_finished) in
+    let a5f : App := app_add_system a5r "mo.finish" update_s (WorldM.modify world_age_finished) in
     let a5k : App := app_add_system a5f "mo.crumble" update_s (WorldM.modify crumble_step) in
     let a5c : App := app_add_system a5k "mo.companion" update_s (WorldM.modify companion_now) in
     let a6b : App := app_add_system a5c "mo.banner" update_s (WorldM.modify banner_step) in

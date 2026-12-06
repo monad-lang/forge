@@ -15,7 +15,10 @@
 
 use std::derive {}
 use init::copy {Copy}
-use forge_math {Vec3, vec3, v3_up, v3_add, v3_scale, v3_normalize, v3_neg}
+use forge_math {
+    Vec3, vec3, v3_up, v3_add, v3_sub, v3_scale, v3_normalize, v3_neg, v3_dot, v3_cross,
+    Quat, quat_identity, quat_from_basis, quat_rotate, f64_abs
+}
 use forge_gravity {GravitySource, gravity_planet, gravity_at_sources}
 
 /// What a platform is made of (its look; all are solid). `Copy`.
@@ -42,16 +45,48 @@ pub struct Plat {
     half : Vec3,
     kind : I64,
     to : Vec3,
-    moves : Bool
+    moves : Bool,
+    rot : Quat
 }
 
 pub def plat (cx : F64) (cy : F64) (cz : F64) (hx : F64) (hy : F64) (hz : F64) (kind : I64) : Plat :=
-    { center := vec3 cx cy cz, half := vec3 hx hy hz, kind := kind, to := vec3 cx cy cz, moves := false : Plat }
+    { center := vec3 cx cy cz, half := vec3 hx hy hz, kind := kind, to := vec3 cx cy cz, moves := false,
+      rot := quat_identity : Plat }
 
 /// A platform that shuttles between its centre and `(tx, ty, tz)`.
 pub def mover (cx : F64) (cy : F64) (cz : F64) (hx : F64) (hy : F64) (hz : F64) (kind : I64)
     (tx : F64) (ty : F64) (tz : F64) : Plat :=
-    { center := vec3 cx cy cz, half := vec3 hx hy hz, kind := kind, to := vec3 tx ty tz, moves := true : Plat }
+    { center := vec3 cx cy cz, half := vec3 hx hy hz, kind := kind, to := vec3 tx ty tz, moves := true,
+      rot := quat_identity : Plat }
+
+/// A still platform whose top faces `up` (a platform tangent to a
+/// planetoid's surface).
+pub def plat_oriented (center : Vec3) (up0 : Vec3) (half : Vec3) (kind : I64) : Plat :=
+    let up : Vec3 := v3_normalize up0 in
+    let ref : Vec3 := if f64_abs up.z >= 0.9 then vec3 1.0 0.0 0.0 else vec3 0.0 0.0 1.0 in
+    let f0 : Vec3 := v3_sub ref (v3_scale up (v3_dot ref up)) in
+    let fwd : Vec3 := v3_normalize f0 in
+    let right : Vec3 := v3_cross up fwd in
+    { center := center, half := half, kind := kind, to := center, moves := false,
+      rot := quat_from_basis right up fwd : Plat }
+
+pub def plat_rot (p : Plat) : Quat := p.rot
+
+pub def plat_up (p : Plat) : Vec3 := quat_rotate p.rot v3_up
+
+/// A platform with every field given (level-file import).
+pub def plat_full (center : Vec3) (half : Vec3) (kind : I64) (to : Vec3) (moves : Bool)
+    (rot : Quat) : Plat :=
+    { center := center, half := half, kind := kind, to := to, moves := moves, rot := rot : Plat }
+
+/// The half extents of the platform's world-space box.
+pub def plat_world_half (p : Plat) : Vec3 :=
+    let a : Vec3 := quat_rotate p.rot (vec3 p.half.x 0.0 0.0) in
+    let b : Vec3 := quat_rotate p.rot (vec3 0.0 p.half.y 0.0) in
+    let c : Vec3 := quat_rotate p.rot (vec3 0.0 0.0 p.half.z) in
+    vec3 (f64_abs a.x + f64_abs b.x + f64_abs c.x)
+         (f64_abs a.y + f64_abs b.y + f64_abs c.y)
+         (f64_abs a.z + f64_abs b.z + f64_abs c.z)
 
 pub def plat_top (p : Plat) : F64 := p.center.y + p.half.y
 
@@ -61,7 +96,7 @@ pub def plat_to (p : Plat) : Vec3 := p.to
 
 /// The same platform at the far end of its path (itself if it is still).
 pub def plat_at_end (p : Plat) : Plat :=
-    { center := p.to, half := p.half, kind := p.kind, to := p.to, moves := p.moves : Plat }
+    { center := p.to, half := p.half, kind := p.kind, to := p.to, moves := p.moves, rot := p.rot : Plat }
 
 /// A mover rests `2 * mover_dwell` s at each end and takes `mover_travel`
 /// s between them, so a whole there-and-back cycle is
@@ -350,6 +385,26 @@ pub def prop_half (p : PropSpec) : Vec3 := p.half
 
 pub def prop_kind (p : PropSpec) : I64 := p.kind
 
+/// A breakable crate: the surface point it stands on and its half extents
+/// (both carried by the level file, so a crate can be sized in a scene).
+pub struct BoxSpec {
+    at : Vec3,
+    half : Vec3
+}
+
+pub instance Copy BoxSpec {
+    def copy (b : BoxSpec) : Pair BoxSpec BoxSpec := Pair.pair b b
+}
+
+pub def box_spec (at : Vec3) (half : Vec3) : BoxSpec := { at := at, half := half : BoxSpec }
+
+pub def box_at (b : BoxSpec) : Vec3 := b.at
+
+pub def box_extents (b : BoxSpec) : Vec3 := b.half
+
+/// The crate's centre (its node transform's translation).
+pub def box_center (b : BoxSpec) : Vec3 := v3_add b.at (vec3 0.0 b.half.y 0.0)
+
 /// A whole level. `Copy` (identity: persistent lists). `climbs` are walls
 /// (kept out of `plats` so the jump reachability tests never see them);
 /// `boxes`, `switches` and `gates` are the puzzle props.
@@ -357,7 +412,7 @@ pub struct Level {
     name : String,
     plats : List Plat,
     climbs : List Plat,
-    boxes : List Vec3,
+    boxes : List BoxSpec,
     switches : List Switch,
     gates : List Gate,
     sparks : List Vec3,
@@ -386,7 +441,7 @@ pub def level_plats (l : Level) : List Plat := l.plats
 
 pub def level_climbs (l : Level) : List Plat := l.climbs
 
-pub def level_boxes (l : Level) : List Vec3 := l.boxes
+pub def level_boxes (l : Level) : List BoxSpec := l.boxes
 
 pub def level_switches (l : Level) : List Switch := l.switches
 
@@ -447,6 +502,10 @@ pub def level_obstacles (lv : Level) (hazards : List Hazard) (signs : List Sign)
 /// `lv` under another sky.
 pub def level_with_sky (lv : Level) (s : LevelSky) : Level := { lv with sky := s }
 
+/// `lv` with a different platform list (a generator lays platforms out once
+/// the planets — and so the local up — are known).
+pub def level_with_plats (lv : Level) (ps : List Plat) : Level := { lv with plats := ps }
+
 /// The box every platform (at both ends of a mover's path), wall, goal and
 /// the start fit in, as `(lo, hi)`. The level's shadow box is fitted to it.
 pub def level_bounds (l : Level) : Pair Vec3 Vec3 :=
@@ -491,8 +550,8 @@ def grow_plats (b : Pair Vec3 Vec3) (ps : List Plat) : Pair Vec3 Vec3 :=
     match ps {
         List.empty => b,
         List.cons p rest =>
-            let b1 : Pair Vec3 Vec3 := grow_box b p.center p.half in
-            let b2 : Pair Vec3 Vec3 := if p.moves then grow_box b1 p.to p.half else b1 in
+            let b1 : Pair Vec3 Vec3 := grow_box b p.center (plat_world_half p) in
+            let b2 : Pair Vec3 Vec3 := if p.moves then grow_box b1 p.to (plat_world_half p) else b1 in
             grow_plats b2 rest
     }
 
@@ -508,7 +567,7 @@ pub def level_new (name : String) (plats : List Plat) (sparks : List Vec3) (post
 
 /// `lv` with puzzle props: climb walls, breakable boxes, switches and the
 /// gates they open.
-pub def level_puzzles (lv : Level) (climbs : List Plat) (boxes : List Vec3)
+pub def level_puzzles (lv : Level) (climbs : List Plat) (boxes : List BoxSpec)
     (switches : List Switch) (gates : List Gate) : Level :=
     { name := lv.name, plats := lv.plats, climbs := climbs, boxes := boxes,
       switches := switches, gates := gates, sparks := lv.sparks, posts := lv.posts,

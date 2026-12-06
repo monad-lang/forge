@@ -28,10 +28,11 @@ use init::clone {Clone}
 use lib::sound {world_sound}
 use lib::level {
     Level, Switch, Gate, switch_gate, gate_pos, gate_half, gate_id, Sign, sign_at, sign_title, sign_body,
-    level_up_at, level_void_fall, Cannon, cannon_at, cannon_dir, cannon_speed
+    level_up_at, level_sparks, level_kill_y, level_void_fall, Cannon, cannon_at, cannon_dir, cannon_speed
 }
 use lib::look {
-    Post, post_name, spark_name, goal_name, box_name, switch_name, gate_name, crate_half,
+    Post, post_name, spark_name, spark_index_name, goal_name, box_name, switch_name, gate_name, crate_half,
+    despawn_tree,
     hazard_name, Crumble, crumble_name, sign_name, cannon_name
 }
 use lib::mo {
@@ -65,7 +66,13 @@ pub struct GameState {
     kill_y : F64,
     void : Bool,
     message : I64,
-    message_age : F64
+    message_age : F64,
+    /// The level indices of sparks collected on this attempt, and those
+    /// collected up to the last checkpoint (what a replay keeps).
+    collected : List I64,
+    kept : List I64,
+    /// A death has happened; the game's replay system restarts the section.
+    reset : Bool
 }
 
 pub instance Copy GameState {
@@ -77,7 +84,8 @@ pub def game_new (lv : Level) : GameState :=
     { sparks := 0, total := List.length lv.sparks, falls := 0, time := 0.0,
       respawn := v3_add lv.start (v3_scale up 0.71), respawn_up := up,
       checkpoint := 0, won := false, kill_y := lv.kill_y, void := level_void_fall lv,
-      message := msg_none, message_age := 0.0 : GameState }
+      message := msg_none, message_age := 0.0,
+      collected := List.empty, kept := List.empty, reset := false : GameState }
 
 pub def game_sparks (g : GameState) : I64 := g.sparks
 
@@ -98,35 +106,90 @@ pub def game_respawn_up (g : GameState) : Vec3 := g.respawn_up
 /// Seconds since the last message (a checkpoint, the goal) was set.
 pub def game_message_age (g : GameState) : F64 := g.message_age
 
-def with_sparks (g : GameState) (n : I64) : GameState :=
-    { sparks := n, total := g.total, falls := g.falls, time := g.time, respawn := g.respawn,
-      respawn_up := g.respawn_up, checkpoint := g.checkpoint, won := g.won, kill_y := g.kill_y,
-      void := g.void, message := g.message, message_age := g.message_age : GameState }
+/// The spark indices collected on this attempt, and those kept at the last
+/// checkpoint.
+pub def game_collected (g : GameState) : List I64 := g.collected
 
+pub def game_kept (g : GameState) : List I64 := g.kept
+
+/// A death asked for a replay of the section.
+pub def game_reset (g : GameState) : Bool := g.reset
+
+/// The run state after a replay: the timer, falls, checkpoint and
+/// pre-checkpoint sparks survive; sparks collected since come back, and the
+/// level's counters restart.
+pub def game_replay (g : GameState) (lv : Level) (falls : I64) : GameState :=
+    { g with sparks := List.length g.kept, total := List.length (level_sparks lv), falls := falls,
+             collected := g.kept, reset := false, won := false,
+             kill_y := level_kill_y lv, void := level_void_fall lv,
+             message := msg_none, message_age := 0.0 }
+
+def as_i64 (v : Any) : I64 := match v { Any.any x => let n : I64 := x in n }
+
+#[terminating]
+def in_indices (i : I64) (xs : List I64) : Bool :=
+    match xs {
+        List.empty => false,
+        List.cons x rest => x == i || in_indices i rest
+    }
+
+/// After a replay respawned the level, despawn the sparks that were already
+/// collected before the checkpoint.
+#[terminating]
+def restore_go (world : World) (es : List Entity) (kept0 : List I64) : World :=
+    let kept : Shared (List I64) := Shared.of kept0 in
+    match es {
+        List.empty => world,
+        List.cons e rest =>
+            match get_component_named world e spark_index_name {
+                Option.some v0 =>
+                    let i : I64 := as_i64 v0 in
+                    if in_indices i (Shared.get kept) then restore_go (despawn world e) rest (Clone.clone kept)
+                    else restore_go world rest (Clone.clone kept),
+                Option.none => restore_go world rest (Clone.clone kept)
+            }
+    }
+
+pub def restore_collected (world : World) (kept : List I64) : World :=
+    restore_go world (query_entities world [spark_name] []) kept
+
+/// Light the checkpoint flags up to (and including) `upto`, after a replay.
+#[terminating]
+def light_posts_go (world : World) (es : List Entity) (upto : I64) : World :=
+    match es {
+        List.empty => world,
+        List.cons e rest =>
+            match get_component_named world e post_name {
+                Option.some v0 =>
+                    let post : Post := as_post v0 in
+                    if post.index <= upto then light_posts_go (set_mesh world post.flag post.lit) rest upto
+                    else light_posts_go world rest upto,
+                Option.none => light_posts_go world rest upto
+            }
+    }
+
+pub def light_posts (world : World) (upto : I64) : World :=
+    light_posts_go world (query_entities world [post_name] []) upto
+
+def with_sparks (g : GameState) (n : I64) : GameState :=
+    { g with sparks := n }
+
+/// A checkpoint reached: everything collected so far is kept on a replay.
 def with_checkpoint (g : GameState) (i : I64) (p : Vec3) (up : Vec3) : GameState :=
-    { sparks := g.sparks, total := g.total, falls := g.falls, time := g.time, respawn := p,
-      respawn_up := up, checkpoint := i, won := g.won, kill_y := g.kill_y, void := g.void,
-      message := msg_checkpoint, message_age := 0.0 : GameState }
+    { g with respawn := p, respawn_up := up, checkpoint := i, kept := g.collected,
+             message := msg_checkpoint, message_age := 0.0 }
 
 def with_won (g : GameState) : GameState :=
-    { sparks := g.sparks, total := g.total, falls := g.falls, time := g.time, respawn := g.respawn,
-      respawn_up := g.respawn_up, checkpoint := g.checkpoint, won := true, kill_y := g.kill_y,
-      void := g.void, message := msg_goal, message_age := 0.0 : GameState }
+    { g with won := true, message := msg_goal, message_age := 0.0 }
 
 def with_fall (g : GameState) : GameState :=
-    { sparks := g.sparks, total := g.total, falls := g.falls + 1, time := g.time, respawn := g.respawn,
-      respawn_up := g.respawn_up, checkpoint := g.checkpoint, won := g.won, kill_y := g.kill_y,
-      void := g.void, message := g.message, message_age := g.message_age : GameState }
+    { g with falls := g.falls + 1 }
 
 /// The clock runs until the goal; a checkpoint message fades after 2 s.
 def tick (g : GameState) (dt : F64) : GameState :=
     let age : F64 := g.message_age + dt in
     let msg : I64 := if g.message == msg_checkpoint && age > 2.0 then msg_none else g.message in
-    { sparks := g.sparks, total := g.total, falls := g.falls,
-      time := if g.won then g.time else g.time + dt, respawn := g.respawn,
-      respawn_up := g.respawn_up, checkpoint := g.checkpoint,
-      won := g.won, kill_y := g.kill_y, void := g.void, message := msg,
-      message_age := age : GameState }
+    { g with time := (if g.won then g.time else g.time + dt), message := msg, message_age := age }
 
 pub def game_name : String := "mo.game"
 
@@ -205,7 +268,15 @@ def pop_spark (world : World) (e : Entity) : World :=
 
 def touch (p : Play) (e : Entity) : Play :=
     if has_named p.world e spark_name
-    then { world := world_sound (pop_spark p.world e) "spark", game := with_sparks p.game (p.game.sparks + 1) : Play }
+    then
+        let idx : I64 :=
+            match get_component_named p.world e spark_index_name {
+                Option.some v => as_i64 v,
+                Option.none => 0 - 1
+            } in
+        let g : GameState := p.game in
+        { world := world_sound (pop_spark p.world e) "spark",
+          game := { g with sparks := g.sparks + 1, collected := List.cons idx g.collected } : Play }
     else if has_named p.world e goal_name
     then (if p.game.won then p else { world := world_sound p.world "goal", game := with_won p.game : Play })
     else
@@ -226,10 +297,18 @@ def touch_all (p : Play) (es : List Entity) : Play :=
 /// The scale a box or gate is drawn at.
 def gate_scale (g : Gate) : Vec3 := v3_scale (gate_half g) 2.0
 
-/// A broken box pops like a spark (it shrinks away and is despawned).
+/// A broken box pops like a spark (it shrinks away and is despawned). The
+/// tween starts from the crate's own scale, which the level file set.
 def break_box (world : World) (e : Entity) : World :=
     let w1 : World := world_sound (remove_component (remove_component world e box_name) e collider_name) "crate_break" in
-    set_tween w1 e (tween_then (tween_scale (v3_scale crate_half 2.0) (vec3 0.05 0.05 0.05) 0.18 Easing.quad_out)
+    let from : Vec3 :=
+        match entity_transform w1 e {
+            Option.some t0 =>
+                let t : NodeTransform := t0 in
+                t.scale,
+            Option.none => v3_scale crate_half 2.0
+        } in
+    set_tween w1 e (tween_then (tween_scale from (vec3 0.05 0.05 0.05) 0.18 Easing.quad_out)
                                    TweenEnd.end_despawn)
 
 /// An opened gate sinks away the same way.
@@ -302,14 +381,14 @@ def fall_check (p : Play) (mo : Entity) (pos : Vec3) : Play :=
         } in
     if pos.y < p.game.kill_y || adrift then respawn p mo "fall" else p
 
-/// Back to the respawn point, at rest, as the same hero; it counts as a
-/// fall. `why` is the sound ("fall" off the level, "zap" from a hazard).
+/// A death asks for a replay of the section from the checkpoint (the game's
+/// replay system respawns the level, restores the checkpoint state and puts
+/// Mo back). It counts as a fall. `why` is the sound ("fall" off the level,
+/// "zap" from a hazard).
 def respawn (p : Play) (mo : Entity) (why : String) : Play :=
-    let s : MoState := entity_mo p.world mo in
-    let up : Vec3 := p.game.respawn_up in
-    let w1 : World := place_mo_up p.world mo p.game.respawn (mo_facing s) up in
-    let w2 : World := set_mo w1 mo (mo_rest_up_for (mo_hero s) up) in
-    { world := world_sound w2 why, game := with_fall p.game : Play }
+    let g : GameState := p.game in
+    { world := world_sound p.world why,
+      game := { g with falls := g.falls + 1, reset := true, message := msg_none, message_age := 0.0 } : Play }
 
 /// Defeat every enemy in `es` (a slam, spin or stomp landed). The debris
 /// system is a later milestone; for now the enemy pops with the crate sound.
@@ -317,7 +396,7 @@ def respawn (p : Play) (mo : Entity) (why : String) : Play :=
 def defeat_enemies (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
-        List.cons e rest => defeat_enemies (world_sound (despawn world e) "crate_break") rest
+        List.cons e rest => defeat_enemies (world_sound (despawn_tree world e) "crate_break") rest
     }
 
 // ── Cannons ─────────────────────────────────────────────────────────

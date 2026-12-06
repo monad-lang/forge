@@ -12,12 +12,12 @@
 // Platform lists run in route order (the reachability tests walk them
 // pairwise), and each route marks how its spot is reached.
 
-use forge_math {Vec3, vec3}
+use forge_math {Vec3, vec3, v3_add, v3_sub, v3_scale, v3_normalize, v3_neg, v3_length, v3_dot}
 use lib::level {
-    Level, level_new, level_puzzles, Plat, plat, mover, Way, way, n,
+    Level, level_new, level_puzzles, Plat, plat, mover, plat_oriented, level_with_plats, level_up_at, Way, way, n,
     LevelSky, level_sky_new, level_with_sky, sky_space, Hazard, hazard, Sign, sign, level_obstacles, kind_crumble, act_wait_hazard,
     kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
-    switch_at, gate_box,
+    switch_at, gate_box, box_spec, BoxSpec,
     act_walk, act_jump, act_dash, act_double, act_double_dash, act_wait, act_ride,
     act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy, skyway,
     Planet, planet, surf, surf_of, EnemySpec, enemy_spec, Cannon, cannon, cannon_at, PropSpec, prop, level_with_world
@@ -228,9 +228,15 @@ def brick_plats : List Plat :=
 /// Ground points of the crate wall (each box is 2.2 x 3.6 x 1.2). Three
 /// side by side span 6.6, wider than the 6-wide corridor, so there is no
 /// walk-around; the height is above the jump-plus-dash reach.
-def brick_boxes : List Vec3 :=
-    [ vec3 (n 2.2) 0.0 (n 4.0), vec3 0.0 0.0 (n 4.0), vec3 2.2 0.0 (n 4.0),
-      vec3 (n 2.2) 0.0 (n 15.0), vec3 0.0 0.0 (n 15.0), vec3 2.2 0.0 (n 15.0) ]
+def brick_half : Vec3 := vec3 1.1 1.8 0.6
+
+def brick_boxes : List BoxSpec :=
+    [ box_spec (vec3 (n 2.2) 0.0 (n 4.0)) brick_half,
+      box_spec (vec3 0.0 0.0 (n 4.0)) brick_half,
+      box_spec (vec3 2.2 0.0 (n 4.0)) brick_half,
+      box_spec (vec3 (n 2.2) 0.0 (n 15.0)) brick_half,
+      box_spec (vec3 0.0 0.0 (n 15.0)) brick_half,
+      box_spec (vec3 2.2 0.0 (n 15.0)) brick_half ]
 
 def brick_sparks : List Vec3 :=
     [ vec3 0.0 0.7 (n 0.5), vec3 0.0 0.7 (n 5.2), vec3 0.0 0.7 (n 9.0), vec3 0.0 0.7 (n 10.5),
@@ -265,10 +271,33 @@ pub def brick_yard : Level :=
 
 // ── Planetoids ──────────────────────────────────────────────────────
 
-/// Lunar: one small world. The start is on the lit north side; the goal is
-/// the south pole, walked down the `-z` meridian (the tangent the yaw-0
-/// camera looks along), so the course is ahead of Mo when the level opens.
-def lunar_world : Planet := planet (vec3 0.0 0.0 0.0) 4.5 26.0 14.0
+/// A platform standing tangent to `p`'s surface, its top about two units up
+/// (within a double jump).
+def surf_plat (p : Planet) (dir : Vec3) (kind : I64) : Plat :=
+    let up : Vec3 := v3_normalize dir in
+    let at : Vec3 := surf_of p 1.2 dir in
+    plat_oriented (v3_add at (v3_scale up 0.4)) up (vec3 2.6 0.4 2.6) kind
+
+/// A floating platform in space, its top facing the local gravity.
+def bridge_plat (lv : Level) (at : Vec3) : Plat :=
+    let up : Vec3 := level_up_at lv at in
+    plat_oriented (v3_add at (v3_scale up 0.4)) up (vec3 2.0 0.4 2.0) kind_stone
+
+def midpoint (a : Vec3) (b : Vec3) : Vec3 := v3_scale (v3_add a b) 0.5
+
+def surf_plats (p : Planet) (dirs : List Vec3) : List Plat :=
+    List.map (fn (d : Vec3) => surf_plat p d kind_stone) dirs
+
+// ── Lunar ───────────────────────────────────────────────────────────
+
+/// Lunar: a 16-unit world with a 6-unit moon. The start is on the lit north
+/// side and the goal at the south pole, so the walk is a half lap; tangent
+/// platforms give shortcuts and a bridge reaches the moon.
+def lunar_world : Planet := planet (vec3 0.0 0.0 0.0) 16.0 26.0 40.0
+
+def lunar_moon_dir : Vec3 := v3_normalize (vec3 0.65 (0.0 - 0.15) (0.0 - 0.75))
+
+def lunar_moon : Planet := planet (v3_scale lunar_moon_dir 26.0) 6.0 16.0 18.0
 
 def lunar_start_dir : Vec3 := vec3 0.0 0.94 (0.0 - 0.34)
 
@@ -287,30 +316,50 @@ def lunar_posts : List Vec3 :=
 
 def lunar_enemies : List EnemySpec :=
     [ enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 0.0 (0.0 - 1.0))) (vec3 0.0 (0.0 - 1.0) 0.0) 1.8 1.4 5.0 0,
-      enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 (0.0 - 0.8) (0.0 - 0.6))) (vec3 0.0 0.0 1.0) 1.5 1.2 5.0 0 ]
+      enemy_spec (surf_of lunar_world 0.0 (vec3 0.0 (0.0 - 0.8) (0.0 - 0.6))) (vec3 0.0 0.0 1.0) 1.5 1.2 5.0 1 ]
 
 def lunar_props : List PropSpec :=
     [ prop (surf_of lunar_world 0.5 (vec3 0.5 0.8 (0.0 - 0.3))) (vec3 0.4 0.4 0.4) 0,
       prop (surf_of lunar_world 0.5 (vec3 (0.0 - 0.5) 0.8 (0.0 - 0.3))) (vec3 0.4 0.4 0.4) 0 ]
 
+def lunar_surface_dirs : List Vec3 :=
+    [ vec3 0.0 0.7 (0.0 - 0.71), vec3 0.42 0.45 (0.0 - 0.79), vec3 (0.0 - 0.42) 0.45 (0.0 - 0.79),
+      vec3 0.5 0.0 (0.0 - 0.87), vec3 (0.0 - 0.5) 0.0 (0.0 - 0.87),
+      vec3 0.0 (0.0 - 0.6) (0.0 - 0.8), vec3 0.3 (0.0 - 0.9) (0.0 - 0.32) ]
+
+def lunar_bridge : Vec3 :=
+    midpoint (surf_of lunar_world 0.0 lunar_moon_dir)
+             (surf_of lunar_moon 0.0 (v3_neg lunar_moon_dir))
+
+def lunar_core : Level :=
+    level_with_world
+        (level_new "Lunar" List.empty lunar_sparks lunar_posts
+                   (surf_of lunar_world 0.0 (vec3 0.0 (0.0 - 1.0) 0.0))
+                   (surf_of lunar_world 0.0 lunar_start_dir)
+                   (n 1000.0) List.empty)
+        [lunar_world, lunar_moon] lunar_enemies List.empty lunar_props true
+
+def lunar_plats : List Plat :=
+    List.append (surf_plats lunar_world lunar_surface_dirs)
+        (List.append [bridge_plat lunar_core lunar_bridge]
+            (surf_plats lunar_moon [vec3 0.0 1.0 0.0, vec3 0.0 0.0 1.0]))
+
 pub def lunar : Level :=
-    level_with_sky
-        (level_with_world
-            (level_new "Lunar" List.empty lunar_sparks lunar_posts
-                       (surf_of lunar_world 0.0 (vec3 0.0 (0.0 - 1.0) 0.0))
-                       (surf_of lunar_world 0.0 lunar_start_dir)
-                       (n 1000.0) List.empty)
-            [lunar_world] lunar_enemies List.empty lunar_props true)
-        sky_lunar
+    level_with_sky (level_with_plats lunar_core lunar_plats) sky_lunar
 
-/// Orbit: a big planet and a small one, with a cannon between them. The start
-/// is the big planet's equator; the cannon fires across space at the small.
-def orbit_big : Planet := planet (vec3 0.0 0.0 0.0) 5.0 26.0 10.0
+// ── Orbit ───────────────────────────────────────────────────────────
 
-def orbit_small : Planet := planet (vec3 0.0 0.0 (n 28.0)) 2.5 18.0 12.0
+/// Orbit: a 16-unit planet, an 8-unit one 46 away, and a 5-unit moon above
+/// the gap. The cannon fires across space; a chain of platforms is the
+/// alternative route.
+def orbit_big : Planet := planet (vec3 0.0 0.0 0.0) 16.0 26.0 32.0
+
+def orbit_small : Planet := planet (vec3 0.0 0.0 (n 46.0)) 8.0 18.0 20.0
+
+def orbit_moon : Planet := planet (vec3 0.0 15.0 (n 24.0)) 5.0 12.0 14.0
 
 def orbit_cannon : Cannon :=
-    cannon (surf_of orbit_big 0.0 (vec3 1.0 0.0 0.0)) (vec3 0.0 0.0 (n 1.0)) 18.0
+    cannon (surf_of orbit_big 0.0 (vec3 1.0 0.0 0.0)) (vec3 0.0 0.0 (n 1.0)) 30.0
 
 def orbit_sparks : List Vec3 :=
     List.append
@@ -325,21 +374,153 @@ def orbit_posts : List Vec3 :=
 
 def orbit_enemies : List EnemySpec :=
     [ enemy_spec (surf_of orbit_big 0.0 (vec3 0.0 1.0 0.0)) (vec3 0.0 0.0 1.0) 2.0 1.3 5.0 0,
-      enemy_spec (surf_of orbit_small 0.0 (vec3 0.0 0.0 1.0)) (vec3 0.0 0.0 1.0) 1.2 1.2 5.0 0,
+      enemy_spec (surf_of orbit_small 0.0 (vec3 0.0 0.0 1.0)) (vec3 0.0 0.0 1.0) 1.2 1.2 5.0 1,
       enemy_spec (surf_of orbit_small 0.0 (vec3 0.0 1.0 0.0)) (vec3 0.0 0.0 (0.0 - 1.0)) 1.2 1.1 5.0 0 ]
 
 def orbit_props : List PropSpec :=
     [ prop (surf_of orbit_big 0.5 (vec3 0.5 0.8 0.3)) (vec3 0.4 0.4 0.4) 0 ]
 
+def orbit_core : Level :=
+    level_with_world
+        (level_new "Orbit" List.empty orbit_sparks orbit_posts
+                   (surf_of orbit_small 0.0 (vec3 0.0 1.0 0.0))
+                   (cannon_at orbit_cannon)
+                   (n 1000.0) List.empty)
+        [orbit_big, orbit_small, orbit_moon] orbit_enemies [orbit_cannon] orbit_props true
+
+def orbit_gap : Vec3 :=
+    v3_sub (surf_of orbit_small 0.0 (vec3 0.0 0.0 1.0))
+           (surf_of orbit_big 0.0 (vec3 0.0 0.0 (0.0 - 1.0)))
+
+def orbit_bridge_points : List Vec3 :=
+    List.map (fn (t : F64) => v3_add (surf_of orbit_big 0.0 (vec3 0.0 0.0 (0.0 - 1.0)))
+                                     (v3_scale orbit_gap t))
+        [0.18, 0.34, 0.5, 0.66, 0.82]
+
+def orbit_plats : List Plat :=
+    List.append
+        (surf_plats orbit_big
+            [vec3 0.0 0.7 (0.0 - 0.71), vec3 0.5 0.3 (0.0 - 0.81), vec3 (0.0 - 0.5) 0.3 (0.0 - 0.81)])
+        (List.append
+            (List.map (fn (p : Vec3) => bridge_plat orbit_core p) orbit_bridge_points)
+            (List.append
+                (surf_plats orbit_small [vec3 0.0 0.6 0.8, vec3 0.7 0.0 0.7])
+                (surf_plats orbit_moon [vec3 0.0 1.0 0.0])))
+
 pub def orbit : Level :=
-    level_with_sky
-        (level_with_world
-            (level_new "Orbit" List.empty orbit_sparks orbit_posts
-                       (surf_of orbit_small 0.0 (vec3 0.0 1.0 0.0))
-                       (cannon_at orbit_cannon)
-                       (n 1000.0) List.empty)
-            [orbit_big, orbit_small] orbit_enemies [orbit_cannon] orbit_props true)
-        sky_orbit
+    level_with_sky (level_with_plats orbit_core orbit_plats) sky_orbit
+
+// ── Twin Moons ───────────────────────────────────────────────────────
+
+/// Two equal worlds with a bridge of floating platforms between them: jump
+/// across the gap, over the point where their pulls cancel.
+def twin_a : Planet := planet (vec3 0.0 0.0 0.0) 10.0 24.0 26.0
+
+def twin_b : Planet := planet (vec3 0.0 0.0 (n 27.0)) 10.0 20.0 26.0
+
+def twin_sparks : List Vec3 :=
+    List.append
+        (List.map (fn (d : Vec3) => surf_of twin_a 0.7 d)
+            [vec3 0.0 1.0 0.0, vec3 0.6 0.6 0.0, vec3 0.0 0.0 (0.0 - 1.0)])
+        (List.map (fn (d : Vec3) => surf_of twin_b 0.7 d)
+            [vec3 0.0 0.0 1.0, vec3 0.0 1.0 0.0])
+
+def twin_posts : List Vec3 :=
+    [ surf_of twin_a 0.0 (vec3 0.0 0.0 (0.0 - 1.0)),
+      surf_of twin_b 0.0 (vec3 0.0 1.0 0.0) ]
+
+def twin_enemies : List EnemySpec :=
+    [ enemy_spec (surf_of twin_a 0.0 (vec3 0.6 0.6 0.0)) (vec3 0.0 0.0 1.0) 1.6 1.3 5.0 0,
+      enemy_spec (surf_of twin_b 0.0 (vec3 0.0 0.8 0.6)) (vec3 0.0 0.0 (0.0 - 1.0)) 1.4 1.2 5.0 1 ]
+
+def twin_core : Level :=
+    level_with_world
+        (level_new "Twin Moons" List.empty twin_sparks twin_posts
+                   (surf_of twin_b 0.0 (vec3 0.0 1.0 0.0))
+                   (surf_of twin_a 0.0 (vec3 0.0 1.0 0.0))
+                   (n 1000.0) List.empty)
+        [twin_a, twin_b] twin_enemies List.empty List.empty true
+
+def twin_gap : Vec3 :=
+    v3_sub (surf_of twin_b 0.0 (vec3 0.0 0.0 1.0)) (surf_of twin_a 0.0 (vec3 0.0 0.0 (0.0 - 1.0)))
+
+def twin_bridge_points : List Vec3 :=
+    List.map (fn (t : F64) => v3_add (surf_of twin_a 0.0 (vec3 0.0 0.0 (0.0 - 1.0)))
+                                     (v3_scale twin_gap t))
+        [0.35, 0.5, 0.65]
+
+def twin_plats : List Plat :=
+    List.append
+        (surf_plats twin_a [vec3 0.0 0.8 0.6, vec3 0.6 0.5 0.6])
+        (List.append
+            (List.map (fn (p : Vec3) => bridge_plat twin_core p) twin_bridge_points)
+            (surf_plats twin_b [vec3 0.0 0.8 0.6, vec3 0.6 0.5 0.6]))
+
+pub def twin_moons : Level :=
+    level_with_sky (level_with_plats twin_core twin_plats) sky_lunar
+
+// ── Ring Run ─────────────────────────────────────────────────────────
+
+/// Three worlds around a hub: a bridge east to a small one and a bridge
+/// south to the goal, with tangent platforms on each surface.
+def ring_a : Planet := planet (vec3 0.0 0.0 0.0) 12.0 26.0 28.0
+
+def ring_b : Planet := planet (vec3 30.0 0.0 0.0) 7.0 18.0 18.0
+
+def ring_c : Planet := planet (vec3 0.0 0.0 (n 30.0)) 9.0 20.0 20.0
+
+def ring_sparks : List Vec3 :=
+    List.append
+        (List.map (fn (d : Vec3) => surf_of ring_a 0.7 d)
+            [vec3 0.0 1.0 0.0, vec3 1.0 0.0 0.0, vec3 0.0 0.0 (0.0 - 1.0)])
+        (List.append
+            (List.map (fn (d : Vec3) => surf_of ring_b 0.7 d) [vec3 0.0 0.0 1.0, vec3 0.0 1.0 0.0])
+            (List.map (fn (d : Vec3) => surf_of ring_c 0.7 d) [vec3 0.0 1.0 0.0, vec3 1.0 0.0 0.0]))
+
+def ring_posts : List Vec3 :=
+    [ surf_of ring_a 0.0 (vec3 0.0 0.0 (0.0 - 1.0)),
+      surf_of ring_c 0.0 (vec3 0.0 1.0 0.0) ]
+
+def ring_enemies : List EnemySpec :=
+    [ enemy_spec (surf_of ring_a 0.0 (vec3 0.8 0.5 0.0)) (vec3 0.0 0.0 1.0) 1.6 1.3 5.0 0,
+      enemy_spec (surf_of ring_b 0.0 (vec3 0.0 0.0 1.0)) (vec3 0.0 0.0 1.0) 1.2 1.1 5.0 0,
+      enemy_spec (surf_of ring_c 0.0 (vec3 0.0 0.6 0.8)) (vec3 0.0 0.0 (0.0 - 1.0)) 1.4 1.2 5.0 1 ]
+
+def ring_core : Level :=
+    level_with_world
+        (level_new "Ring Run" List.empty ring_sparks ring_posts
+                   (surf_of ring_c 0.0 (vec3 0.0 1.0 0.0))
+                   (surf_of ring_a 0.0 (vec3 0.0 1.0 0.0))
+                   (n 1000.0) List.empty)
+        [ring_a, ring_b, ring_c] ring_enemies List.empty List.empty true
+
+def ring_east : Vec3 :=
+    v3_sub (surf_of ring_b 0.0 (vec3 (0.0 - 1.0) 0.0 0.0)) (surf_of ring_a 0.0 (vec3 1.0 0.0 0.0))
+
+def ring_south : Vec3 :=
+    v3_sub (surf_of ring_c 0.0 (vec3 0.0 0.0 1.0)) (surf_of ring_a 0.0 (vec3 0.0 0.0 (0.0 - 1.0)))
+
+def ring_east_points : List Vec3 :=
+    List.map (fn (t : F64) => v3_add (surf_of ring_a 0.0 (vec3 1.0 0.0 0.0)) (v3_scale ring_east t))
+        [0.36, 0.64]
+
+def ring_south_points : List Vec3 :=
+    List.map (fn (t : F64) => v3_add (surf_of ring_a 0.0 (vec3 0.0 0.0 (0.0 - 1.0)))
+                                     (v3_scale ring_south t))
+        [0.34, 0.66]
+
+def ring_plats : List Plat :=
+    List.append
+        (surf_plats ring_a [vec3 0.0 0.8 0.6, vec3 0.7 0.5 0.5, vec3 0.7 0.3 (0.0 - 0.6)])
+        (List.append
+            (List.map (fn (p : Vec3) => bridge_plat ring_core p)
+                (List.append ring_east_points ring_south_points))
+            (List.append
+                (surf_plats ring_b [vec3 0.0 1.0 0.0])
+                (surf_plats ring_c [vec3 0.0 0.8 0.6])))
+
+pub def ring_run : Level :=
+    level_with_sky (level_with_plats ring_core ring_plats) sky_orbit
 
 // ── The campaign ────────────────────────────────────────────────────
 
@@ -352,7 +533,9 @@ pub def all_levels : List Level :=
       level_with_sky vine_wall sky_green,
       level_with_sky brick_yard sky_warm,
       lunar,
-      orbit ]
+      orbit,
+      twin_moons,
+      ring_run ]
 
 // ── Skies ───────────────────────────────────────────────────────────
 //

@@ -417,7 +417,7 @@ window.fire('keyup', { code: 'KeyW', key: 'w' });
 if (!fin) fail(`reaching the goal did not show #finish-dialog (title ${text(byId('hud-title'))})`);
 {
   const levelLine = text(byId('finish-level'));
-  if (!levelLine.includes('Drift Docks') || !levelLine.includes('/8')) {
+  if (!levelLine.includes('Drift Docks') || !levelLine.includes('/10')) {
     fail(`the finish card's level line is ${JSON.stringify(levelLine)}`);
   }
   // Only the start's spark, and no fall: the goal plus the clean run.

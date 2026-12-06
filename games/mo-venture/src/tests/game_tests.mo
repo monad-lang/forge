@@ -13,7 +13,7 @@ use lib::{
     fmt1, fmt2, trunc_i64, stars_for, mo_venture_on, mo_venture_autopilot, mo_venture_levels, world_hero, hero_xiaozhu,
     hero_xiaomao, hero_name, hero_next, ability_none, ability_slam, ability_spin,
     intent_ext, mo_hero, mo_ability, mo_with_ability, mo_rest_for, mo_airborne_for,
-    find_companion, level_world, level_puzzles, box_name, gate_name, switch_at, gate_box,
+    find_companion, level_world, level_puzzles, box_name, gate_name, switch_at, gate_box, box_spec, crate_half,
     vine_wall, brick_yard, loaded_looks, load, rules_step, set_mo, entity_mo, place_mo,
     layer_world, layer_climb,
     Follow, follow_new, follow_target_of, follow_moving, follow_slot, follow_step, follow_seed, follow_intent,
@@ -626,7 +626,7 @@ def box_level : Level :=
     level_puzzles
         (level_new "Boxes" [plat 0.0 (0.0 - 0.5) 0.0 3.0 0.5 3.0 kind_grass] [] []
                    (vec3 0.0 0.0 8.0) (vec3 0.0 0.0 0.0) (0.0 - 8.0) [])
-        List.empty [vec3 0.0 0.0 (0.0 - 1.0)] List.empty List.empty
+        List.empty [box_spec (vec3 0.0 0.0 (0.0 - 1.0)) crate_half] List.empty List.empty
 
 def gate_level : Level :=
     level_puzzles

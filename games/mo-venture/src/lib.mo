@@ -11,16 +11,18 @@ pub use lib::hero {
 }
 
 pub use lib::level {
-    Plat, plat, mover, plat_top, plat_moves, plat_to, plat_at_end, mover_dwell, mover_travel,
+    Plat, plat, mover, plat_oriented, plat_full, plat_rot, plat_up, plat_world_half, plat_top,
+    plat_moves, plat_to, plat_at_end, mover_dwell, mover_travel,
     Way, way, way_at, way_act, act_walk, act_jump, act_dash, act_double, act_double_dash, act_wait, act_ride,
     kind_grass, kind_stone, kind_wood, kind_gold, kind_climb,
     act_ability, act_slam, act_spin, act_climb, act_as_kitty, act_as_piggy,
     Switch, switch_at, switch_pos, switch_gate, Gate, gate_box, gate_pos, gate_half, gate_id,
     Level, level_new, level_puzzles, level_name, level_plats, level_climbs, level_boxes, level_switches,
+    BoxSpec, box_spec, box_at, box_extents, box_center,
     level_gates, level_sparks, level_posts, level_goal, level_start, level_kill_y,
     level_route, level_spark_count, skyway, tiny_level,
     LevelSky, level_sky_new, sky_space, sky_horizon, sky_zenith, sky_planet_dir, sky_planet_color, sky_planet_size, sky_sun, sky_tint, sky_sky, sky_ground, sky_fog_near, sky_fog_far,
-    sky_noon, level_sky, level_with_sky, level_bounds,
+    sky_noon, level_sky, level_with_sky, level_with_plats, level_bounds,
     Hazard, hazard, hazard_at, hazard_half, hazard_to, Sign, sign, sign_at, sign_title, sign_body,
     kind_crumble, act_wait_hazard, level_hazards, level_signs, level_obstacles,
     Planet, planet, planet_centre, planet_radius, planet_surface_g, planet_field_radius, surf, surf_of,
@@ -41,7 +43,8 @@ pub use lib::enemy {
 pub use lib::level_gltf {level_to_gltf, level_of_gltf}
 
 pub use lib::levels {
-    cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard, lunar, orbit, all_levels
+    cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard, lunar, orbit, twin_moons, ring_run,
+    all_levels
 }
 
 pub use lib::mo {
@@ -62,7 +65,7 @@ pub use lib::mo {
 }
 
 pub use lib::look {
-    Looks, Loaded, loaded_assets, loaded_looks, load, Spark, spark_name, Post, post_name,
+    Looks, Loaded, loaded_assets, loaded_looks, load, Spark, spark_name, spark_index_name, Post, post_name,
     Goal, goal_name, Spin, spin_name, spawn_mo, level_world, spawn_level, clear_level, sun_name,
     dress_mo, redress_mo, spawn_mo_as, spawn_mo_as_up, spawn_level_as,
     box_name, switch_name, gate_name, crate_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble,

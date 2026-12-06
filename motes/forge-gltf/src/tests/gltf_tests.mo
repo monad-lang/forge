@@ -5,8 +5,11 @@ use forge_render {MeshData, mesh_cube, mesh_sphere, mesh_cylinder, mesh_vertices
 use lib::jv {Jv, jv_obj, jv_str, kv, jv_str_or, jv_get, jv_nums_of, jv_list_of}
 use lib::bytes {f32_round, same_f64s}
 use lib::gltf {
-    GltfOut, gltf_empty, Added, gltf_add_mesh, gltf_add_material, gltf_node, gltf_add_node, gltf_text,
-    GltfIn, gltf_read, gltf_mesh, gltf_nodes, NodeIn, gltf_scene_extras, gltf_world_matrices, gltf_doc
+    GltfOut, gltf_empty, Added, gltf_add_mesh, gltf_add_material, gltf_add_material_textured,
+    gltf_add_image_uri, gltf_add_texture, gltf_node, gltf_add_node, gltf_text,
+    GltfIn, gltf_read, gltf_mesh, gltf_nodes, NodeIn, gltf_scene_extras, gltf_world_matrices, gltf_doc,
+    GltfTexture, gltf_material_texture, gltf_texture_index, gltf_texture_scale_x, gltf_texture_scale_y,
+    gltf_texture_uri
 }
 
 #[terminating]
@@ -94,6 +97,36 @@ def test_foreign_document : Bool :=
                                 Option.none => vec3 0.0 0.0 0.0 }) in
                             mesh_vertex_count m == 3 && mesh_indices m == [0, 1, 2] && mat == 0 - 1 && at.x == 5.0
                     }
+            }
+    }
+
+/// A textured material keeps its image URI, tint and UV scale across the
+/// document, and an untextured document gains no images/textures members.
+#[test]
+def test_textured_material_round_trips : Bool :=
+    let a0 : Added := gltf_add_image_uri gltf_empty "stone.png" in
+    let a1 : Added := gltf_add_texture a0.g a0.index in
+    let mat : Added := gltf_add_material_textured a1.g "stone" a1.index 0.9 0.8 0.7 1.0 2.0 3.0 in
+    let mesh : Added := gltf_add_mesh mat.g "m" (mesh_cube 0.5) mat.index in
+    let node : Added :=
+        gltf_add_node mesh.g
+            (gltf_node "n" mesh.index (vec3 0.0 0.0 0.0) quat_identity (vec3 1.0 1.0 1.0) List.empty Jv.jnull) in
+    let doc : String := gltf_text node.g [node.index] Jv.jnull in
+    let plain : String := doc_of (mesh_cube 0.5) in
+    match gltf_read doc {
+        Result.err _ => false,
+        Result.ok g0 =>
+            let g : GltfIn := g0 in
+            match gltf_material_texture g 0 {
+                Option.none => false,
+                Option.some t0 =>
+                    let t : GltfTexture := t0 in
+                    let uri : String := gltf_texture_uri g (gltf_texture_index t) in
+                    uri == "stone.png"
+                        && gltf_texture_scale_x t == 2.0 && gltf_texture_scale_y t == 3.0
+                        && String.contains doc "KHR_texture_transform"
+                        && Bool.not (String.contains plain "\"images\"")
+                        && Bool.not (String.contains plain "\"textures\"")
             }
     }
 

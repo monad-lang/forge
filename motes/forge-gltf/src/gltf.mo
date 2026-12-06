@@ -12,9 +12,10 @@
 // `.glb` (`glb.mo`). It understands what forge writes and what common tools
 // (Blender, three.js) write for static meshes: float vertex attributes,
 // u8/u16/u32 indices or none, TRS or matrix nodes,
-// `pbrMetallicRoughness.baseColorFactor` and `KHR_materials_unlit`. Skins,
-// morph targets, animations, textures and external `.bin` buffers are not
-// read (an external buffer is an error).
+// `pbrMetallicRoughness.baseColorFactor`, an external-URI `baseColorTexture`
+// with `KHR_texture_transform` scale, and `KHR_materials_unlit`. Skins,
+// morph targets, animations, embedded images and external `.bin` buffers are
+// not read (an external buffer is an error).
 
 use std::derive {}
 use std::buf {Buf}
@@ -46,6 +47,11 @@ pub struct GltfOut {
     mesh_n : I64,
     materials : List Jv,
     material_n : I64,
+    images : List Jv,
+    image_n : I64,
+    textures : List Jv,
+    texture_n : I64,
+    uv_ext : Bool,
     nodes : List Jv,
     node_n : I64
 }
@@ -57,7 +63,9 @@ pub instance Copy GltfOut {
 pub def gltf_empty : GltfOut :=
     { chunks := List.empty, byte_len := 0, views := List.empty, view_n := 0,
       accessors := List.empty, accessor_n := 0, meshes := List.empty, mesh_n := 0,
-      materials := List.empty, material_n := 0, nodes := List.empty, node_n := 0 : GltfOut }
+      materials := List.empty, material_n := 0,
+      images := List.empty, image_n := 0, textures := List.empty, texture_n := 0,
+      uv_ext := false, nodes := List.empty, node_n := 0 : GltfOut }
 
 /// A builder after an add, and the index of what was added.
 pub struct Added {
@@ -209,6 +217,36 @@ pub def gltf_add_material (g : GltfOut) (name : String) (r : F64) (gr : F64) (b 
     let mat : Jv := jv_obj (if unlit then List.append base [kv "extensions" (jv_obj [kv "KHR_materials_unlit" (jv_obj List.empty)])] else base) in
     { g := { g with materials := List.cons mat g.materials, material_n := g.material_n + 1 }, index := g.material_n : Added }
 
+/// An image file served beside the document (an external URI; embedded
+/// images are not written).
+pub def gltf_add_image_uri (g : GltfOut) (uri : String) : Added :=
+    let img : Jv := jv_obj [kv "uri" (jv_str uri)] in
+    { g := { g with images := List.cons img g.images, image_n := g.image_n + 1 },
+      index := g.image_n : Added }
+
+/// A texture referencing image `image` with the default sampler.
+pub def gltf_add_texture (g : GltfOut) (image : I64) : Added :=
+    let t : Jv := jv_obj [kv "source" (jv_int image)] in
+    { g := { g with textures := List.cons t g.textures, texture_n := g.texture_n + 1 },
+      index := g.texture_n : Added }
+
+/// A material with a base-colour texture, a tint and a UV scale (the scale is
+/// written as `KHR_texture_transform` when it is not 1:1).
+pub def gltf_add_material_textured (g : GltfOut) (name : String) (texture : I64)
+    (r : F64) (gr : F64) (b : F64) (a : F64) (sx : F64) (sy : F64) : Added :=
+    let tex : Jv := jv_obj [kv "index" (jv_int texture), kv "texCoord" (jv_int 0)] in
+    let pbr : Jv := jv_obj [kv "baseColorFactor" (jv_nums [r, gr, b, a]),
+                            kv "metallicFactor" (jv_num 0.0), kv "roughnessFactor" (jv_num 1.0),
+                            kv "baseColorTexture" tex] in
+    let base : List (Pair String Jv) := [kv "name" (jv_str name), kv "pbrMetallicRoughness" pbr] in
+    let scaled : Bool := Bool.not (sx == 1.0 && sy == 1.0) in
+    let transform : Jv := jv_obj [kv "scale" (jv_nums [sx, sy])] in
+    let ext : Jv := jv_obj [kv "KHR_texture_transform" transform] in
+    let mat : Jv := if scaled then jv_obj (List.append base [kv "extensions" ext]) else jv_obj base in
+    { g := { g with materials := List.cons mat g.materials, material_n := g.material_n + 1,
+                    uv_ext := (if scaled then true else g.uv_ext) },
+      index := g.material_n : Added }
+
 /// A node: name, mesh (-1: none), translation/rotation/scale, children and
 /// extras (`Jv.jnull`: none).
 pub def gltf_node (name : String) (mesh : I64) (t : Vec3) (r : Quat) (s : Vec3) (children0 : List I64) (extras : Jv) : Jv :=
@@ -251,20 +289,34 @@ pub def gltf_bin (g : GltfOut) : List U8 :=
 def gltf_json (g : GltfOut) (roots : List I64) (extras : Jv) (buffer : Option Jv) : String :=
     let scene0 : List (Pair String Jv) := [kv "nodes" (jv_ints roots)] in
     let scene : Jv := jv_obj (match (extras) { Jv.jnull => scene0, _ => List.append scene0 [kv "extras" extras] }) in
+    let exts : List Jv :=
+        if g.uv_ext
+        then [jv_str "KHR_materials_unlit", jv_str "KHR_texture_transform"]
+        else [jv_str "KHR_materials_unlit"] in
     let base : List (Pair String Jv) :=
         [ kv "asset" (jv_obj [kv "version" (jv_str "2.0"), kv "generator" (jv_str "forge-gltf")]),
-          kv "extensionsUsed" (jv_arr [jv_str "KHR_materials_unlit"]),
+          kv "extensionsUsed" (jv_arr exts),
           kv "scene" (jv_int 0),
           kv "scenes" (jv_arr [scene]),
           kv "nodes" (jv_arr (List.reverse g.nodes)),
           kv "meshes" (jv_arr (List.reverse g.meshes)),
-          kv "materials" (jv_arr (List.reverse g.materials)),
-          kv "accessors" (jv_arr (List.reverse g.accessors)),
-          kv "bufferViews" (jv_arr (List.reverse g.views)) ] in
+          kv "materials" (jv_arr (List.reverse g.materials)) ] in
+    let with_images : List (Pair String Jv) :=
+        if g.image_n > 0
+        then List.append base [kv "images" (jv_arr (List.reverse g.images))]
+        else base in
+    let with_textures : List (Pair String Jv) :=
+        if g.texture_n > 0
+        then List.append with_images [kv "textures" (jv_arr (List.reverse g.textures))]
+        else with_images in
+    let members0 : List (Pair String Jv) :=
+        List.append with_textures
+            [ kv "accessors" (jv_arr (List.reverse g.accessors)),
+              kv "bufferViews" (jv_arr (List.reverse g.views)) ] in
     let members : List (Pair String Jv) :=
         match (buffer) {
-            Option.none => base,
-            Option.some b => List.append base [kv "buffers" (jv_arr [b])]
+            Option.none => members0,
+            Option.some b => List.append members0 [kv "buffers" (jv_arr [b])]
         } in
     jv_write (jv_obj members)
 
@@ -697,6 +749,99 @@ pub def gltf_material_color (g : GltfIn) (i : I64) : List F64 :=
                 Option.some p =>
                     let sc : Shared (List F64) := Shared.of (jv_nums_of p "baseColorFactor") in
                     if List.length (Shared.get sc) == 4 then Clone.clone sc else [1.0, 1.0, 1.0, 1.0]
+            }
+    }
+
+/// A material's base-colour texture reference.
+pub struct GltfTexture {
+    index : I64,
+    scale_x : F64,
+    scale_y : F64
+}
+
+pub instance Copy GltfTexture {
+    def copy (t : GltfTexture) : Pair GltfTexture GltfTexture := Pair.pair t t
+}
+
+pub def gltf_texture_index (t : GltfTexture) : I64 := t.index
+
+pub def gltf_texture_scale_x (t : GltfTexture) : F64 := t.scale_x
+
+pub def gltf_texture_scale_y (t : GltfTexture) : F64 := t.scale_y
+
+/// Texture `i`'s image URI ("" when the image is absent or embedded).
+pub def gltf_texture_uri (g : GltfIn) (i : I64) : String :=
+    match nth (jv_list_of g.doc "textures") i {
+        Option.none => "",
+        Option.some t0 =>
+            let t : Jv := t0 in
+            let source : I64 := jv_int_or t "source" (0 - 1) in
+            if source < 0 then ""
+            else
+                match nth (jv_list_of g.doc "images") source {
+                    Option.none => "",
+                    Option.some im => jv_str_or im "uri" ""
+                }
+    }
+
+def pair_scale (s : Shared (List F64)) (dx : F64) (dy : F64) : Pair F64 F64 :=
+    if List.length (Shared.get s) < 2 then Pair.pair dx dy
+    else
+        match List.get 0 (Shared.get s) {
+            Option.some x =>
+                match List.get 1 (Shared.get s) {
+                    Option.some y => Pair.pair x y,
+                    Option.none => Pair.pair dx dy
+                },
+            Option.none => Pair.pair dx dy
+        }
+
+/// `KHR_texture_transform`'s scale on an object (`1,1` when absent).
+def transform_scale (j : Jv) : Pair F64 F64 :=
+    match jv_get j "extensions" {
+        Option.none => Pair.pair 1.0 1.0,
+        Option.some e =>
+            match jv_get e "KHR_texture_transform" {
+                Option.none => Pair.pair 1.0 1.0,
+                Option.some t0 =>
+                    let t : Jv := t0 in
+                    pair_scale (Shared.of (jv_nums_of t "scale")) 1.0 1.0
+            }
+    }
+
+/// The texture reference's UV scale when it sets one, else the material's.
+def uv_scale_of (bt : Jv) (m : Jv) : Pair F64 F64 :=
+    match transform_scale bt {
+        Pair.pair ox0 oy0 =>
+            let ox : F64 := ox0 in
+            let oy : F64 := oy0 in
+            match transform_scale m {
+                Pair.pair mx my =>
+                    if ox == 1.0 && oy == 1.0 then Pair.pair mx my else Pair.pair ox oy
+            }
+    }
+
+/// Material `i`'s base-colour texture (none when it has none).
+pub def gltf_material_texture (g : GltfIn) (i : I64) : Option GltfTexture :=
+    match nth (jv_list_of g.doc "materials") i {
+        Option.none => Option.none,
+        Option.some m0 =>
+            let m : Jv := m0 in
+            match jv_get m "pbrMetallicRoughness" {
+                Option.none => Option.none,
+                Option.some p =>
+                    match jv_get p "baseColorTexture" {
+                        Option.none => Option.none,
+                        Option.some bt0 =>
+                            let bt : Jv := bt0 in
+                            let ix : I64 := jv_int_or bt "index" (0 - 1) in
+                            if ix < 0 then Option.none
+                            else
+                                match uv_scale_of bt m {
+                                    Pair.pair sx sy =>
+                                        Option.some { index := ix, scale_x := sx, scale_y := sy : GltfTexture }
+                                }
+                    }
             }
     }
 
