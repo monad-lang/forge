@@ -344,6 +344,15 @@ pub struct CoopHooks {
     export_level : World -> String,
     /// Put a glTF level at campaign index `i`; the world and an error ("").
     put_level : World -> I64 -> String -> Pair World String,
+    /// Put a Binary glTF level's bytes at campaign index `i`. The browser
+    /// fetches a `.glb`, so this is the same path without a text decode.
+    put_level_glb : World -> I64 -> List U8 -> Pair World String,
+    /// Adopt a shipped `index.json`: the roster's names, in order, and the
+    /// file each level lives in.
+    put_index : World -> String -> World,
+    /// The file a campaign index lives in ("" when the game has no catalog;
+    /// the page then uses `<i+1>.glb`).
+    level_file : World -> I64 -> String,
     /// The campaign index being played (0 when the game has no campaign).
     level_index : World -> I64
 }
@@ -363,6 +372,9 @@ pub def coop_hooks
       intent_of_input := intent_of_input, level_names := (fn (_w : World) => List.empty),
       select_level := (fn (w : World) (_i : I64) => w), export_level := (fn (_w : World) => ""),
       put_level := (fn (w : World) (_i : I64) (_t : String) => Pair.pair w "this game loads no levels"),
+      put_level_glb := (fn (w : World) (_i : I64) (_b : List U8) => Pair.pair w "this game loads no levels"),
+      put_index := (fn (w : World) (_t : String) => w),
+      level_file := (fn (_w : World) (_i : I64) => ""),
       level_index := (fn (_w : World) => 0) : CoopHooks }
 
 /// `h` with the campaign index getter (the menu's "Next level").
@@ -381,6 +393,21 @@ pub def coop_level_names (h : CoopHooks) (w : World) : List String := h.level_na
 pub def coop_export_level (h : CoopHooks) (w : World) : String := h.export_level w
 
 pub def coop_put_level (h : CoopHooks) (w : World) (i : I64) (text : String) : Pair World String := h.put_level w i text
+
+/// `h` with the shipped-file path: the catalog (`index.json`) and the level
+/// bytes the page fetches.
+pub def coop_hooks_with_files (h : CoopHooks)
+    (put_glb : World -> I64 -> List U8 -> Pair World String)
+    (put_index : World -> String -> World)
+    (file_of : World -> I64 -> String) : CoopHooks :=
+    { h with put_level_glb := put_glb, put_index := put_index, level_file := file_of }
+
+pub def coop_put_level_glb (h : CoopHooks) (w : World) (i : I64) (bytes : List U8) : Pair World String :=
+    h.put_level_glb w i bytes
+
+pub def coop_put_index (h : CoopHooks) (w : World) (text : String) : World := h.put_index w text
+
+pub def coop_level_file (h : CoopHooks) (w : World) (i : I64) : String := h.level_file w i
 
 pub def coop_select_level (h : CoopHooks) (w : World) (i : I64) : World := h.select_level w i
 

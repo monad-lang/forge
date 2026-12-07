@@ -69,7 +69,7 @@ monad's web collector (`nightly-2026-11-19-b0fe09df` or later, PLAN.md gap
 G13). An older `monad` links the old runtime and fails with "undefined
 symbol: monad_export_enter"; run `monadup default`.
 
-Mo plays eight levels. Xiaozhu (小猪) and Xiaomao (小猫) travel together:
+Mo plays ten levels. Xiaozhu (小猪) and Xiaomao (小猫) travel together:
 you control one and the other follows; `C` swaps which. They have different
 abilities -- Xiaozhu body-slams and breaks crates, Xiaomao climbs walls and
 spins -- and the puzzle levels need both. The last two levels are
@@ -160,14 +160,16 @@ The page is rendered by the game itself as an Oak view
 
 ### Levels as glTF files
 
-The eight levels ship as glTF 2.0 files in `games/mo-venture/web/levels/`
-(`1.gltf` … `8.gltf`, plus `index.json`), which the page loads at start.
-They open in Blender or any glTF viewer: every platform is a node with a
-scaled cube, and the game data (platform kind, moving platforms' far end,
-sparks, checkpoints, the goal, the autopilot's route, the sky) sits in the
-nodes' and the scene's `extras`. Move or scale a platform node and the
-game follows. A glTF scene that never came from Mo Venture also loads: each
-mesh node becomes a platform the size of its bounds.
+The ten levels ship as Binary glTF (`.glb`) files in
+`games/mo-venture/web/levels/` (`1.glb` … `10.glb`, plus `index.json`),
+which the page fetches and loads at start (the roster first, then the level
+the player picks, so a phone parses one file at a time). They open in Blender
+or any glTF viewer: every platform is a node with a scaled cube, and the game
+data (platform kind, moving platforms' far end, sparks, checkpoints, the
+goal, the autopilot's route, the sky) sits in the nodes' and the scene's
+`extras`. Move or scale a platform node and the game follows. A glTF scene
+that never came from Mo Venture also loads: each mesh node becomes a
+platform the size of its bounds.
 
 ```sh
 devenv shell -- monad run games/mo-venture-assets -- export-levels games/mo-venture/web/levels
@@ -185,11 +187,13 @@ devenv shell -- monad script render-textures
 devenv shell -- monad script render-textures -- --check
 ```
 
-The levels in code (`src/level.mo`, `src/levels.mo`) stay the source the
-native playthrough tests use; `check` fails when the shipped files differ
-from them, and `monad script web-smoke` runs it. The format is
+The levels in code (`src/level.mo`, `src/levels.mo`) are the generator's
+source and the page's offline boot fallback; the shipped `.glb` files are
+what the game plays. `check` fails when the shipped files differ from the
+code, and `monad script web-smoke` runs it. `src/content.mo` reads the same
+files from a native build (tests and the asset tool). The format is
 `motes/forge-gltf` (static meshes, materials, node hierarchy, embedded
-buffers; no skins, animations or textures).
+buffers, textured materials; no skins or animations).
 
 Falling off sends Mo back to the last checkpoint. The HUD shows the level,
 sparks, time and falls.
@@ -219,9 +223,11 @@ guest sees is the host's run -- there is no rollback, so a lagging guest
 lags, it does not diverge.
 
 The game is in `games/mo-venture`: `src/level.mo` and `src/levels.mo` are
-the levels as data, `src/mo.mo` Mo's controller (now on the local gravity
-up), `src/enemy.mo` the patrol/chase AI, `src/rules.mo` the rules and HUD,
-`src/game.mo` the app and the campaign, and `src/bot.mo` the autopilot. Its
+the levels as data (and the source of the shipped files),
+`src/content.mo` reads the shipped content, `src/mo.mo` Mo's controller (now
+on the local gravity up), `src/enemy.mo` the patrol/chase AI, `src/rules.mo`
+the rules and HUD, `src/game.mo` the app and the campaign, and `src/bot.mo`
+the autopilot. Its
 native tests play every planar level with the autopilot through forge's
 frame loop. The engine side is the new `motes/forge-gravity` (planet and
 uniform gravity fields, escape speed) plus `forge-physics`' per-body gravity

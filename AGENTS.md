@@ -316,7 +316,10 @@ the reference bodies. The limits that bite when writing one:
   need no `init/buf`/`std/buf`; the callers that build a `Buf`
   (`IO.read_file_buf`, `Buf.of_bytebuf`) do, and `devenv.nix` sets
   `MONAD_FEATURES=init/buf,std/buf` (the two move together). The pure `_own`
-  surface is ungated since `74d9b3cf`.
+  surface is ungated since `74d9b3cf`. Mo Venture ships its ten levels as
+  `.glb`; the page fetches the roster (`levels/index.json`) and each picked
+  level's bytes with `Fetch.get_bytes` + `ByteBuf.to_list_own`, while native
+  code reads the same files through `src/content.mo` (`IO.read_file_buf`).
 - Backend-neutral rendering decisions go in `forge-render`
   (`frame_plan`). `forge-webgl` only executes a `FramePlan`; `motes/forge-soft`
   is the native CPU executor (RGBA8 + depth, flat shading) and the home of the

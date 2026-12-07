@@ -19,9 +19,11 @@
 // Every system reads the current level from it.
 
 use std::derive {}
+use std::buf {Buf, Buf.of_list_own}
 
 use init::copy {Copy}
 use init::id {Id}
+use init::shared {Shared}
 use forge_core::ecs {World, Entity, Spawned, spawn, insert_component, get_component_named}
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
@@ -44,7 +46,8 @@ use forge_gravity {
     world_clear_sources, world_set_sources, sources_of, sources_same,
     GravitySources, world_sources, sources_len, gravity_provider
 }
-use lib::level_gltf {level_to_gltf, level_of_gltf}
+use lib::level_gltf {level_to_gltf, level_of_gltf, level_of_glb_buf}
+use lib::content {Catalog, CatalogEntry, catalog_of_text, catalog_entries, catalog_names, entry_file, entry_name}
 use lib::sound {world_sound, world_clear_sounds, music_for}
 use forge_animate {animate_step, tween_step}
 use forge_app {
@@ -90,14 +93,16 @@ use lib::tune {tune}
 
 // ── Campaign ────────────────────────────────────────────────────────
 
-/// The levels, the current one's index, the asset handles, and the hero
-/// (`hero_xiaozhu` or `hero_xiaomao`). `Copy` (identity: a persistent list
-/// and `Copy` handles).
+/// The levels, the current one's index, the asset handles, the hero
+/// (`hero_xiaozhu` or `hero_xiaomao`), and the shipped roster the page
+/// fetched (`index.json`: display names and file names). `Copy` (identity: a
+/// persistent list and `Copy` handles).
 pub struct Campaign {
     levels : List Level,
     index : I64,
     looks : Looks,
-    hero : I64
+    hero : I64,
+    catalog : List CatalogEntry
 }
 
 pub instance Copy Campaign {
@@ -129,9 +134,42 @@ def world_set_campaign (world : World) (c : Campaign) : World :=
 
 pub def campaign_index (c : Campaign) : I64 := c.index
 
-pub def campaign_count (c : Campaign) : I64 := List.length c.levels
+pub def campaign_count (c : Campaign) : I64 :=
+    let n : I64 := List.length c.catalog in
+    let m : I64 := List.length c.levels in
+    if n > m then n else m
 
 pub def campaign_hero (c : Campaign) : I64 := c.hero
+
+/// The roster's display names: the shipped index's, followed by the names of
+/// any levels the campaign holds beyond it (a level loaded by URL).
+pub def campaign_names (c : Campaign) : List String :=
+    if List.length c.catalog == 0 then level_names c.levels
+    else List.append (catalog_names { entries := c.catalog : Catalog })
+             (drop_names (List.length c.catalog) (level_names c.levels))
+
+#[terminating]
+def drop_names (n : I64) (xs : List String) : List String :=
+    if n <= 0 then xs
+    else
+        match xs {
+            List.empty => List.empty,
+            List.cons _ rest => drop_names (n - 1) rest
+        }
+
+/// The file campaign level `i` lives in (`""` without a catalog).
+pub def campaign_file (c : Campaign) (i : I64) : String :=
+    match List.get i c.catalog {
+        Option.some e => entry_file e,
+        Option.none => ""
+    }
+
+/// The display name of campaign level `i`.
+pub def campaign_level_name (c : Campaign) (i : I64) : String :=
+    match List.get i c.catalog {
+        Option.some e => entry_name e,
+        Option.none => level_name (level_of c i)
+    }
 
 /// The hero the player controls: Mo's own identity, else the campaign's
 /// memory (Xiaozhu without either).
@@ -179,7 +217,7 @@ def goto (world : World) (c : Campaign) (i : I64) : World :=
     let base : World :=
         match take_commands base0 { Pair.pair w _ => w } in
     let w1 : World := spawn_level_as c.looks c.hero base lv in
-    let w2 : World := world_set_campaign w1 { levels := c.levels, index := i, looks := c.looks, hero := c.hero : Campaign } in
+    let w2 : World := world_set_campaign w1 { c with index := i } in
     // The follower's slot and intent belong to the old level.
     let w3 : World := world_set_follow_intent (world_clear_follow w2) intent_none in
     let w4 : World := world_set_light w3 (sun_for lv) in
@@ -194,7 +232,7 @@ def set_campaign_hero (world : World) (h : I64) : World :=
     match world_campaign_opt world {
         Option.some c0 =>
             let c : Campaign := c0 in
-            world_set_campaign world { levels := c.levels, index := c.index, looks := c.looks, hero := h : Campaign },
+            world_set_campaign world { c with hero := h },
         Option.none => world
     }
 
@@ -311,10 +349,21 @@ pub def select_level (world : World) (i : I64) : World :=
 pub def export_level (world : World) : String := level_to_gltf (world_level world)
 
 #[terminating]
-def put_at (ls : List Level) (i : I64) (lv : Level) (n : I64) : List Level :=
+def put_at (fill : Level) (ls : List Level) (i : I64) (lv : Level) (n : I64) : List Level :=
     match ls {
-        List.empty => [lv],
-        List.cons h rest => if n == i then List.cons lv rest else List.cons h (put_at rest i lv (n + 1))
+        List.empty => if n == i then [lv] else List.cons fill (put_at fill List.empty i lv (n + 1)),
+        List.cons h rest => if n == i then List.cons lv rest else List.cons h (put_at fill rest i lv (n + 1))
+    }
+
+/// Put a parsed level at campaign index `i` (replacing it; an index past the
+/// end pads with the first level, and appends when it is one past the end).
+def put_parsed (world : World) (i : I64) (lv : Level) : Pair World String :=
+    match world_campaign_opt world {
+        Option.none => Pair.pair world "no campaign",
+        Option.some c0 =>
+            let c : Campaign := c0 in
+            let fill : Level := level_of c 0 in
+            Pair.pair (world_set_campaign world { c with levels := put_at fill c.levels i lv 0 }) ""
     }
 
 /// Put a level read from `.gltf` text into the campaign at index `i`
@@ -325,22 +374,46 @@ def put_at (ls : List Level) (i : I64) (lv : Level) (n : I64) : List Level :=
 pub def put_level (world : World) (i : I64) (text : String) : Pair World String :=
     match level_of_gltf text {
         Result.err e => Pair.pair world e,
-        Result.ok lv =>
+        Result.ok lv => put_parsed world i lv
+    }
+
+/// Put a Binary glTF level's bytes at campaign index `i` (the shipped files
+/// are `.glb`; this is the page's path).
+pub def put_level_glb (world : World) (i : I64) (bytes : List U8) : Pair World String :=
+    let b : Buf U8 := Buf.of_list_own bytes in
+    let sb : Shared (Buf U8) := Shared.of b in
+    match level_of_glb_buf sb {
+        Result.err e => Pair.pair world e,
+        Result.ok lv => put_parsed world i lv
+    }
+
+/// Adopt the shipped roster (`index.json`): its display names and files.
+/// A malformed index leaves the built-in one alone.
+pub def put_index (world : World) (text : String) : World :=
+    match catalog_of_text text {
+        Result.err _ => world,
+        Result.ok c0 =>
             match world_campaign_opt world {
-                Option.none => Pair.pair world "no campaign",
-                Option.some c0 =>
-                    let c : Campaign := c0 in
-                    Pair.pair (world_set_campaign world { c with levels := put_at c.levels i lv 0 }) ""
+                Option.none => world,
+                Option.some c => world_set_campaign world { c with catalog := catalog_entries c0 }
             }
+    }
+
+/// The file campaign level `i` lives in (`""` without a catalog).
+pub def world_level_file (world : World) (i : I64) : String :=
+    match world_campaign_opt world {
+        Option.some c => campaign_file c i,
+        Option.none => ""
     }
 
 /// The campaign's level names, in order (the start screen's list).
 pub def level_names (levels : List Level) : List String := List.map (fn (l : Level) => level_name l) levels
 
-/// The names of the levels the world's campaign holds now.
+/// The names of the levels the world's campaign holds now (the shipped
+/// index's names when the page has fetched it).
 pub def world_level_names (world : World) : List String :=
     match world_campaign_opt world {
-        Option.some c0 => let c : Campaign := c0 in level_names c.levels,
+        Option.some c0 => let c : Campaign := c0 in campaign_names c,
         Option.none => List.empty
     }
 
@@ -361,8 +434,8 @@ pub def banner_step (world : World) : World :=
             let n : I64 := campaign_count c in
             let w1 : World := hud_set world "level" (String.concat (I64.to_string (c.index + 1)) (String.concat "/" (I64.to_string n))) in
             let w1h : World := hud_set w1 "hero" (hero_name (world_hero w1)) in
-            let w2m : World := hud_set w1h "level-name" (level_name (level_of c c.index)) in
-            let w2 : World := hud_set w2m "music" (music_for (level_name (level_of c c.index))) in
+            let w2m : World := hud_set w1h "level-name" (campaign_level_name c c.index) in
+            let w2 : World := hud_set w2m "music" (music_for (campaign_level_name c c.index)) in
             let won : Bool := won_for w2 >= 0.0 in
             let has_next : Bool := c.index + 1 < n in
             let w3 : World := hud_set w2 "won" (if won then "1" else "0") in
@@ -582,9 +655,7 @@ def restart_at_checkpoint (world : World) (g : GameState) : World :=
                     (world_set_manifolds (world_clear_game (clear_level world)) empty_manifolds) in
             let base : World := match take_commands base0 { Pair.pair w _ => w } in
             let w1 : World := spawn_level_as c.looks c.hero base lv in
-            let w2 : World :=
-                world_set_campaign w1
-                    { levels := c.levels, index := c.index, looks := c.looks, hero := c.hero : Campaign } in
+            let w2 : World := world_set_campaign w1 c in
             let w3 : World := world_set_follow_intent (world_clear_follow w2) intent_none in
             let w4 : World := world_set_light w3 (sun_for lv) in
             let up : Vec3 := game_respawn_up g in
@@ -722,7 +793,8 @@ pub def mo_venture_levels (levels : List Level) : App :=
     let a8 : App := app_add_system a7 "mo.spin" update_s (WorldM.modify spin_step) in
     let a9 : App := app_add_system a8 "mo.camera" update_s (WorldM.modify follow) in
     let world : World := world_set_campaign (level_world l.looks first)
-                             { levels := levels, index := 0, looks := l.looks, hero := hero_xiaozhu : Campaign } in
+                             { levels := levels, index := 0, looks := l.looks, hero := hero_xiaozhu,
+                               catalog := List.empty : Campaign } in
     app_set_light
         (app_set_clear_color (app_set_initial_world (app_set_assets a9 l.assets) world) (color 0.5 0.74 0.95 1.0))
         (sun_for first)

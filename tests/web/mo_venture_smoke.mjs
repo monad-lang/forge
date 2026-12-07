@@ -41,7 +41,7 @@ if (!path) {
 
 installDocument();
 // The page asks who is signed in (`/api/me`) and loads the shipped levels
-// (`/levels/<n>.gltf`) at start. There is no broker here: `/api/me` is a
+// (`/levels/<n>.glb`) at start. There is no broker here: `/api/me` is a
 // 404 (the start screen says "offline"), and the level files are served
 // from the build directory, so the shipped files are what the game plays.
 const ORIGIN = process.env.ORIGIN || 'http://127.0.0.1:8080';
@@ -59,28 +59,68 @@ function goal_next_to_start(text) {
   const goal = doc.nodes.find((n) => n.extras && n.extras.mo === 'goal');
   const [x, y, z] = start.translation;
   goal.translation = [x, y + 0.6, z - 3];
-  return JSON.stringify(doc);
+  return doc;
+}
+// The shipped levels are Binary glTF: a header, a JSON chunk and a BIN chunk.
+// Patching the goal means decoding the JSON chunk, editing it and reassembling
+// the file with the ORIGINAL BIN chunk (the geometry is untouched).
+const GLB_JSON = 0x4e4f534a;
+const GLB_BIN = 0x004e4942;
+function patch_glb_goal(buf) {
+  const total = buf.readUInt32LE(8);
+  let off = 12;
+  let jsonLen = 0;
+  let bin = Buffer.alloc(0);
+  while (off < total) {
+    const len = buf.readUInt32LE(off);
+    const type = buf.readUInt32LE(off + 4);
+    const data = buf.subarray(off + 8, off + 8 + len);
+    if (type === GLB_JSON) jsonLen = len;
+    if (type === GLB_BIN) bin = data;
+    off += 8 + len;
+  }
+  const doc = goal_next_to_start(buf.subarray(20, 20 + jsonLen).toString('utf8').trimEnd());
+  let json = Buffer.from(JSON.stringify(doc), 'utf8');
+  while (json.length % 4 !== 0) json = Buffer.concat([json, Buffer.from(' ')]);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + json.length + 8 + bin.length, 8);
+  const jc = Buffer.alloc(8);
+  jc.writeUInt32LE(json.length, 0);
+  jc.writeUInt32LE(GLB_JSON, 4);
+  const bc = Buffer.alloc(8);
+  bc.writeUInt32LE(bin.length, 0);
+  bc.writeUInt32LE(GLB_BIN, 4);
+  return Buffer.concat([header, jc, json, bc, bin]);
 }
 globalThis.fetch = async (url) => {
   const u = String(url);
   fetched.push(u);
   let status = 404;
-  let text = '{"error":"not_found","message":"no broker"}';
-  const m = u.match(/\/levels\/(\d+)\.gltf$/);
-  if (m) {
-    const file = join(dirname(path), 'levels', `${m[1]}.gltf`);
+  let bytes = encoder.encode('{"error":"not_found","message":"no broker"}');
+  if (u.endsWith('/levels/index.json')) {
+    const file = join(dirname(path), 'levels', 'index.json');
     if (existsSync(file)) {
       status = 200;
-      text = readFileSync(file, 'utf8');
-      if (m[1] === '3') text = goal_next_to_start(text);
+      bytes = readFileSync(file);
+    }
+  } else {
+    const m = u.match(/\/levels\/(\d+)\.glb$/);
+    if (m) {
+      const file = join(dirname(path), 'levels', `${m[1]}.glb`);
+      if (existsSync(file)) {
+        status = 200;
+        const raw = readFileSync(file);
+        bytes = m[1] === '3' ? patch_glb_goal(raw) : raw;
+      }
     }
   }
-  const body = encoder.encode(text);
   return {
     ok: status === 200,
     status,
     headers: { forEach: () => {} },
-    arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength),
+    arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   };
 };
 // The page is a touch page on a phone; the checks below include the stick.
@@ -195,19 +235,21 @@ frames(6);
 await new Promise((r) => setTimeout(r, 20));
 frames(6);
 if (!byId('start')) fail('the page did not boot on the start screen');
-for (let i = 0; i < 8; i++) if (!byId('level-' + i)) fail(`the start screen lists no level ${i + 1}`);
+for (let i = 0; i < 10; i++) if (!byId('level-' + i)) fail(`the start screen lists no level ${i + 1}`);
 if (!byId('start-play')) fail('the start screen has no Play button');
 const account = byId('account');
 if (!account || !/Offline/.test(text(account))) fail(`with no broker the account line says ${JSON.stringify(account && text(account))}`);
 // Only the picked level's file is fetched (level 1 at start; another one
-// when the player picks it), so a phone parses one file at a time.
-const levelFetches = fetched.filter((u) => /\/levels\/\d+\.gltf$/.test(u));
-if (levelFetches.length !== 1 || !levelFetches[0].endsWith('/levels/1.gltf')) fail(`the page fetched level files ${JSON.stringify(levelFetches)}, want just 1.gltf`);
+// when the player picks it), plus the roster index, so a phone parses one
+// level at a time.
+const levelFetches = fetched.filter((u) => /\/levels\/\d+\.glb$/.test(u));
+if (levelFetches.length !== 1 || !levelFetches[0].endsWith('/levels/1.glb')) fail(`the page fetched level files ${JSON.stringify(levelFetches)}, want just 1.glb`);
+if (!fetched.some((u) => u.endsWith('/levels/index.json'))) fail('the page did not fetch the level roster');
 byId('level-2').fire('click', { button: 0 });
 frames(2);
 await new Promise((r) => setTimeout(r, 20));
 frames(2);
-if (!fetched.some((u) => u.endsWith('/levels/3.gltf'))) fail('picking level 3 did not fetch its file');
+if (!fetched.some((u) => u.endsWith('/levels/3.glb'))) fail('picking level 3 did not fetch its file');
 byId('level-0').fire('click', { button: 0 });
 frames(1);
 byId('start-play').fire('click', { button: 0 });

@@ -40,7 +40,13 @@ pub use lib::enemy {
     entity_enemy, set_enemy, enemy_step, enemies_step, layer_enemy
 }
 
-pub use lib::level_gltf {level_to_gltf, level_of_gltf}
+pub use lib::level_gltf {level_to_gltf, level_of_gltf, level_to_glb, level_of_glb_buf}
+
+pub use lib::content {
+    Catalog, CatalogEntry, catalog_of_text, catalog_entries, catalog_names,
+    entry_name, entry_file, content_root, read_rel, read_bytes_rel, load_catalog, load_campaign,
+    load_level_bytes
+}
 
 pub use lib::levels {
     cloud_steps, drift_docks, sun_spire, vine_wall, brick_yard, lunar, orbit, twin_moons, ring_run,
@@ -95,6 +101,8 @@ pub use lib::controls {keys_intent, autopilot_pressed}
 
 pub use lib::game {
     Campaign, campaign_name, world_campaign_opt, campaign_index, campaign_count, campaign_hero, world_hero, world_level,
+    campaign_names, campaign_file, campaign_level_name, world_level_names, world_level_file,
+    put_level, put_level_glb, put_index, export_level,
     world_level_index, campaign_step, select_level, banner_step, mo_rig, level_camera, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, gravity_step, animate_level, spin_step,
     control_step, companion_now,
     mo_venture_levels, mo_venture_on, mo_venture, mo_venture_levels_autopilot, mo_venture_autopilot

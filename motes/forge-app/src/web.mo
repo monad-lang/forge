@@ -46,7 +46,9 @@ use init::copy {Copy}
 use web_wasm::types {Node}
 use web_wasm::dom {Dom.query}
 use web_wasm::window {Window.origin, Window.navigate}
-use web_wasm::fetch {Fetch.begin, Fetch.begin_with, Fetch.poll, Fetch.status, Fetch.read}
+use web_wasm::fetch {Fetch.begin, Fetch.begin_with, Fetch.poll, Fetch.status, Fetch.read, Fetch.get_bytes}
+use init::shared {Shared}
+use std::bytebuf {ByteBuf, ByteBuf.length_own, ByteBuf.to_list_own, ByteBuf.free_own}
 use web_wasm::storage {Storage.get, Storage.set}
 use web_wasm::types {WebSocket, RequestId}
 use web_wasm::websocket {WebSocket.connect, WebSocket.next, WebSocket.send}
@@ -112,7 +114,8 @@ use lib::coop {
     received, with_code, with_url, with_notice, failed, hello, create_msg, join_msg,
     bad_code_notice, end_session, coop_protocol_name, socket_url, state_line,
     CoopHooks, coop_hooks_none, coop_state_text_of, coop_apply_state_text,
-    coop_set_guest_intent, coop_clear_guest, coop_intent_of_input, coop_level_names, coop_select_level, coop_export_level, coop_put_level, coop_level_index
+    coop_set_guest_intent, coop_clear_guest, coop_intent_of_input, coop_level_names, coop_select_level, coop_export_level, coop_put_level, coop_level_index,
+    coop_put_level_glb, coop_put_index, coop_level_file
 }
 use lib::input {
     Input, InputEvent, input_empty, input_apply, input_end_frame,
@@ -379,6 +382,9 @@ pub type WebMsg {
     /// (status 0: the request failed outright).
     fetch_started (kind : String) (req : RequestId),
     fetched (kind : String) (status : I64) (body : String),
+    /// A shipped level file arrived: its bytes (a `.glb`), for the level at
+    /// index `i` (the kind is `level:<i>`).
+    fetched_bytes (kind : String) (status : I64) (bytes : List U8),
     noop
 }
 
@@ -953,6 +959,7 @@ def update (m : WebModel) (msg : WebMsg) : Pair WebModel (OakCommand WebFx WebMs
         WebMsg.sign_out => Pair.pair m (Command.perform (WebFx.fetch_begin "logout" path_logout 1 m.csrf)),
         WebMsg.fetch_started kind req => settled { m with pending := List.cons (Pair.pair kind req) m.pending },
         WebMsg.fetched kind status body => on_fetched (drop_pending m kind) kind status body,
+        WebMsg.fetched_bytes kind status bytes => on_fetched_bytes (drop_pending m kind) kind status bytes,
         WebMsg.export_level => settled { m with export_href := export_href_of (coop_export_level m.hooks m.world) },
         WebMsg.import_url_typed u => settled { m with import_url := u },
         WebMsg.import_text_typed t => settled { m with import_text := t },
@@ -978,14 +985,24 @@ def online_cmds (m : WebModel) : List (OakCommand WebFx WebMsg) :=
 def game_page_cmds (m : WebModel) : List (OakCommand WebFx WebMsg) :=
     let n : I64 := List.length (coop_level_names m.hooks m.world) in
     if n == 0 then List.empty
-    else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""), level_fetch_cmd 0,
+    else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""),
+           Command.after_render (WebFx.fetch_begin "index" "/levels/index.json" 0 ""),
+           level_fetch_cmd m 0,
            Command.after_render (WebFx.atp_finish (online_config "" "")),
            Command.after_render WebFx.load_prefs ]
 
-/// The shipped level `i`: `levels/<i+1>.gltf`.
-def level_fetch_cmd (i : I64) : OakCommand WebFx WebMsg :=
-    Command.after_render (WebFx.fetch_begin (String.concat "level:" (I64.to_string i))
-                                            (String.concat_list ["/levels/", I64.to_string (i + 1), ".gltf"]) 0 "")
+/// The shipped level `i`'s file: the catalog's name when there is one,
+/// else `<i+1>.glb` (the asset tool's naming).
+def level_path (m : WebModel) (i : I64) : String :=
+    let f : String := coop_level_file m.hooks m.world i in
+    let name : String :=
+        if String.length f == 0
+        then String.concat (I64.to_string (i + 1)) ".glb"
+        else f in
+    String.concat "/levels/" name
+
+def level_fetch_cmd (m : WebModel) (i : I64) : OakCommand WebFx WebMsg :=
+    Command.after_render (WebFx.fetch_begin (String.concat "level:" (I64.to_string i)) (level_path m i) 0 "")
 
 #[terminating]
 def asked (xs : List I64) (i : I64) : Bool :=
@@ -998,7 +1015,7 @@ def asked (xs : List I64) (i : I64) : Bool :=
 /// first time.
 def pick_level (m : WebModel) (i : I64) : Pair WebModel (OakCommand WebFx WebMsg) :=
     if asked m.level_asked i then settled { m with level_pick := i }
-    else Pair.pair { m with level_pick := i, level_asked := List.cons i m.level_asked } (level_fetch_cmd i)
+    else Pair.pair { m with level_pick := i, level_asked := List.cons i m.level_asked } (level_fetch_cmd m i)
 
 /// A shipped level arrived: it replaces the built-in one at its index (a
 /// missing or broken file keeps the built-in level; the page never breaks
@@ -1013,6 +1030,26 @@ def shipped_level (m : WebModel) (kind : String) (status : I64) (body : String) 
                     Pair.pair w _err => { m with world := w }
                 }
         }
+
+/// A shipped level arrived as bytes: it replaces the built-in one at its
+/// index (a missing or broken file keeps the built-in level; the page never
+/// breaks over a level file).
+def shipped_level_bytes (m : WebModel) (kind : String) (status : I64) (bytes : List U8) : WebModel :=
+    if Bool.not (status == 200) then m
+    else
+        match Parse.i64 (String.drop 6 kind) {
+            Option.none => m,
+            Option.some i =>
+                match coop_put_level_glb m.hooks m.world i bytes {
+                    Pair.pair w _err => { m with world := w }
+                }
+        }
+
+/// The shipped roster arrived: the game adopts its names and files. A
+/// missing or unreadable index leaves the built-in roster alone.
+def shipped_index (m : WebModel) (status : I64) (body : String) : WebModel :=
+    if Bool.not (status == 200) then m
+    else { m with world := coop_put_index m.hooks m.world body }
 
 /// A level the player loaded: appended to the campaign and picked.
 def imported (m : WebModel) (text : String) : WebModel :=
@@ -1146,6 +1183,7 @@ def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : P
         (if status == 200
          then Pair.pair (signed_in_atp m body) (Command.perform WebFx.clean_url)
          else settled { m with atp_note := String.concat "The game server did not accept the sign-in: " (error_reason status body), atp_form := true })
+    else if kind == "index" then settled (shipped_index m status body)
     else if String.starts_with "level:" kind then settled (shipped_level m kind status body)
     else if kind == "import" then
         (if status == 200 then settled (imported m body)
@@ -1153,6 +1191,11 @@ def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : P
     else if kind == "logout" then
         Pair.pair { m with me_state := me_signed_out, me_name := "", csrf := "" }
             (Command.perform (WebFx.fetch_begin "providers" path_providers 0 ""))
+    else settled m
+
+/// A finished request whose body is bytes (a shipped `.glb`).
+def on_fetched_bytes (m : WebModel) (kind : String) (status : I64) (bytes : List U8) : Pair WebModel (OakCommand WebFx WebMsg) :=
+    if String.starts_with "level:" kind then settled (shipped_level_bytes m kind status bytes)
     else settled m
 
 def signed_in_atp (m : WebModel) (body : String) : WebModel :=
@@ -1918,15 +1961,37 @@ def fetch_begin_effect (kind : String) (path : String) (method : I64) (csrf : St
     IO.pure (Option.some (WebMsg.fetch_started kind req))
 }
 
-/// One poll: pending answers nothing (the next frame polls again).
+/// A fetched body as bytes (the buffer is linear; this is its only read).
+def bytebuf_list (bb : ByteBuf) : List U8 :=
+    match ByteBuf.length_own bb {
+        Pair.pair n b =>
+            match ByteBuf.to_list_own b (U64.to_i64 n) {
+                Pair.pair xs b2 => let _ := ByteBuf.free_own b2 in xs
+            }
+    }
+
+/// One poll: pending answers nothing (the next frame polls again). A
+/// `level:<i>` request is read as bytes (a `.glb`); everything else is text.
 def fetch_poll_effect (kind : String) (req : RequestId) : IO (Option WebMsg) := do {
     let state <- Fetch.poll req;
     if state == 0i64 then IO.pure Option.none
-    else if Bool.not (state == 1i64) then IO.pure (Option.some (WebMsg.fetched kind 0 ""))
+    else if Bool.not (state == 1i64) then
+        (if String.starts_with "level:" kind
+         then IO.pure (Option.some (WebMsg.fetched_bytes kind 0 List.empty))
+         else IO.pure (Option.some (WebMsg.fetched kind 0 "")))
     else do {
         let status <- Fetch.status req;
-        let body <- Fetch.read req 65536i64;
-        IO.pure (Option.some (WebMsg.fetched kind status body))
+        if String.starts_with "level:" kind then do {
+            let got <- Fetch.get_bytes (Shared.of req);
+            match got {
+                Option.none => IO.pure (Option.some (WebMsg.fetched_bytes kind 0 List.empty)),
+                Option.some bb => IO.pure (Option.some (WebMsg.fetched_bytes kind status (bytebuf_list bb)))
+            }
+        }
+        else do {
+            let body <- Fetch.read req 65536i64;
+            IO.pure (Option.some (WebMsg.fetched kind status body))
+        }
     }
 }
 

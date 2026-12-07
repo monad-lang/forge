@@ -1290,6 +1290,30 @@ gravity-frame path beside it.
    rendering), then 3, then 4, then 5-6. The single-plane campaign must
    stay green at every step — that is the regression gate.
 
+### Phase 13 (V9, done): content files, bigger planetoids, robots, replay
+
+**Landed in V9:** the ten campaign levels export as **Binary glTF**
+(`games/mo-venture/web/levels/<n>.glb` plus `index.json`), and the page
+fetches the roster and each picked `.glb` and plays it (a failed fetch keeps
+the built-in boot level). `src/content.mo` is the native twin: content-root
+resolution, `index.json` parsing, `load_campaign`/`load_level_bytes`, and
+tests that load every shipped file. The asset tool writes and byte-checks
+`.glb`. `forge-gltf` gained images/textures and textured materials.
+
+Gameplay: planetoids are 3–4× bigger with surface and bridge platforms;
+Lunar/Orbit gained moons, and the campaign gained Twin Moons and Ring Run
+(ten levels, keys 1–9/0). The camera trails Mo's facing on a planetoid
+(an anchored orbit basis, no world-reference snap). Enemies are robot models
+and are removed as a tree on slam/spin/stomp. A death replays the section:
+the level respawns from its file and the checkpoint run state (sparks kept,
+enemies/platforms/crates/switches/gates restored, timer running) comes back.
+
+Still open from the V9 plan: the model library that instantiates heroes and
+reusable objects from `models.glb` (the engine can already read textured
+meshes; the hero/robot part tables are still code), the one-collision-scene
+and spawn-index performance work, and migrating the remaining native
+playthrough tests from `src/levels.mo` to the shipped files.
+
 ### Phase 11: forge-animate — animation (P8) — **done**
 
 A new native mote, `motes/forge-animate` (deps: forge-core, forge-math,
@@ -1608,5 +1632,6 @@ when executed. Keep every transformer-stack path exercised by a test.
 - [x] Mo Venture v4: two players over a WebSocket — the wire, the broker relay, the game seam and the page; `monad script web-smoke coop` drives host and guest through a scripted broker
 - [x] Phase 12: forge-physics (rigid bodies, sequential-impulse solver over a generic `Constraint` class, joints, sleeping, render interpolation, deterministic step, character controller); V8 adds a per-body gravity provider and early-out
 - [x] Mo Venture v8: `forge-gravity` and `move_and_slide_up`; Mo walks planetoids and rides a cannon; Lunar and Orbit levels; patrol/chase enemies; dynamic physics props; generated tiled surface textures; eight-level glTF campaign
+- [x] Mo Venture v9: ten levels as Binary glTF (`.glb`) loaded by the page and by `src/content.mo`; bigger planetoids with surface/bridge platforms, Twin Moons and Ring Run; anchored follow camera with no snap; robot enemies removed as a tree; checkpoint replay; textured glTF materials
 - [x] Forge Studio M0/M1 (`motes/forge-studio-core`, `motes/forge-studio`): a generic glTF scene importer, a hierarchy/inspector/viewport web viewer with orbit/pan/zoom and picking, and a host-owned Loom-style plugin registry with a Scene info plugin. The native M0/M1 chrome (Canopy/SDL3: tree, inspector, plugins, status bar) is `motes/forge-studio-native`; editing/save, native texturing and shadows are later milestones (`motes/forge-studio/PLAN.md`); the native 3D viewport (forge-soft CPU executor, orbit/pan/zoom, click-pick) is now live in `motes/forge-studio-native`.
 - [x] Web input: `forge_app::input` (`Input` resource, `app_frame_input`) + keyboard/pointer/wheel listeners in `forge_app::web`; demo WASD movement; browser run setup (`monad script web-serve`, `web/`, README.md)
