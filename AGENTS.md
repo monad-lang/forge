@@ -343,6 +343,13 @@ the reference bodies. The limits that bite when writing one:
   for the link. A direct run needs
   `LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3)`; `native-smoke` sets
   it and `SDL_VIDEO_DRIVER=offscreen` for the gate.
+- If a native link dies inside `libjack.so.0` with an undefined `pw_*` symbol
+  (`pw_thread_loop_set_thread_utils`), the environment is mixing SDL3 with a
+  pipewire JACK shim from a different nixpkgs than its `libpipewire` -- an
+  environment mismatch, not a Forge bug. Link with
+  `NIX_LDFLAGS="$NIX_LDFLAGS --allow-shlib-undefined"` (set INSIDE
+  `devenv shell`, which rewrites the variable on entry); the devshell's own
+  closure resolves SDL3 to `libjack2` + pipewire 1.6.9 and does not need it.
 - The native shell carries `[affine] mode = "warn"` for the same reason
   `canopy_desktop` does (the window, canvas and element values are read many
   times per turn). The pure `model`/`view` modules must stay warning-free; do

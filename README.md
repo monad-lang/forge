@@ -321,6 +321,17 @@ LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) ./target/native/mo-venture-
 SDL_VIDEO_DRIVER=offscreen MO_VENTURE_FRAMES=120 ./target/native/mo-venture-native
 ```
 
+If the link fails inside `libjack.so.0` with an undefined `pw_*` symbol
+(`undefined reference to 'pw_thread_loop_set_thread_utils'`), the environment
+is resolving SDL3's JACK dependency to a pipewire JACK shim that does not
+match the `libpipewire` beside it -- a mixed Nix closure, not a code problem.
+Build with the linker allowed to leave shared-library symbols unresolved:
+
+```sh
+devenv shell -- sh -c 'NIX_LDFLAGS="$NIX_LDFLAGS --allow-shlib-undefined" \
+    monad build games/mo-venture-native --bin mo-venture-native -o target/native/mo-venture-native'
+```
+
 The native display (`motes/forge-studio-native`) is the same core in a
 Canopy/SDL3 window: the M0/M1 chrome (tree, inspector, plugins, status bar)
 plus the 3D viewport. `forge-soft` executes the same `FramePlan` the web
