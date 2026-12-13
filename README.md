@@ -156,7 +156,9 @@ sound design, the asset list and regeneration are in
 [`games/mo-venture/AUDIO.md`](games/mo-venture/AUDIO.md).
 
 The page is rendered by the game itself as an Oak view
-(`motes/forge-app/src/web.mo`); `web/index.html` is only the loader.
+(`motes/forge-app-web/src/web.mo`); `web/index.html` is only the loader.
+The native App is `motes/forge-app`; the web host is its own web-only mote,
+so a native binary can link the App without the browser stack.
 
 ### Levels as glTF files
 
@@ -194,6 +196,34 @@ code, and `monad script web-smoke` runs it. `src/content.mo` reads the same
 files from a native build (tests and the asset tool). The format is
 `motes/forge-gltf` (static meshes, materials, node hierarchy, embedded
 buffers, textured materials; no skins or animations).
+
+### Characters and objects as glTF files
+
+Heroes, robots and the reusable puzzle objects are one more Binary glTF
+file: `games/mo-venture/web/models/models.glb`. The asset tool writes it
+from `games/mo-venture-assets/src/models.mo`; each model is a scene root
+tagged with its runtime name (`hero_xiaozhu`, `hero_xiaomao`,
+`robot_scout`, `robot_brute`, `crate`, `switch`, `gate`, `spark`, `post`,
+`goal`, `hazard`, `sign`, `cannon`, `prop`) and one child node per part,
+with a unit cube/sphere/cylinder scaled by the part's local TRS. A part's
+material is a palette name (`wood`, `stone`, `dark`, `beacon`, …) that the
+game binds to the material it already loads, so a textured part keeps its
+texture; the file also carries the colours and image URIs, so it reads
+correctly on its own in Forge Studio or any glTF viewer.
+
+The page fetches `models.glb` beside the level roster and does not create
+the renderer until it has settled, so the first frame already has the model
+meshes; Play waits too, and every level spawn (Play, a level pick, a death
+replay) instantiates the model parts. A missing file falls back to simple
+placeholders, so the game still runs. `src/model.mo`
+parses the library; `check-models` fails when the shipped file differs
+from the generator.
+
+```sh
+devenv shell -- monad run games/mo-venture-assets -- export-models games/mo-venture/web/models
+devenv shell -- monad run games/mo-venture-assets -- check-models games/mo-venture/web/models
+./target/native/forge-studio games/mo-venture/web/levels/3.glb   # view a level
+```
 
 Falling off sends Mo back to the last checkpoint. The HUD shows the level,
 sparks, time and falls.
@@ -276,6 +306,21 @@ devenv shell -- monad script web-serve studio     # http://localhost:8080
 devenv shell -- monad script web-smoke studio
 ```
 
+The game also runs natively: `games/mo-venture-native` builds the same `App`,
+steps it with `app_frame_viewed`, renders the `FramePlan` with `forge_soft`,
+and presents it in an SDL3 window (`sdl3.upload` + `present`). It does not link
+Canopy's window shell yet: at this monad pin `canopy_raster` loads
+`canopy_text`, whose `Bytes` type collides with `parsec`'s in one program
+(PLAN.md G41). Run it with:
+
+```sh
+devenv shell -- monad build games/mo-venture-native --bin mo-venture-native \
+    -o target/native/mo-venture-native
+LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) ./target/native/mo-venture-native
+# headless frame budget:
+SDL_VIDEO_DRIVER=offscreen MO_VENTURE_FRAMES=120 ./target/native/mo-venture-native
+```
+
 The native display (`motes/forge-studio-native`) is the same core in a
 Canopy/SDL3 window: the M0/M1 chrome (tree, inspector, plugins, status bar)
 plus the 3D viewport. `forge-soft` executes the same `FramePlan` the web
@@ -352,11 +397,14 @@ per build -- the socket does not care which GL mode the canvas got.
 
 ## Writing a web game
 
-Copy the shape of `games/mo-venture`: a mote with `targets = ["web"]`, the
-game logic in native modules with tests, and a web bin `src/main.mo`. Its
-dependencies are `forge_app` plus the engine motes it names types from
-(`pub use` re-exports do not reach across motes yet, PLAN.md gap G12). For
-the smallest example, see `motes/forge-app/src/main.mo`:
+Copy the shape of `games/mo-venture` with its separate browser mote
+`games/mo-venture-web`: the game mote holds the logic in native modules with
+tests (and no web stack in its dependency closure), and the web mote is
+`targets = ["web"]` with `src/main.mo` holding the three export thunks. Its
+dependencies are `forge_app` (the native App), `forge_app_web` (the Oak host)
+plus the engine motes it names types from (`pub use` re-exports do not reach
+across motes yet, PLAN.md gap G12). For the smallest example, see
+`motes/forge-app-web/src/main.mo`:
 
 1. Build an `App` with `forge_app`: systems, assets, initial world.
 2. In systems, read input with `world_input world`, using `input_key_held`,
@@ -368,7 +416,7 @@ the smallest example, see `motes/forge-app/src/main.mo`:
    pitch distance fovy)`. To steer relative to the view, use
    `orbit_forward` / `orbit_right` of `world_orbit_opt world`.
 3. Export the three thunks the web loader calls, delegating to
-   `forge_app::web`:
+   `forge_app_web::web` (the web-only mote; `forge_app` itself is native):
 
    ```
    #[export "c"]

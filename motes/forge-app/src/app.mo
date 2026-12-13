@@ -19,7 +19,7 @@
 // changes what a frame is.
 //
 // `app_frame_dt` is the same frame under a real clock: it advances the
-// world's `Time` resource by `dt` and repeats the fixed stage as the
+// world's `GameTime` resource by `dt` and repeats the fixed stage as the
 // accumulator dictates. `app_frame` (no clock) is what `app_run`'s fixed
 // frame count uses.
 //
@@ -38,7 +38,7 @@ use forge_core::world_m {WorldM}
 use forge_schedule {
     Schedule, ScheduleState, empty_schedule, add_system, run_schedule_pure,
     system_new, update_s, fixed_update_s, run_frame, default_fixed_delta,
-    Time, world_time, time_elapsed, time_fixed_steps
+    GameTime, world_time, time_elapsed, time_fixed_steps
 }
 use forge_render {
     Renderer, headless_renderer, soft_renderer, renderer_recorded,
@@ -182,60 +182,60 @@ pub def app_add_system (a : App) (name : String) (stage : ScheduleState)
 /// A named `Copy` struct rather than a `Pair`, whose two halves could not
 /// both be read under the affine rule. (`Copy` is the identity form: a world
 /// and an immutable list.)
-pub struct Frame {
+pub struct AppFrame {
     world : World,
     commands : List RenderCommand
 }
 
-pub instance Copy Frame {
-    def copy (f : Frame) : Pair Frame Frame := Pair.pair f f
+pub instance Copy AppFrame {
+    def copy (f : AppFrame) : Pair AppFrame AppFrame := Pair.pair f f
 }
 
-pub def frame_world (f : Frame) : World := f.world
+pub def frame_world (f : AppFrame) : World := f.world
 
-pub def frame_commands (f : Frame) : List RenderCommand := f.commands
+pub def frame_commands (f : AppFrame) : List RenderCommand := f.commands
 
-def frame_of (a : App) (after_systems : World) : Frame :=
+def frame_of (a : App) (after_systems : World) : AppFrame :=
     let world : World := propagate_transforms after_systems in
-    { world := world, commands := extract world a.camera a.clear : Frame }
+    { world := world, commands := extract world a.camera a.clear : AppFrame }
 
 /// One frame, PURELY: propagate, run the schedule, propagate, extract. No
 /// clock: the fixed stage runs exactly once, like every other stage.
-pub def app_frame (a : App) (world : World) : Frame :=
+pub def app_frame (a : App) (world : World) : AppFrame :=
     frame_of a (run_schedule_pure (propagate_transforms world) a.schedule)
 
-/// One frame under a real clock: the world's `Time` advances by `dt` seconds
+/// One frame under a real clock: the world's `GameTime` advances by `dt` seconds
 /// and the fixed stage runs once per accumulated `app_fixed_delta`. Systems
 /// read the clock with `world_time`.
-pub def app_frame_dt (a : App) (world : World) (dt : F64) : Frame :=
+pub def app_frame_dt (a : App) (world : World) (dt : F64) : AppFrame :=
     frame_of a (run_frame (propagate_transforms world) a.schedule a.fixed_delta dt)
 
 /// One frame with this frame's input installed: `world_set_input`, then
 /// `app_frame_dt`. Systems read it with `world_input`. The host calls
 /// `input_end_frame` on its copy afterwards.
-pub def app_frame_input (a : App) (world : World) (input : Input) (dt : F64) : Frame :=
+pub def app_frame_input (a : App) (world : World) (input : Input) (dt : F64) : AppFrame :=
     app_frame_dt a (world_set_input world input) dt
 
 /// `app_frame_input`, but the camera is chosen from the world AFTER the
 /// systems ran (`view`), so a camera-driving system's move is drawn the same
 /// frame. The web host passes the published `CameraRig` at the canvas size.
 pub def app_frame_viewed (a : App) (world : World) (input : Input) (dt : F64)
-    (view : World -> Camera) : Frame :=
+    (view : World -> Camera) : AppFrame :=
     // One propagation, after the systems: the incoming world is the previous
     // frame's `after`, whose globals are already current (a level spawned
     // mid-frame is propagated here before it is drawn).
     let after : World :=
         propagate_transforms
             (run_frame (world_set_input world input) a.schedule a.fixed_delta dt) in
-    { world := after, commands := extract after (view after) a.clear : Frame }
+    { world := after, commands := extract after (view after) a.clear : AppFrame }
 
 /// Resolve a frame against the app's assets: what a drawing backend executes.
-pub def app_plan (a : App) (f : Frame) : FramePlan := frame_plan a.assets f.commands
+pub def app_plan (a : App) (f : AppFrame) : FramePlan := frame_plan a.assets f.commands
 
 /// Run one frame and hand it to the app's `Renderer`: `app_frame`, then
 /// submit + present.
 pub def app_step (a : App) (world : World) : IO World := do {
-    let f : Frame := app_frame a world;
+    let f : AppFrame := app_frame a world;
     renderer_submit a.renderer f.commands;
     renderer_present a.renderer;
     return f.world
@@ -360,7 +360,7 @@ def test_app_frame_is_pure_and_matches_app_step : IO Bool := do {
     // frame's commands, and both arrive at the same world.
     let r <- soft_renderer 10 10;
     let a : App := app_set_renderer (app_add_system app_new "spawn" update_s spawn_one) r;
-    let f : Frame := app_frame a empty_world;
+    let f : AppFrame := app_frame a empty_world;
     let w <- app_step a empty_world;
     let recorded <- renderer_recorded r;
     return (I64.beq (List.length recorded) (List.length (frame_commands f))
@@ -369,9 +369,9 @@ def test_app_frame_is_pure_and_matches_app_step : IO Bool := do {
 
 #[test]
 def test_app_frame_dt_advances_the_world_clock : Bool :=
-    let f1 : Frame := app_frame_dt app_new empty_world 0.25 in
-    let f2 : Frame := app_frame_dt app_new (frame_world f1) 0.25 in
-    let t : Time := world_time (frame_world f2) in
+    let f1 : AppFrame := app_frame_dt app_new empty_world 0.25 in
+    let f2 : AppFrame := app_frame_dt app_new (frame_world f1) 0.25 in
+    let t : GameTime := world_time (frame_world f2) in
     time_elapsed t > 0.4999 && time_elapsed t < 0.5001
 
 #[test]
@@ -380,7 +380,7 @@ def test_app_frame_dt_repeats_the_fixed_stage : Bool :=
     // the clock's holder.
     let a : App :=
         app_set_fixed_delta (app_add_system app_new "fixed" fixed_update_s spawn_one) 0.1 in
-    let f : Frame := app_frame_dt a empty_world 0.35 in
+    let f : AppFrame := app_frame_dt a empty_world 0.35 in
     I64.beq (world_entity_count (frame_world f)) 4
         && I64.beq (time_fixed_steps (world_time (frame_world f))) 3
 
@@ -388,12 +388,12 @@ def test_app_frame_dt_repeats_the_fixed_stage : Bool :=
 def test_app_frame_dt_below_a_step_runs_no_fixed_system : Bool :=
     let a : App :=
         app_set_fixed_delta (app_add_system app_new "fixed" fixed_update_s spawn_one) 0.1 in
-    let f : Frame := app_frame_dt a empty_world 0.01 in
+    let f : AppFrame := app_frame_dt a empty_world 0.01 in
     I64.beq (world_entity_count (frame_world f)) 1
 
 #[test]
 def test_app_plan_of_an_empty_app_draws_nothing : Bool :=
-    let f : Frame := app_frame app_new empty_world in
+    let f : AppFrame := app_frame app_new empty_world in
     I64.beq (plan_draw_count (app_plan app_new f)) 0 && I64.beq (count_draws (frame_commands f)) 0
 
 #[test]
@@ -424,8 +424,8 @@ def spawn_on_w : WorldM Id Unit := WorldM.modify spawn_on_w_pure
 def test_a_system_reads_the_frames_input : Bool :=
     let a : App := app_add_system app_new "w" update_s spawn_on_w in
     let held : Input := input_apply input_empty (input_key_down "KeyW") in
-    let on : Frame := app_frame_input a empty_world held 0.016 in
-    let off : Frame := app_frame_input a empty_world input_empty 0.016 in
+    let on : AppFrame := app_frame_input a empty_world held 0.016 in
+    let off : AppFrame := app_frame_input a empty_world input_empty 0.016 in
     // the input resource is itself a singleton entity, the clock another
     world_entity_count (frame_world on) == world_entity_count (frame_world off) + 1
 
@@ -437,7 +437,7 @@ def f64_of_world (w : World) : F64 := if world_entity_count w > 0 then 9.0 else 
 #[test]
 def test_app_frame_viewed_picks_the_camera_after_systems : Bool :=
     let a : App := app_add_system app_new "spawn" update_s spawn_one in
-    let f : Frame := app_frame_viewed a empty_world input_empty 0.016 far_camera in
+    let f : AppFrame := app_frame_viewed a empty_world input_empty 0.016 far_camera in
     match List.get 1 (frame_commands f) {
         Option.some c =>
             match c {

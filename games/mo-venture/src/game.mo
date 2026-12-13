@@ -34,7 +34,7 @@ use forge_math {
 use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
 use forge_schedule {update_s, fixed_update_s, world_time, time_elapsed}
 use forge_render {
-    color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
+    Assets, color, Light, light_sun, light_with_shadows, light_at, light_toward, world_light, world_set_light,
     light_with_env, light_with_up, env_new, env_with_sky, light_fit_bounds
 }
 use forge_collide {Scene, collision_scene}
@@ -68,7 +68,8 @@ use lib::level {
 use lib::levels {all_levels}
 use lib::hero {hero_xiaozhu, hero_next, hero_name}
 use lib::look {
-    Looks, Loaded, load, level_world, spawn_level_as, clear_level, Spin, spin_name, sun_name
+    Looks, Loaded, load, load_with_models, loaded_looks, loaded_assets,
+    level_world, spawn_level_as, clear_level, Spin, spin_name, sun_name
 }
 use lib::mo {
     world_set_intent, world_intent, find_mo, find_companion, mo_position, mo_up, entity_mo, mo_move,
@@ -124,12 +125,32 @@ pub def world_campaign_opt (world : World) : Option Campaign :=
         Option.none => Option.none
     }
 
-def world_set_campaign (world : World) (c : Campaign) : World :=
+pub def world_set_campaign (world : World) (c : Campaign) : World :=
     match List.first (query_entities world [campaign_name] []) {
         Option.some e => insert_component world e campaign_name (Any.any c),
         Option.none =>
             let s : Spawned := spawn world [Pair.pair campaign_name (Any.any c)] in
             s.world
+    }
+
+/// Adopt the model library in `bytes`: the campaign's `Looks` is rebuilt with
+/// the model meshes in its `Assets`, so the next level spawn (Play, a level
+/// pick, a death replay) dresses heroes and objects from the file. The merged
+/// `Assets` is answered for the caller to install in the App.
+pub def campaign_put_models (world : World) (bytes : List U8) : Pair World (Option Assets) :=
+    match world_campaign_opt world {
+        Option.none => Pair.pair world Option.none,
+        Option.some c0 =>
+            let c0b : Campaign := c0 in
+            let levels : List Level := c0b.levels in
+            let index : I64 := c0b.index in
+            let hero : I64 := c0b.hero in
+            let catalog : List CatalogEntry := c0b.catalog in
+            let base : Loaded := load_with_models bytes in
+            let c : Campaign :=
+                { levels := levels, index := index, looks := loaded_looks base, hero := hero,
+                  catalog := catalog : Campaign } in
+            Pair.pair (world_set_campaign world c) (Option.some (loaded_assets base))
     }
 
 pub def campaign_index (c : Campaign) : I64 := c.index
@@ -204,7 +225,7 @@ pub def world_level_index (world : World) : I64 :=
     }
 
 /// Level `i` from the start: the old level's entities and run state go,
-/// the new level is spawned, the autopilot restarts its route. Time, input,
+/// the new level is spawned, the autopilot restarts its route. GameTime, input,
 /// the light and the HUD stay; the camera is reset for a planetoid level (its
 /// local up/target cannot be inherited from a flat level).
 def goto (world : World) (c : Campaign) (i : I64) : World :=
@@ -765,9 +786,10 @@ pub def physics_system_game : WorldM Id Unit := WorldM.modify physics_step_game
 
 // ── The app ─────────────────────────────────────────────────────────
 
-/// Mo Venture over `levels`, starting on the first.
-pub def mo_venture_levels (levels : List Level) : App :=
-    let l : Loaded := load in
+/// Mo Venture over `levels`, starting on the first, with the model library
+/// in `models` (`web/models/models.glb`; empty builds the placeholders).
+pub def mo_venture_levels_from (models : List U8) (levels : List Level) : App :=
+    let l : Loaded := load_with_models models in
     let sh : Shared (List Level) := Shared.of levels in
     let first : Level := match List.first (Shared.get sh) {
         Option.some lv => lv,
@@ -799,11 +821,20 @@ pub def mo_venture_levels (levels : List Level) : App :=
         (app_set_clear_color (app_set_initial_world (app_set_assets a9 l.assets) world) (color 0.5 0.74 0.95 1.0))
         (sun_for first)
 
+/// Mo Venture over `levels`, starting on the first (boot placeholder models;
+/// the page installs the shipped library with `campaign_put_models`).
+pub def mo_venture_levels (levels : List Level) : App :=
+    mo_venture_levels_from List.empty levels
+
 /// Mo Venture on one level `lv`.
 pub def mo_venture_on (lv : Level) : App := mo_venture_levels [lv]
 
 /// The game: every level, from the Skyway.
 pub def mo_venture : App := mo_venture_levels all_levels
+
+/// Every level with the model library in `models`.
+pub def mo_venture_with_models (models : List U8) : App :=
+    mo_venture_levels_from models all_levels
 
 /// `mo_venture_levels` with the autopilot switched on from the first frame.
 pub def mo_venture_levels_autopilot (levels : List Level) : App :=

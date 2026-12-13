@@ -6,14 +6,10 @@ edition = "2026"
 # Mo Venture: forge's example game, a 3D platformer. It depends on
 # `forge_app` ONLY (the engine vocabulary is re-exported there).
 #
-# Like forge-app, the web bin (`src/main.mo`) reaches browser externs, so
-# the mote is web-only and `monad test` drops the bin; the game logic lives
-# in native modules (`lib.mo` and below) that the test sweep runs.
-targets = ["web"]
-
-[[bin]]
-name = "mo-venture-web"
-path = "src/main.mo"
+# This mote is native: the game logic lives in native modules (`lib.mo` and
+# below) with tests, and the browser bin is `games/mo-venture-web`, a separate
+# web-only mote. The split keeps this one's dependency closure free of the
+# `web_wasm`/`oak` stack (PLAN.md G41), so the native host can link it.
 
 [dependencies.forge_app]
 workspace = true

@@ -4,7 +4,7 @@
 use lib::{
     Easing, ease, Property, prop_translation, prop_rotation, prop_scale, v4_nlerp_short, v4_of_quat,
     Key, key_f64, key_vec3, key_quat, Track, track, track_f64_at, track_vec3_at, track_quat_at,
-    track_duration, Channel, channel, Marker, marker, Clip, clip, clip_timed, LoopMode, loop_once,
+    track_duration, Channel, anim_channel, Marker, marker, AnimClip, anim_clip, clip_timed, LoopMode, loop_once,
     loop_repeat, loop_ping_pong, loop_time, Animator, animator, animator_crossfade, animator_advance,
     animator_weights, animator_local_time, set_animator, animate_by, world_anim_events, AnimEvent,
     anim_event_name, crossed, Tween, TweenEnd, tween_scale, tween_translation, tween_then, end_despawn,
@@ -66,15 +66,15 @@ def test_marker_crossings : Bool :=
 // ── Animators in a world ────────────────────────────────────────────
 
 /// Bob: y from 0 up to 1 at t = 1 and back to 0 at t = 2.
-def bob : Clip :=
-    clip [channel "" (track Property.prop_translation [key_vec3 0.0 v3_zero Easing.linear,
+def bob : AnimClip :=
+    anim_clip [anim_channel "" (track Property.prop_translation [key_vec3 0.0 v3_zero Easing.linear,
                                                      key_vec3 1.0 (vec3 0.0 1.0 0.0) Easing.linear,
                                                      key_vec3 2.0 v3_zero Easing.linear])]
          [marker 1.0 "top"]
 
 /// Slide: x from 0 to 4 over 2 s (y stays 0).
-def slide : Clip :=
-    clip [channel "" (track Property.prop_translation [key_vec3 0.0 v3_zero Easing.linear,
+def slide : AnimClip :=
+    anim_clip [anim_channel "" (track Property.prop_translation [key_vec3 0.0 v3_zero Easing.linear,
                                                      key_vec3 2.0 (vec3 4.0 0.0 0.0) Easing.linear])]
          []
 
@@ -155,7 +155,7 @@ def test_a_channel_drives_a_named_child : Bool :=
     let root : Spawned := spawn_transform empty_world transform_identity in
     let kid : Spawned := spawn_transform_child root.world transform_identity root.entity in
     let w0 : World := set_name kid.world kid.entity "arm" in
-    let c : Clip := clip [channel "arm" (track Property.prop_scale [key_vec3 0.0 v3_one Easing.linear,
+    let c : AnimClip := anim_clip [anim_channel "arm" (track Property.prop_scale [key_vec3 0.0 v3_one Easing.linear,
                                                                key_vec3 1.0 (vec3 3.0 3.0 3.0) Easing.linear])] [] in
     let w : World := animate_by 0.5 (set_animator w0 root.entity (animator c LoopMode.loop_once)) in
     match entity_transform w kid.entity {

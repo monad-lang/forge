@@ -99,25 +99,25 @@ use forge_webgl {
     WebGlRenderer, webgl_attach, webgl_submit, webgl_resize, webgl_client_size, Size2,
     size_width, size_height, webgl_set_shadow_cap
 }
-use lib::app {
-    App, CameraRig, Frame, frame_world, app_initial_world, app_assets, app_frame_viewed, app_plan,
-    app_new, camera_rig, rig_camera
+use forge_app::app {
+    App, CameraRig, AppFrame, frame_world, app_initial_world, app_assets, app_set_assets,
+    app_frame_viewed, app_plan, app_new, camera_rig, rig_camera
 }
-use lib::orbit {world_camera_rig}
-use lib::hud {Hud, world_hud, hud_lookup}
-use lib::stick {stick_radius, knob_of, StickOut, stick_value, stick_out_x, stick_out_y, stick_out_engaged}
-use lib::pace {Pace, pace, pace_step, pace_dt, pace_acc}
-use lib::pick {world_pick}
-use lib::coop {
+use forge_app::orbit {world_camera_rig}
+use forge_app::hud {Hud, world_hud, hud_lookup}
+use forge_app::stick {stick_radius, knob_of, StickOut, stick_value, stick_out_x, stick_out_y, stick_out_engaged}
+use forge_app::pace {Pace, pace, pace_step, pace_dt, pace_acc}
+use forge_app::pick {world_pick}
+use forge_app::coop {
     CoopRole, Coop, coop_new, coop_role, coop_url, coop_notice, coop_state, coop_guest_intent,
     is_solo, is_host, is_guest, display_code, peer_gone, tick, state_due, intent_due, sent,
     received, with_code, with_url, with_notice, failed, hello, create_msg, join_msg,
     bad_code_notice, end_session, coop_protocol_name, socket_url, state_line,
     CoopHooks, coop_hooks_none, coop_state_text_of, coop_apply_state_text,
     coop_set_guest_intent, coop_clear_guest, coop_intent_of_input, coop_level_names, coop_select_level, coop_export_level, coop_put_level, coop_level_index,
-    coop_put_level_glb, coop_put_index, coop_level_file
+    coop_put_level_glb, coop_put_models, coop_put_index, coop_level_file
 }
-use lib::input {
+use forge_app::input {
     Input, InputEvent, input_empty, input_apply, input_end_frame,
     input_key_down, input_key_up, input_pointer_move, input_pointer_down, input_pointer_up,
     input_pointer_leave, input_wheel, input_focus_lost, input_wheel_pixels, input_stick, input_look
@@ -141,7 +141,7 @@ pub struct WebModel {
     world : World,
     input : Input,
     last_ms : F64,
-    /// Time accumulated since the last simulation step (`lib::pace`).
+    /// GameTime accumulated since the last simulation step (`lib::pace`).
     acc : F64,
     renderer : Option WebGlRenderer,
     status : String,
@@ -150,6 +150,20 @@ pub struct WebModel {
     vh : F64,
     touch : Bool,
     setting_up : Bool,
+    /// Did the first renderer setup already queue the page's content fetches?
+    /// A setup re-run after the model library arrives must not fetch again.
+    page_fetched : Bool,
+    /// The model library arrived while `setup` was still in flight: when the
+    /// renderer answers, drop it and set up again with the new assets (rather
+    /// than racing two setups).
+    reupload : Bool,
+    /// Has the model library fetch settled (arrived or failed)? Play waits for
+    /// it so a level never starts with placeholder heroes; a page with no
+    /// levels (the demo) starts settled.
+    models_settled : Bool,
+    /// Play was pressed before the models settled: start as soon as they do
+    /// (or as soon as the fetch fails).
+    play_waiting : Bool,
     knob_x : F64,
     knob_y : F64,
     held : List String,
@@ -264,7 +278,10 @@ pub instance Copy WebModel {
 def model_new_with (a : App) (rig : CameraRig) (css : String) (hooks : CoopHooks) : WebModel :=
     { app := a, rig := rig, world := app_initial_world a, input := input_empty,
       last_ms := 0.0 - 1.0, acc := 0.0, renderer := Option.none, status := "", picked := 0 - 1,
-      vw := 1.0, vh := 1.0, touch := false, setting_up := false, knob_x := 0.0, knob_y := 0.0,
+      vw := 1.0, vh := 1.0, touch := false, setting_up := false, page_fetched := false,
+      reupload := false,
+      models_settled := List.length (coop_level_names hooks (app_initial_world a)) == 0,
+      play_waiting := false, knob_x := 0.0, knob_y := 0.0,
       held := List.empty, stick_id := 0 - 1, css := css, coop := coop_new,
       hooks := hooks, ticket_req := Option.none, socket := Option.none,
       wants_host := false, stick_ox := 0.0, stick_oy := 0.0, stick_on := false, run_on := false,
@@ -880,9 +897,20 @@ def on_frame (m : WebModel) (t : F64) : Pair WebModel (OakCommand WebFx WebMsg) 
             if m.setting_up
             then Pair.pair ({ m with last_ms := t }) (Command.batch net)
             else
-                Pair.pair { m with setting_up := true, last_ms := t }
-                    (Command.batch (List.append net
-                        (List.cons (Command.after_render (WebFx.setup m.app)) (game_page_cmds m)))),
+                // Queue the page's content fetches once, then wait for the
+                // model library before the first setup: the renderer is
+                // created with the model meshes already in the App's assets
+                // (no second setup, no placeholder first frame). A page with
+                // no levels starts settled and sets up immediately.
+                let first : Bool := Bool.not m.page_fetched in
+                let fetches : List (OakCommand WebFx WebMsg) :=
+                    if first then game_page_cmds m else List.empty in
+                if Bool.not m.models_settled
+                then Pair.pair { m with last_ms := t, page_fetched := true }
+                        (Command.batch (List.append net fetches))
+                else Pair.pair { m with setting_up := true, last_ms := t, page_fetched := true }
+                        (Command.batch (List.append net
+                            (List.cons (Command.after_render (WebFx.setup m.app)) fetches))),
         Option.some r =>
             let p : Pace := pace m.acc (dt_between m.last_ms t) (m.last_ms < 0.0) in
             // The start screen and the menu pause the game: no step, no draw
@@ -987,6 +1015,9 @@ def game_page_cmds (m : WebModel) : List (OakCommand WebFx WebMsg) :=
     if n == 0 then List.empty
     else [ Command.after_render (WebFx.fetch_begin "me" path_me 0 ""),
            Command.after_render (WebFx.fetch_begin "index" "/levels/index.json" 0 ""),
+           // The character/object models; a missing file keeps the
+           // placeholders the boot level was built with.
+           Command.after_render (WebFx.fetch_begin "models" "/models/models.glb" 0 ""),
            level_fetch_cmd m 0,
            Command.after_render (WebFx.atp_finish (online_config "" "")),
            Command.after_render WebFx.load_prefs ]
@@ -1076,8 +1107,13 @@ def tap_and_play (m : WebModel) (code : String) : WebModel :=
     { m1 with screen := screen_play }
 
 def ready_model (m : WebModel) (r : WebGlRenderer) (touch : Bool) (auto_ok : Bool) : WebModel :=
-    let m1 : WebModel := with_renderer m r touch in
-    { m1 with auto_ok := auto_ok }
+    if m.reupload
+    then // The model library arrived mid-setup: this renderer has the old
+         // assets, so set up once more from the app's new ones.
+         { m with renderer := Option.none, setting_up := false, reupload := false, auto_ok := auto_ok }
+    else
+        let m1 : WebModel := with_renderer m r touch in
+        { m1 with auto_ok := auto_ok }
 
 /// The menu's "Next level": the campaign's next one, from its start.
 def next_level (m : WebModel) : WebModel :=
@@ -1091,9 +1127,21 @@ def open_menu (m : WebModel) : WebModel :=
     let m1 : WebModel := release_all m m.held in
     { m1 with screen := screen_menu, export_href := "" }
 
-/// Play: the chosen level, from its start.
+/// Start the picked level from its start.
+def apply_play (m : WebModel) : WebModel :=
+    { m with world := coop_select_level m.hooks m.world m.level_pick,
+      screen := screen_play, typing := false, play_waiting := false }
+
+/// Play: the chosen level, from its start. Before the model library settles
+/// the page waits (so the level never spawns with placeholder heroes) and
+/// starts when `shipped_models` marks it settled.
 def start_playing (m : WebModel) : WebModel :=
-    { m with world := coop_select_level m.hooks m.world m.level_pick, screen := screen_play, typing := false }
+    if m.models_settled then apply_play m
+    else { m with play_waiting := true, typing := false }
+
+def models_settled_now (m : WebModel) : WebModel :=
+    let m1 : WebModel := { m with models_settled := true } in
+    if m1.play_waiting then apply_play m1 else m1
 
 /// Join from the start screen: the host's world will arrive; play shows it.
 def join_from_start (m : WebModel) : Pair WebModel (OakCommand WebFx WebMsg) :=
@@ -1194,8 +1242,27 @@ def on_fetched (m : WebModel) (kind : String) (status : I64) (body : String) : P
     else settled m
 
 /// A finished request whose body is bytes (a shipped `.glb`).
+/// A model library arrived: the game rebuilds its asset tables around the
+/// model meshes. The renderer is dropped and set up again so the new meshes
+/// and materials are uploaded; Play (and every later spawn) then uses them.
+def shipped_models (m : WebModel) (status : I64) (bytes : List U8) : WebModel :=
+    if Bool.not (status == 200) then models_settled_now m
+    else
+        match coop_put_models m.hooks m.world bytes {
+            Pair.pair w assets0 =>
+                match assets0 {
+                    Option.none => models_settled_now { m with world := w },
+                    Option.some assets =>
+                        if m.setting_up
+                        then models_settled_now { m with world := w, app := app_set_assets m.app assets, reupload := true }
+                        else models_settled_now { m with world := w, app := app_set_assets m.app assets,
+                                                   renderer := Option.none, setting_up := false }
+                }
+        }
+
 def on_fetched_bytes (m : WebModel) (kind : String) (status : I64) (bytes : List U8) : Pair WebModel (OakCommand WebFx WebMsg) :=
     if String.starts_with "level:" kind then settled (shipped_level_bytes m kind status bytes)
+    else if kind == "models" then settled (shipped_models m status bytes)
     else settled m
 
 def signed_in_atp (m : WebModel) (body : String) : WebModel :=
@@ -1420,7 +1487,7 @@ def finish_card (h : Hud) : Oak.Node WebMsg :=
           Html.div [Html.id_ "finish-stars", Html.class_ ["forge-stars"]]
               [star_glyph (star_on 1 stars), star_glyph (star_on 2 stars), star_glyph (star_on 3 stars)],
           finish_stat "finish-sparks" "Sparks" (hud_text h "sparks"),
-          finish_stat "finish-time" "Time" (hud_text h "time"),
+          finish_stat "finish-time" "GameTime" (hud_text h "time"),
           finish_stat "finish-falls" "Falls" (hud_text h "falls"),
           Html.div [Html.class_ ["forge-finish-buttons"]]
               (List.cons
@@ -1820,7 +1887,7 @@ def step_effect (r : WebGlRenderer) (a : App) (rig : CameraRig) (world : World) 
     (dt : F64) : IO (Option WebMsg) := do {
     let _ <- webgl_resize r;
     let size <- webgl_client_size r;
-    let f : Frame := app_frame_viewed a world input dt (fn (w : World) => view_of rig w (size_width size) (size_height size));
+    let f : AppFrame := app_frame_viewed a world input dt (fn (w : World) => view_of rig w (size_width size) (size_height size));
     let plan : FramePlan := app_plan a f;
     let _ <- webgl_submit r plan;
     return (Option.some (WebMsg.stepped (frame_world f) (size_width size) (size_height size)))
@@ -1972,16 +2039,21 @@ def bytebuf_list (bb : ByteBuf) : List U8 :=
 
 /// One poll: pending answers nothing (the next frame polls again). A
 /// `level:<i>` request is read as bytes (a `.glb`); everything else is text.
+/// Is `kind` fetched as raw bytes rather than text? The level files and the
+/// model library are `.glb`.
+def bytes_fetch (kind : String) : Bool :=
+    String.starts_with "level:" kind || kind == "models"
+
 def fetch_poll_effect (kind : String) (req : RequestId) : IO (Option WebMsg) := do {
     let state <- Fetch.poll req;
     if state == 0i64 then IO.pure Option.none
     else if Bool.not (state == 1i64) then
-        (if String.starts_with "level:" kind
+        (if bytes_fetch kind
          then IO.pure (Option.some (WebMsg.fetched_bytes kind 0 List.empty))
          else IO.pure (Option.some (WebMsg.fetched kind 0 "")))
     else do {
         let status <- Fetch.status req;
-        if String.starts_with "level:" kind then do {
+        if bytes_fetch kind then do {
             let got <- Fetch.get_bytes (Shared.of req);
             match got {
                 Option.none => IO.pure (Option.some (WebMsg.fetched_bytes kind 0 List.empty)),

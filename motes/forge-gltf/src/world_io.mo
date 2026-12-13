@@ -12,7 +12,7 @@ use std::map {HashMap, Map}
 use forge_core::ecs {World, Entity, entity_id}
 use forge_core::query {query_entities}
 use forge_math {Vec3, Quat}
-use forge_scene {NodeTransform, transform_identity, transform_name, entity_transform, entity_parent}
+use forge_scene {NodeTransform, transform_identity, transform_name, entity_transform, entity_parent, entity_name}
 use init::copy {Copy}
 use init::shared {Shared}
 use init::clone {Clone}
@@ -118,7 +118,14 @@ def write_entity (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (e 
                 Pair.pair acc20 mesh_ix =>
                     let acc2 : Acc := acc20 in
                     let t : NodeTransform := (match entity_transform world e { Option.some t0 => t0, Option.none => transform_default }) in
-                    let node : Jv := gltf_node (String.concat "entity " (U64.to_string (entity_id e))) mesh_ix
+                    // A named entity keeps its name (models carry stable tags);
+                    // an unnamed one gets its entity id, which levels use.
+                    let node_name : String :=
+                        match entity_name world e {
+                            Option.some n => n,
+                            Option.none => String.concat "entity " (U64.to_string (entity_id e))
+                        } in
+                    let node : Jv := gltf_node node_name mesh_ix
                                        t.translation t.rotation t.scale child_ix Jv.jnull in
                     let a : Added := gltf_add_node acc2.g node in
                     Pair.pair { acc2 with g := a.g } a.index

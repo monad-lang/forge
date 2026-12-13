@@ -4,6 +4,9 @@
 //                                   plus <dir>/index.json (what the page loads)
 //   check <dir>                     the files in <dir> are exactly what the
 //                                   code levels export (exit 1 if not)
+//   export-models <dir>             every character/object model as
+//                                   <dir>/models.glb
+//   check-models <dir>              fail if the shipped models.glb differs
 //   export-hero <piggy|kitty> <f>   one hero, part by part, as a glTF scene
 //   import <file.gltf|.glb>         read a level and print what it holds
 //
@@ -12,7 +15,7 @@
 // and the code (which the native playthrough tests use) cannot drift apart.
 // The shipped form is Binary glTF, which is what the game loads.
 
-use std::io {IO.read_file, IO.write_file, IO.write_file_bytes, IO.read_file_bytes, IO.println, IO.write_stderr}
+use std::io {IO.read_file, IO.read_file_buf, IO.write_file, IO.write_file_bytes, IO.read_file_bytes, IO.println, IO.write_stderr}
 use clap::spec {
     Cli.CommandSpec, Cli.command, Cli.with_args, Cli.with_subcommands, Cli.positional,
     Cli.Parsed, Cli.positional_value, Cli.command_name
@@ -30,6 +33,7 @@ use mo_venture::levels {all_levels}
 use mo_venture::level_gltf {level_to_glb, level_of_glb_buf, level_of_gltf}
 use mo_venture::look {Loaded, load, loaded_assets, loaded_looks, spawn_mo_as}
 use mo_venture::hero {hero_xiaozhu, hero_xiaomao}
+use lib::models {models_glb, model_tags, all_models}
 use std::buf {Buf}
 use init::shared {Shared}
 
@@ -151,6 +155,23 @@ def check_levels (dir : String) : IO I64 := do {
     IO.pure (if total == 0 then 0 else 1)
 }
 
+def export_models (dir : String) : IO I64 := do {
+    let path : String := join_path dir "models.glb";
+    let ok <- write_bytes path models_glb;
+    let _ <- if ok then IO.println (String.concat "models: "
+                 (String.concat (I64.to_string (List.length (model_tags all_models List.empty))) " written")) else IO.pure unit;
+    IO.pure (if ok then 0 else 1)
+}
+
+def check_models (dir : String) : IO I64 := do {
+    let path : String := join_path dir "models.glb";
+    let want : List U8 := models_glb;
+    let got <- read_bytes path;
+    let fine : Bool := (match got { Option.some b => bytes_eq b want, Option.none => false });
+    let _ <- if fine then IO.println "models: up to date" else say_err "models.glb is out of date or missing";
+    IO.pure (if fine then 0 else 1)
+}
+
 def export_hero (which : String) (path : String) : IO I64 := do {
     let l : Loaded := load;
     let h : I64 := if which == "kitty" then hero_xiaomao else hero_xiaozhu;
@@ -208,6 +229,8 @@ def import_level (path : String) : IO I64 :=
 pub type AssetsCmd {
     cmd_export_levels (dir : String),
     cmd_check (dir : String),
+    cmd_export_models (dir : String),
+    cmd_check_models (dir : String),
     cmd_export_hero (who : String) (file : String),
     cmd_import (file : String)
 }
@@ -218,6 +241,10 @@ def assets_spec : Cli.CommandSpec :=
             (Cli.command "export-levels" "Write every campaign level (.glb) plus index.json"),
         Cli.with_args [Cli.positional "dir" "the levels directory"]
             (Cli.command "check" "Fail if the shipped level files differ from the code"),
+        Cli.with_args [Cli.positional "dir" "the models directory"]
+            (Cli.command "export-models" "Write every character/object model as models.glb"),
+        Cli.with_args [Cli.positional "dir" "the models directory"]
+            (Cli.command "check-models" "Fail if the shipped models.glb differs from the code"),
         Cli.with_args [Cli.positional "who" "piggy or kitty", Cli.positional "file" "the .gltf to write"]
             (Cli.command "export-hero" "Export one hero, part by part, as a glTF scene"),
         Cli.with_args [Cli.positional "file" "a .gltf or .glb level to read"]
@@ -235,6 +262,16 @@ def assets_decode (p : Cli.Parsed) : Result String AssetsCmd :=
     then match Cli.positional_value 0i64 p {
         Option.some d => Result.ok (AssetsCmd.cmd_check d),
         Option.none => Result.err "missing levels directory"
+    }
+    else if String.beq name "export-models"
+    then match Cli.positional_value 0i64 p {
+        Option.some d => Result.ok (AssetsCmd.cmd_export_models d),
+        Option.none => Result.err "missing models directory"
+    }
+    else if String.beq name "check-models"
+    then match Cli.positional_value 0i64 p {
+        Option.some d => Result.ok (AssetsCmd.cmd_check_models d),
+        Option.none => Result.err "missing models directory"
     }
     else if String.beq name "export-hero"
     then match Cli.positional_value 0i64 p {
@@ -255,6 +292,8 @@ def assets_run (cmd : AssetsCmd) : IO I64 :=
     match cmd {
         AssetsCmd.cmd_export_levels dir => export_levels dir,
         AssetsCmd.cmd_check dir => check_levels dir,
+        AssetsCmd.cmd_export_models dir => export_models dir,
+        AssetsCmd.cmd_check_models dir => check_models dir,
         AssetsCmd.cmd_export_hero who file => export_hero who file,
         AssetsCmd.cmd_import file => import_level file
     }

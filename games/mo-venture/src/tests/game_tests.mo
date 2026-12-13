@@ -10,7 +10,8 @@ use lib::{
     mo_air_used, mo_with_air_used,
     mo_step, MoStep, step_state, step_pos, find_mo, mo_position,
     GameState, game_new, world_game_opt, game_sparks, game_total, game_falls, game_won, game_checkpoint,
-    fmt1, fmt2, trunc_i64, stars_for, mo_venture_on, mo_venture_autopilot, mo_venture_levels, world_hero, hero_xiaozhu,
+    fmt1, fmt2, trunc_i64, stars_for, mo_venture_on, mo_venture_autopilot, mo_venture_levels,
+    mo_venture_levels_from, load_models, world_hero, hero_xiaozhu,
     hero_xiaomao, hero_name, hero_next, ability_none, ability_slam, ability_spin,
     intent_ext, mo_hero, mo_ability, mo_with_ability, mo_rest_for, mo_airborne_for,
     find_companion, level_world, level_puzzles, box_name, gate_name, switch_at, gate_box, box_spec, crate_half,
@@ -26,7 +27,7 @@ use forge_collide {
     Scene, scene_of, entry_new, collider, collider_with_layers, shape_box, pose_at, layer_all
 }
 use forge_app {
-    App, Frame, app_frame_dt, frame_world, app_initial_world, hud_get, world_set_input, input_apply, input_empty,
+    App, AppFrame, app_frame_dt, frame_world, app_initial_world, hud_get, world_set_input, input_apply, input_empty,
     input_key_down
 }
 use forge_scene {children_of}
@@ -499,68 +500,86 @@ def mo_z (w : World) : F64 :=
         Option.none => 0.0 - 99.0
     }
 
-/// Both heroes exist from the start: the player is Xiaozhu (12 parts), the
-/// companion Xiaomao (15), and the HUD names the controlled one.
+/// Both heroes exist from the start: the player is Xiaozhu (12 model
+/// parts), the companion Xiaomao (15), and the HUD names the controlled one.
 #[test]
-def test_both_heroes_spawn : Bool :=
-    let a : App := mo_venture_on tiny_level in
-    let w : World := app_initial_world a in
-    match find_mo w {
-        Option.some p0 =>
-            let p : Entity := p0 in
-            match find_companion w {
-                Option.some c0 =>
-                    let c : Entity := c0 in
-                    List.length (children_of w p) == 12 && List.length (children_of w c) == 15
-                    && mo_hero (entity_mo w p) == hero_xiaozhu
-                    && mo_hero (entity_mo w c) == hero_xiaomao,
+def test_both_heroes_spawn : IO Bool := do {
+    let got <- load_models;
+    match got {
+        Option.none => IO.pure false,
+        Option.some b0 =>
+            let a : App := mo_venture_levels_from b0 [tiny_level] in
+            let w : World := app_initial_world a in
+            IO.pure (match find_mo w {
+                Option.some p0 =>
+                    let p : Entity := p0 in
+                    match find_companion w {
+                        Option.some c0 =>
+                            let c : Entity := c0 in
+                            List.length (children_of w p) == 12 && List.length (children_of w c) == 15
+                            && mo_hero (entity_mo w p) == hero_xiaozhu
+                            && mo_hero (entity_mo w c) == hero_xiaomao,
+                        Option.none => false
+                    },
                 Option.none => false
-            },
-        Option.none => false
+            })
     }
+}
 
 /// C swaps control: the former companion is the player now, each keeps its
 /// own look (no reskin), and the HUD follows.
 #[test]
-def test_c_swaps_control_without_reskin : Bool :=
-    let a : App := mo_venture_on tiny_level in
-    let w0 : World := app_initial_world a in
-    match find_mo w0 {
-        Option.some p0 =>
-            match find_companion w0 {
-                Option.some c0 =>
-                    let w1 : World := press_key a w0 "KeyC" in
-                    match find_mo w1 {
-                        Option.some q0 =>
-                            let q : Entity := q0 in
-                            match find_companion w1 {
-                                Option.some r0 =>
-                                    let r : Entity := r0 in
-                                    entity_id q == entity_id c0 && entity_id r == entity_id p0
-                                    && List.length (children_of w1 q) == 15
-                                    && List.length (children_of w1 r) == 12
-                                    && world_hero w1 == hero_xiaomao
-                                    && is_text (hud_get w1 "hero") "Xiaomao Mo",
+def test_c_swaps_control_without_reskin : IO Bool := do {
+    let got <- load_models;
+    match got {
+        Option.none => IO.pure false,
+        Option.some b0 =>
+            let a : App := mo_venture_levels_from b0 [tiny_level] in
+            let w0 : World := app_initial_world a in
+            IO.pure (match find_mo w0 {
+                Option.some p0 =>
+                    match find_companion w0 {
+                        Option.some c0 =>
+                            let w1 : World := press_key a w0 "KeyC" in
+                            match find_mo w1 {
+                                Option.some q0 =>
+                                    let q : Entity := q0 in
+                                    match find_companion w1 {
+                                        Option.some r0 =>
+                                            let r : Entity := r0 in
+                                            entity_id q == entity_id c0 && entity_id r == entity_id p0
+                                            && List.length (children_of w1 q) == 15
+                                            && List.length (children_of w1 r) == 12
+                                            && world_hero w1 == hero_xiaomao
+                                            && is_text (hud_get w1 "hero") "Xiaomao Mo",
+                                        Option.none => false
+                                    },
                                 Option.none => false
                             },
                         Option.none => false
                     },
                 Option.none => false
-            },
-        Option.none => false
+            })
     }
+}
 
 /// The controlled hero stays chosen across a level change.
 #[test]
-def test_the_hero_survives_a_level_change : Bool :=
-    let a : App := mo_venture_levels [tiny_level, tiny_level] in
-    let w1 : World := press_key a (app_initial_world a) "KeyC" in
-    let w2 : World := press_key a w1 "Digit2" in
-    world_level_index w2 == 1 && world_hero w2 == hero_xiaomao
-    && (match find_mo w2 {
-        Option.some p => List.length (children_of w2 p) == 15,
-        Option.none => false
-    })
+def test_the_hero_survives_a_level_change : IO Bool := do {
+    let got <- load_models;
+    match got {
+        Option.none => IO.pure false,
+        Option.some b0 =>
+            let a : App := mo_venture_levels_from b0 [tiny_level, tiny_level] in
+            let w1 : World := press_key a (app_initial_world a) "KeyC" in
+            let w2 : World := press_key a w1 "Digit2" in
+            IO.pure (world_level_index w2 == 1 && world_hero w2 == hero_xiaomao
+                     && (match find_mo w2 {
+                         Option.some p => List.length (children_of w2 p) == 15,
+                         Option.none => false
+                     }))
+    }
+}
 
 // ── Climbing, slam, spin (the controller) ───────────────────────────
 

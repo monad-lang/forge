@@ -12,6 +12,7 @@
 
 use std::list {}
 use std::path {Path}
+use std::io {IO.read_file_buf}
 use init::buf {Buf, Buf.get_u8}
 use canopy {
     Element, Event, Frame, Primitive, Point, Point.origin, Rect, WidgetStates,
@@ -33,8 +34,9 @@ use canopy_raster {
     Canvas, Canvas.new, Image, Image.of_parts, Image.width, Image.height, Image.pixels,
     ImageStore, ImageStore.empty, ImageStore.add
 }
+use canopy_desktop::widget_loop {frame_prims}
 use canopy_desktop {
-    frame_prims, paint_font_images, show, area_of, to_canopy,
+    paint_font_images, show, area_of, to_canopy,
     clipboard_event, copy_to_clipboard, the_font,
     draw_once, Once, Once.make, Setup,
     Probe,

@@ -191,6 +191,13 @@ pub def load_campaign : IO (Result String (List Level)) := do {
     }
 }
 
+/// The character/object model library (`web/models/models.glb`), or none
+/// when the file is missing (the game then uses placeholders).
+pub def load_models : IO (Option (List U8)) := do {
+    let root <- content_root;
+    read_bytes_rel root "models/models.glb"
+}
+
 /// The roster's display names, in order.
 #[terminating]
 def entry_names (es : List CatalogEntry) : List String :=

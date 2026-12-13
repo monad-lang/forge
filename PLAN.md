@@ -1308,11 +1308,34 @@ and are removed as a tree on slam/spin/stomp. A death replays the section:
 the level respawns from its file and the checkpoint run state (sparks kept,
 enemies/platforms/crates/switches/gates restored, timer running) comes back.
 
-Still open from the V9 plan: the model library that instantiates heroes and
-reusable objects from `models.glb` (the engine can already read textured
-meshes; the hero/robot part tables are still code), the one-collision-scene
-and spawn-index performance work, and migrating the remaining native
-playthrough tests from `src/levels.mo` to the shipped files.
+Models: `games/mo-venture/web/models/models.glb` holds every hero, robot and
+reusable object (`hero_xiaozhu`, `hero_xiaomao`, `robot_scout`,
+`robot_brute`, `crate`, `switch`, `gate`, `spark`, `post`, `goal`,
+`hazard`, `sign`, `cannon`, `prop`), written by
+`games/mo-venture-assets/src/models.mo` (one tagged root per model, one
+child node per part with a unit mesh and local TRS, palette-named
+materials). `src/model.mo` parses it into `Models`; `look.mo` spawns the
+parts and the in-code hero/robot/object part tables are gone. The page
+fetches `models.glb` (`put_models`/`coop_put_models`), rebuilds the
+campaign's `Looks`, and defers the first renderer setup (and Play) until it
+settles, so the renderer is created once with the model meshes; a missing
+file keeps the placeholder spawns. `export-models`/`check-models` write and byte-check it.
+`forge-gltf`'s world writer now keeps an entity's `Name` as the node name
+(unnamed nodes keep `entity <id>`, so level files are unchanged).
+
+Decoding a 326 KB model BIN in one wasm tick needed two `forge-gltf` fixes:
+`read_le` reads 1/2/4 bytes in one match instead of allocating an
+`Option`/`Pair` per byte, and `gltf_mesh_seq` decodes meshes in ascending
+order with a `MeshCursor`, so the accessors share one walk of the buffer
+instead of re-dropping from its start per accessor (the first cut peaked at
+~2.4 GiB before the web collector could run). The model primitives are also
+lower-poly (10x16 spheres), and the shipped file is 128 KB. The four-mode
+smoke now peaks at 160.8 MiB; frame time after the goal is ~22-32 ms, so the
+V9 20 ms target remains Phase 8 work.
+
+Still open from the V9 plan: the one-collision-scene and spawn-index
+performance work, and migrating the remaining native playthrough tests from
+`src/levels.mo` to the shipped files.
 
 ### Phase 11: forge-animate — animation (P8) — **done**
 
@@ -1510,6 +1533,8 @@ Recorded in full, with repros and the workarounds above, in
 | G36 | `sdl3::Window.create` hardcodes `window_resizable` and creates the texture at the creation size; there is no `Window.set_size`/texture-resize extern and `Window.width/height` return the stored creation values, so a shell cannot resize in place | Forge matches `Event.resized` and, once the event queue goes quiet, closes and recreates the window + canvas at the new logical size |
 | G37 | a `#[kernel]` cannot express the viewport's pixel path: a `Buf`'s shape comes only from call-site integer literals (`plan.mo`'s `first_site_dims`), so a runtime-sized canvas cannot be a memref; and `scalar.mo` emits no `U8`↔`I64` casts, so byte pixels cannot enter arithmetic. `74d9b3cf`'s vertex-transform kernel (`motes/forge-soft/src/kernel.mo`) works around the first limit with fixed 64-vertex blocks and a runtime `base` scalar before the buffers; the pixel path stays ordinary Monad | the viewport's triangle fill is CPU by design; a kernel rasterizer waits on `U8` casts and dynamic shapes |
 | G38 | `canopy`'s `Element.text_input` renderer hardcoded its text to 14 px and pure black (`canopy/src/render.mo`), ignoring the `text_input_sized` `px` argument and the theme, so the Path field's text was nearly invisible on the dark theme | **fixed upstream in `9f5ab137` (pin `1694892b`)**: `Element.text_input` now carries `px` and `ink`, and the `canopy_widgets` builders pass `Theme.text t` |
+| G41 | a native Mo Venture host that links the game with Canopy cannot elaborate: at pin `74d9b3cf` `json` depends on `parsec` (its parsec-free single-pass parser lands at `aac644e1`, and the `F64.bits_of_string` that breaks web builds lands at `25af2c63`, so the pin cannot move to it -- G40); `forge_online` -> `json` puts `parsec::Bytes` in the game's closure, and `canopy_text::bytes::Bytes` is loaded both by `canopy_desktop` and by `canopy_raster::raster` (whose manifest lists `canopy_text` only under `[dev-dependencies]`). The whole-program build then elaborates neither `Bytes` ("unknown type 'Bytes'"). `motes/forge-studio-native` also pulls `clap` -> `parsec`, and mote dependencies are shared by every bin, so a second bin there inherits it. The Forge/Canopy bare-name collisions found on the way are fixed at their declarations: `Frame`→`AppFrame`, `Clip`→`AnimClip`, `button_middle`→`input_button_middle`, `clip`/`channel`→`anim_clip`/`anim_channel`, `Time`→`GameTime`, and `forge_soft`'s `ClipPoly`→`SoftClipPoly` (it collided with `forge_physics`' private type); `time_advance`'s unannotated `let s := clock_advance ...` also failed the whole-program elaboration, because a field read on the binder desugars to a `{ .. }` pattern that needs its type (annotated `: Step`). | **fixed in this change**: the browser host is `motes/forge-app-web`, the browser bin `games/mo-venture-web`, and the native host `games/mo-venture-native` (its own mote, no `clap`; App -> FramePlan -> `forge_soft` -> `sdl3.upload`/`present`, so no Canopy module is linked). Verified with `monad build games/mo-venture-native --bin mo-venture-native` and an offscreen `MO_VENTURE_FRAMES=120` run. When the pin moves past `json`'s parsec parser, the host can use `canopy_raster`/`canopy_desktop` again |
+| G40 | the `json` mote at monad `5d8a69c2` parses a fractional literal with `F64.bits_of_string`, whose `f64_of_string` native is in `web_only_natives` (`codegen/src/natives.mo`). Because `forge-app`/`forge-online` and `jsonwebtoken` (by path) reach `Json.parse`, every wasm build in this workspace failed at `compile_loaded_modules_to_ir`: "native `f64_of_string` (needed by def `init.number::F64.bits_of_string`) is not available on target `wasm32-unknown-unknown` (web)". Reproduced on `5d8a69c2` with `monad script web-build demo` and `mo-venture`; that pin's native tests, Studio and `check` are fine. | hold the toolchain at `74d9b3cf` (`monadup use nightly-2026-12-04-74d9b3cf`); `monadup update` prunes it, so reinstall with `monadup install`. Re-bump when the json parser has a portable float path (the `std::parse.Parse.f64` shape already exists) |
 | G39 | an F64 does not always survive `forge-gltf`'s JSON text: writing the y of a level position computed by `v3_normalize` (`surf_of` for `dir = (0, 0.5, 0.866)`, `R = 4.5`) yields `2.2500495016335598`; parsing that text and writing again yields `2.25004950163356` (1 ulp), so an export -> import -> export trip is not text-equal. Reported by `gltf_level_tests::test_every_level_round_trips` on the `282912f5` pin; the same happens to an Orbit prop at `1.6667516985111475` -> `...477` | `level_gltf` rounds every vector it writes to 1e-6 (`num6`: node transforms in `put`, extras in `v3j`, the route) so the shipped `.gltf` files are byte-stable across a trip and the round-trip test passes |
 
 The `4916d8fa` pin also carries monad's fixes for G2, G3, G4, G8, G9 and G12 (commits `856591f7`, `95b4e846`, `f1a257b6`, `6a571381`, `3592122b`, `3295e316`). Forge dropped the G2 lock-copy workaround at `7a9bd5e2`; the other adaptations remain. G4 now makes an unresolved `use` an error.

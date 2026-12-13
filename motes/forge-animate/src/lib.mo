@@ -20,7 +20,7 @@ pub use lib::track {
 }
 
 pub use lib::animator {
-    Channel, channel, Marker, marker, Clip, clip, clip_timed, clip_empty, clip_duration,
+    Channel, anim_channel, Marker, marker, AnimClip, anim_clip, clip_timed, clip_empty, clip_duration,
     LoopMode, loop_once, loop_repeat, loop_ping_pong, loop_time,
     Animator, animator, animator_with_speed, animator_at, animator_playing, animator_crossfade,
     animator_time, animator_is_fading, animator_weights, animator_local_time, animator_advance,

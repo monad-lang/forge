@@ -105,6 +105,12 @@ globalThis.fetch = async (url) => {
       status = 200;
       bytes = readFileSync(file);
     }
+  } else if (u.endsWith('/models/models.glb')) {
+    const file = join(dirname(path), 'models', 'models.glb');
+    if (existsSync(file)) {
+      status = 200;
+      bytes = readFileSync(file);
+    }
   } else {
     const m = u.match(/\/levels\/(\d+)\.glb$/);
     if (m) {
@@ -175,9 +181,16 @@ function frame() {
 function frames(n) { for (let i = 0; i < n; i++) frame(); }
 
 host.start_ticks(instance);
-// Setup is the first frame's `after_render` effect (`oak_mount` only builds
-// the DOM), so the WebGL context and its programs exist after one tick.
+// The page queues its content fetches on the first frame and waits for
+// `models.glb` before its first setup (so the renderer is created with the
+// model meshes — there is no placeholder frame and no second setup). Drive
+// frames until that setup runs: a context appears, or `[none]` reports the
+// missing context in `#forge-status`.
 frame();
+for (let i = 0; i < 200 && glStub.contexts.length === 0 && !byId('forge-status'); i++) {
+  await new Promise((r) => setTimeout(r, 5));
+  frame();
+}
 
 // ── audio assets ──
 // `web/audio.js` fetches these by name; the build must carry every rendered
@@ -212,7 +225,9 @@ if (mode === 'none') {
 gl = glStub.contexts[0];
 if (!gl) fail('setup did not create a WebGL context');
 if (count(gl.calls, 'linkProgram') !== 2) fail(`setup linked ${count(gl.calls, 'linkProgram')} programs`);
-if (count(gl.calls, 'bufferData') !== 6) fail(`setup made ${count(gl.calls, 'bufferData')} bufferData calls, want 6 (3 meshes)`);
+// The base cube/sphere/cylinder plus the models' meshes (one per
+// primitive/material pair); each is two buffers (vertices, indices).
+if (count(gl.calls, 'bufferData') < 6) fail(`setup made ${count(gl.calls, 'bufferData')} bufferData calls, want the base and model meshes`);
 if (count(gl.calls, 'createTexture') < 6) fail(`setup created ${count(gl.calls, 'createTexture')} textures, want the six surface textures`);
 // Resolve the stub images before Play; the first drawing frame then uploads
 // them (and later frames must not upload again).
@@ -245,6 +260,7 @@ if (!account || !/Offline/.test(text(account))) fail(`with no broker the account
 const levelFetches = fetched.filter((u) => /\/levels\/\d+\.glb$/.test(u));
 if (levelFetches.length !== 1 || !levelFetches[0].endsWith('/levels/1.glb')) fail(`the page fetched level files ${JSON.stringify(levelFetches)}, want just 1.glb`);
 if (!fetched.some((u) => u.endsWith('/levels/index.json'))) fail('the page did not fetch the level roster');
+if (!fetched.some((u) => u.endsWith('/models/models.glb'))) fail('the page did not fetch the model library');
 byId('level-2').fire('click', { button: 0 });
 frames(2);
 await new Promise((r) => setTimeout(r, 20));
@@ -253,6 +269,9 @@ if (!fetched.some((u) => u.endsWith('/levels/3.glb'))) fail('picking level 3 did
 byId('level-0').fire('click', { button: 0 });
 frames(1);
 byId('start-play').fire('click', { button: 0 });
+// The setup wait above already settled models.glb (the first setup is
+// deferred until it arrives), so Play starts on the next frame: the first
+// drawn frame is still the one the checks below call frame 1.
 
 // On a real host the autopilot is not offered: no AUTO, and P does nothing.
 if (!LOCAL) {
@@ -280,9 +299,12 @@ if (!f1) fail('the game never drew after Play');
 if (byId('start')) fail('Play did not leave the start screen');
 if (count(f1, 'drawElements') < 40) fail(`frame 1 drew ${count(f1, 'drawElements')} meshes, want the whole level`);
 {
-  const uploads = f1.filter((c) => c[0] === 'texImage2D');
-  if (uploads.length < 1) fail('frame 1 uploaded no surface texture');
-  if (!uploads.some((c) => JSON.stringify(c).includes('textures/grass.png'))) fail(`frame 1 uploaded ${JSON.stringify(uploads)}, want textures/grass.png`);
+  // The texture upload happens on the first drawn frame after the images
+  // resolve; with the model library preloaded that can be one frame before
+  // the harness starts looking, so check the cumulative stream.
+  const uploads = gl.calls.filter((c) => c[0] === 'texImage2D');
+  if (uploads.length < 1) fail('the game uploaded no surface texture');
+  if (!uploads.some((c) => JSON.stringify(c).includes('textures/grass.png'))) fail(`uploaded ${JSON.stringify(uploads)}, want textures/grass.png`);
 }
 {
   const f = frame();

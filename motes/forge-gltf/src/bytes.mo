@@ -149,10 +149,58 @@ def take_go (bs : List U8) (n : I64) (size : I64) (kind : I64) (acc : List F64) 
                 }
         }
 
+/// Four little-endian bytes as a u32, in one match: the general byte loop
+/// below allocates an `Option`/`Pair` PER BYTE, and a 326 KB model BIN
+/// decoded into 49k floats and 32k indices allocated gigabytes inside one
+/// web tick (before the collector could run).
+def read_u32 (bs : List U8) : Option (Pair I64 (List U8)) :=
+    match bs {
+        List.empty => Option.none,
+        List.cons a r1 =>
+            match r1 {
+                List.empty => Option.none,
+                List.cons b r2 =>
+                    match r2 {
+                        List.empty => Option.none,
+                        List.cons c r3 =>
+                            match r3 {
+                                List.empty => Option.none,
+                                List.cons d rest =>
+                                    Option.some (Pair.pair
+                                        (I64.add (U8.to_i64 a)
+                                            (I64.add (I64.mul (U8.to_i64 b) 256)
+                                                (I64.add (I64.mul (U8.to_i64 c) 65536)
+                                                    (I64.mul (U8.to_i64 d) 16777216)))) rest)
+                            }
+                    }
+            }
+    }
+
+def read_u16 (bs : List U8) : Option (Pair I64 (List U8)) :=
+    match bs {
+        List.empty => Option.none,
+        List.cons a r1 =>
+            match r1 {
+                List.empty => Option.none,
+                List.cons b rest =>
+                    Option.some (Pair.pair
+                        (I64.add (U8.to_i64 a) (I64.mul (U8.to_i64 b) 256)) rest)
+            }
+    }
+
+def read_u8 (bs : List U8) : Option (Pair I64 (List U8)) :=
+    match bs {
+        List.empty => Option.none,
+        List.cons a rest => Option.some (Pair.pair (U8.to_i64 a) rest)
+    }
+
 /// One little-endian unsigned integer of `size` bytes.
 #[terminating]
 def read_le (bs : List U8) (size : I64) (acc : I64) (scale : I64) : Option (Pair I64 (List U8)) :=
-    if size == 0 then Option.some (Pair.pair acc bs)
+    if size == 4 then read_u32 bs
+    else if size == 2 then read_u16 bs
+    else if size == 1 then read_u8 bs
+    else if size == 0 then Option.some (Pair.pair acc bs)
     else
         match bs {
             List.empty => Option.none,

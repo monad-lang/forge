@@ -121,6 +121,9 @@ path = "motes/forge-gltf"
 [workspace.dependencies.forge_app]
 path = "motes/forge-app"
 
+[workspace.dependencies.forge_app_web]
+path = "motes/forge-app-web"
+
 [workspace.dependencies.forge_core]
 path = "motes/forge-core"
 

@@ -29,7 +29,7 @@ use forge_render {
 use lib::frame {SoftFrame, soft_u8}
 use lib::kernel {soft_transform_block}
 use lib::clip {
-    ClipPoly, clip_poly_count, clip_poly_at, clip_near,
+    SoftClipPoly, clip_poly_count, clip_poly_at, clip_near,
     ScreenVert, ScreenTri, screen_tri, project
 }
 use lib::raster {soft_raster_tri}
@@ -197,7 +197,7 @@ def soft_emit_tri (cs : Shared (Buf U8)) (ds : Shared (Buf F64)) (w : I64) (h : 
     soft_raster_tri cs ds w h (screen_tri a b c) rgba
 
 /// Fan-triangulate the 3- or 4-gon the near clip produced.
-def soft_emit_poly (poly : ClipPoly) (cs : Shared (Buf U8)) (ds : Shared (Buf F64))
+def soft_emit_poly (poly : SoftClipPoly) (cs : Shared (Buf U8)) (ds : Shared (Buf F64))
     (w : I64) (h : I64) (rgba : Rgba8) : IO Unit :=
     match clip_poly_at poly 0 {
         Option.none => IO.pure unit,
@@ -240,7 +240,7 @@ def soft_tris_go (ixs : List I64) (dst : Shared (Buf F64)) (src : Shared (Buf F6
                     let v2 : Vec4 := soft_clip_at dst i2;
                     let n : Vec3 := soft_face_normal src i0 i1 i2 model;
                     let rgba : Rgba8 := shade_flat light call n;
-                    let poly : ClipPoly := clip_near v0 v1 v2;
+                    let poly : SoftClipPoly := clip_near v0 v1 v2;
                     let _ <- soft_emit_poly poly cs ds w h rgba;
                     soft_tris_go rest2 dst src model light call cs ds w h
                 }

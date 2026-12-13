@@ -6,7 +6,7 @@ pub use lib::frame {
 }
 pub use lib::kernel {soft_transform_block}
 pub use lib::clip {
-    ClipPoly, clip_poly_count, clip_poly_at, clip_near,
+    SoftClipPoly, clip_poly_count, clip_poly_at, clip_near,
     ScreenVert, ScreenTri, screen_vert, screen_tri, project
 }
 pub use lib::shade {Rgba8, rgba8, rgba_r, rgba_g, rgba_b, rgba_a, shade_flat}

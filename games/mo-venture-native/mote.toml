@@ -1,0 +1,39 @@
+[mote]
+name = "mo_venture_native"
+version = "0.1.0"
+edition = "2026"
+
+# Mo Venture on the desktop: one SDL3 window showing the same `App` the web
+# page drives; `forge_soft` renders each frame and `sdl3` uploads/presents it.
+# See `src/main.mo` for why the Canopy raster path is not linked (G41).
+#
+# This is a mote of its own rather than a second bin in
+# `motes/forge-studio-native`: that mote depends on `clap` for the Studio's
+# command line, and `clap` -> `parsec`, whose `Bytes` collides with
+# `canopy_text`'s in the whole-program build (PLAN.md G41). Mote dependencies
+# are shared by every bin, so the game host must not live beside clap.
+[[bin]]
+name = "mo-venture-native"
+path = "src/main.mo"
+
+[dependencies.mo_venture]
+path = "../mo-venture"
+
+[dependencies.forge_core]
+workspace = true
+
+[dependencies.forge_app]
+workspace = true
+
+[dependencies.forge_soft]
+workspace = true
+
+[dependencies.sdl3]
+workspace = true
+
+# Affine-by-default migration exception, same as `motes/forge-studio-native`
+# and `canopy_desktop`: the frame loop reads the same `Window` and `Input`
+# values at every turn by construction. The pure game modules in
+# `games/mo-venture` stay at the default (warnings are errors).
+[affine]
+mode = "warn"

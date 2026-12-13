@@ -18,9 +18,11 @@ use forge_math {
     Vec3, vec3, v3_add, v3_scale, v3_cross, v3_length, v3_normalize, v3_up,
     Quat, quat_identity, quat_mul, quat_from_axis_angle, f64_of_i64
 }
-use forge_scene {transform_new, transform_name, spawn_transform, spawn_transform_child, set_name, children_of}
+use forge_scene {
+    transform_new, transform_name, spawn_transform, spawn_transform_child, set_name, children_of, find_named
+}
 use forge_animate {
-    Easing, Property, key_vec3, key_quat, track, channel, Clip, clip, clip_timed, animator, animator_at,
+    Easing, Property, key_vec3, key_quat, track, anim_channel, AnimClip, anim_clip, clip_timed, animator, animator_at,
     LoopMode, set_animator
 }
 use forge_render {
@@ -48,9 +50,13 @@ use lib::level {
 use lib::tune {tune, mo_stand}
 use lib::enemy {Enemy, enemy_name, enemy_shape, enemy_from_spec, layer_enemy}
 use lib::hero {hero_xiaozhu, hero_xiaomao, hero_next, hero_name}
+use lib::model {
+    Models, Model, ModelPart, models_empty, models_of_glb, models_list, find_model, model_parts,
+    part_name, part_at, part_rot, part_scale, part_mesh, part_material
+}
 use lib::mo {
     MoState, mo_rest_up_for, set_mo, mo_shape, mo_move_layers, look_quat, look_facing, mo_with_facing,
-    carrier_name, carrier_at, body_name,
+    carrier_name, carrier_at,
     player_name, companion_name, layer_world, layer_climb, layer_prop
 }
 
@@ -80,14 +86,18 @@ pub struct Looks {
     crumble : MaterialHandle,
     hazard : MaterialHandle,
     board : MaterialHandle,
-    planet : MaterialHandle
+    planet : MaterialHandle,
+    /// The character/object model library (`models.glb`); empty until the
+    /// file is loaded.
+    models : Models
 }
 
 pub instance Copy Looks {
     def copy (l : Looks) : Pair Looks Looks := Pair.pair l l
 }
 
-/// The asset tables and the handles into them. `Copy`.
+/// The asset tables and the palette handles (which carry the model
+/// library). `Copy`.
 pub struct Loaded {
     assets : Assets,
     looks : Looks
@@ -101,6 +111,8 @@ pub def loaded_assets (l : Loaded) : Assets := l.assets
 
 pub def loaded_looks (l : Loaded) : Looks := l.looks
 
+pub def loaded_models (l : Loaded) : Models := l.looks.models
+
 /// A matte-ish surface with a soft sun highlight.
 def mat (a : Assets) (r : F64) (g : F64) (b : F64) : MaterialAdded :=
     assets_add_material a (material_with_specular (material_flat (color_rgb r g b)) 0.18 20.0)
@@ -109,7 +121,7 @@ def mat (a : Assets) (r : F64) (g : F64) (b : F64) : MaterialAdded :=
 def shiny (a : Assets) (r : F64) (g : F64) (b : F64) : MaterialAdded :=
     assets_add_material a (material_with_specular (material_flat (color_rgb r g b)) 0.7 56.0)
 
-pub def load : Loaded :=
+def load_base : Loaded :=
     let cube : MeshAdded := assets_add_mesh assets_empty (mesh_cube 0.5) in
     let sphere : MeshAdded := assets_add_mesh cube.assets (mesh_sphere 0.5 20 32) in
     let cyl : MeshAdded := assets_add_mesh sphere.assets (mesh_cylinder 0.5 1.0 16) in
@@ -164,8 +176,24 @@ pub def load : Loaded :=
                  ginger_dark := ginger_dark.handle, green := green.handle, white := white.handle, dark := dark.handle,
                  spark := spark.handle, flag_off := flag_off.handle, flag_on := flag_on.handle,
                  beacon := beacon.handle, sun := sun.handle, crumble := crumble.handle, hazard := hazard.handle,
-                 board := board.handle, planet := planet.handle : Looks }
+                 board := board.handle, planet := planet.handle, models := models_empty : Looks }
       : Loaded }
+
+/// The palette with the model library in `bytes` (`web/models/models.glb`).
+/// An empty or unreadable file keeps the palette and an empty library, so a
+/// spawn falls back to its placeholder.
+pub def load_with_models (bytes : List U8) : Loaded :=
+    let base : Loaded := load_base in
+    let a : Assets := base.assets in
+    let lk : Looks := base.looks in
+    match models_of_glb a bytes {
+        Pair.pair ms assets1 =>
+            let lk1 : Looks := { lk with models := ms } in
+            { assets := assets1, looks := lk1 : Loaded }
+    }
+
+/// The palette and primitive meshes, without model files (the boot level).
+pub def load : Loaded := load_with_models List.empty
 
 // ── Tags ────────────────────────────────────────────────────────────
 
@@ -214,23 +242,6 @@ def shown (w : World) (p : Vec3) (r : Quat) (s : Vec3) (m : MeshHandle) (mt : Ma
     let e : Spawned := spawn_transform w (transform_new p r s) in
     { world := set_mesh e.world e.entity (mesh_component m mt), entity := e.entity : Spawned }
 
-def part (w : World) (parent : Entity) (p : Vec3) (s : Vec3) (m : MeshHandle) (mt : MaterialHandle) : World :=
-    let e : Spawned := spawn_transform_child w (transform_new p quat_identity s) parent in
-    set_mesh e.world e.entity (mesh_component m mt)
-
-/// A part turned by `r` (ears, a tail).
-def turned_part (w : World) (parent : Entity) (p : Vec3) (r : Quat) (s : Vec3) (m : MeshHandle)
-    (mt : MaterialHandle) : World :=
-    let e : Spawned := spawn_transform_child w (transform_new p r s) parent in
-    set_mesh e.world e.entity (mesh_component m mt)
-
-/// A part with a `Name`, for animations and tweens to find.
-def named_part (w : World) (parent : Entity) (name : String) (p : Vec3) (s : Vec3) (m : MeshHandle)
-    (mt : MaterialHandle) : World :=
-    let e : Spawned := spawn_transform_child w (transform_new p quat_identity s) parent in
-    set_name (set_mesh e.world e.entity (mesh_component m mt)) e.entity name
-
-/// Despawn `e` and everything parented under it (a model's parts).
 #[terminating]
 def despawn_kids (w : World) (es : List Entity) : World :=
     match es {
@@ -242,6 +253,62 @@ def despawn_kids (w : World) (es : List Entity) : World :=
 pub def despawn_tree (w : World) (e : Entity) : World :=
     despawn (despawn_kids w (children_of w e)) e
 
+// ── Models ──────────────────────────────────────────────────────────
+
+/// The material a model part's palette name means. Names come from
+/// `games/mo-venture-assets/src/models.mo`; an unknown one is white.
+pub def palette_material (lk : Looks) (name : String) : MaterialHandle :=
+    if name == "pink" then lk.pink
+    else if name == "snout" then lk.snout
+    else if name == "ginger" then lk.ginger
+    else if name == "ginger_dark" then lk.ginger_dark
+    else if name == "green" then lk.green
+    else if name == "white" then lk.white
+    else if name == "dark" then lk.dark
+    else if name == "spark" then lk.spark
+    else if name == "gold" then lk.gold
+    else if name == "flag_off" then lk.flag_off
+    else if name == "flag_on" then lk.flag_on
+    else if name == "beacon" then lk.beacon
+    else if name == "sun" then lk.sun
+    else if name == "crumble" then lk.crumble
+    else if name == "hazard" then lk.hazard
+    else if name == "board" then lk.board
+    else if name == "stone" then lk.stone
+    else if name == "wood" then lk.wood
+    else if name == "grass" then lk.grass
+    else lk.white
+
+/// One model part under `parent`: its local TRS, mesh and palette material.
+def attach_part (lk : Looks) (w : World) (parent : Entity) (p : ModelPart) : World :=
+    let e : Spawned := spawn_transform_child w (transform_new (part_at p) (part_rot p) (part_scale p)) parent in
+    let meshed : World := set_mesh e.world e.entity (mesh_component (part_mesh p) (palette_material lk (part_material p))) in
+    if String.is_empty (part_name p) then meshed else set_name meshed e.entity (part_name p)
+
+#[terminating]
+def attach_parts (lk : Looks) (w : World) (parent : Entity) (ps : List ModelPart) : World :=
+    match ps {
+        List.empty => w,
+        List.cons p rest => attach_parts lk (attach_part lk w parent p) parent rest
+    }
+
+/// The parts of model `tag` under `parent`; a missing model gets a plain
+/// cube so the entity is never invisible.
+pub def attach_model (lk : Looks) (w : World) (parent : Entity) (tag : String) : World :=
+    match (find_model (models_list lk.models) tag) {
+        Option.some m => attach_parts lk w parent (model_parts m),
+        Option.none =>
+            let e : Spawned := spawn_transform_child w (transform_new (vec3 0.0 0.0 0.0) quat_identity (vec3 1.0 1.0 1.0)) parent in
+            set_mesh e.world e.entity (mesh_component lk.cube lk.white)
+    }
+
+/// A model root at `p` with rotation `r` and scale `s`, its parts below it.
+pub def spawn_model_at (lk : Looks) (w : World) (tag : String) (p : Vec3) (r : Quat) (s : Vec3) : Spawned :=
+    let root : Spawned := spawn_transform w (transform_new p r s) in
+    let rw : World := root.world in
+    let re : Entity := root.entity in
+    { world := attach_model lk (set_name rw re tag) re tag, entity := re : Spawned }
+
 def plat_material (lk : Looks) (k : I64) : MaterialHandle :=
     if k == kind_stone then lk.stone
     else if k == kind_wood then lk.wood
@@ -252,11 +319,11 @@ def plat_material (lk : Looks) (k : I64) : MaterialHandle :=
 
 /// Rest at the centre, travel to `to`, rest there; played ping-pong, so
 /// each end rests `2 * mover_dwell` s.
-def mover_clip (p : Plat) : Clip := shuttle_clip p.center p.to
+def mover_clip (p : Plat) : AnimClip := shuttle_clip p.center p.to
 
-def shuttle_clip (a : Vec3) (b : Vec3) : Clip :=
+def shuttle_clip (a : Vec3) (b : Vec3) : AnimClip :=
     clip_timed (mover_dwell + mover_travel + mover_dwell)
-        [channel "" (track Property.prop_translation
+        [anim_channel "" (track Property.prop_translation
             [key_vec3 0.0 a Easing.linear, key_vec3 mover_dwell a Easing.linear,
              key_vec3 (mover_dwell + mover_travel) b Easing.sine_in_out])]
         []
@@ -312,7 +379,7 @@ def spark_tilt : Quat :=
 pub def spark_index_name : String := "mo.spark_index"
 
 def spawn_spark (lk : Looks) (w : World) (p : Vec3) (i : I64) : World :=
-    let e : Spawned := shown w p spark_tilt (vec3 0.32 0.32 0.32) lk.cube lk.spark in
+    let e : Spawned := spawn_model_at lk w "spark" p spark_tilt (vec3 0.32 0.32 0.32) in
     let w1 : World := set_collider e.world e.entity (collider_trigger (shape_sphere 0.5)) in
     let w2 : World := insert_component w1 e.entity spin_name (Any.any { speed := 2.5, tilt := spark_tilt : Spin }) in
     let w3 : World := insert_component w2 e.entity spark_name (Any.any { value := 1 : Spark }) in
@@ -332,18 +399,19 @@ def spawn_post (lk : Looks) (w : World) (p : Vec3) (up0 : Vec3) (index : I64) : 
     let up : Vec3 := if ul < 0.000001 then v3_up else v3_scale up0 (1.0 / ul) in
     let side : Vec3 := v3_normalize (v3_cross up (vec3 0.0 0.0 1.0)) in
     let rot : Quat := look_quat up side in
-    let pole : Spawned :=
-        shown w (v3_add (v3_add p (v3_scale up 1.0)) (v3_scale side 1.8)) rot (vec3 0.12 2.0 0.12)
-            lk.cylinder lk.white in
-    let flag0 : Spawned :=
-        shown pole.world (v3_add (v3_add p (v3_scale up 1.75)) (v3_scale side 2.15)) rot (vec3 0.6 0.4 0.05)
-            lk.cube lk.flag_off in
-    let flag : Spawned := { world := set_animator flag0.world flag0.entity (animator_at (animator flag_wave LoopMode.loop_ping_pong) (f64_of_i64 index * 0.37)),
-                            entity := flag0.entity : Spawned } in
-    let trig : Spawned := spawn_transform flag.world (transform_new (v3_add p (v3_scale up 1.0)) quat_identity (vec3 1.0 1.0 1.0)) in
+    let root : Spawned := spawn_model_at lk w "post" p rot (vec3 1.0 1.0 1.0) in
+    let rw : World := root.world in
+    let re : Entity := root.entity in
+    let flag_e : Entity :=
+        match find_named rw re "flag" {
+            Option.some f => f,
+            Option.none => re
+        } in
+    let wf : World := set_animator rw flag_e (animator_at (animator flag_wave LoopMode.loop_ping_pong) (f64_of_i64 index * 0.37)) in
+    let trig : Spawned := spawn_transform wf (transform_new (v3_add p (v3_scale up 1.0)) quat_identity (vec3 1.0 1.0 1.0)) in
     let w1 : World := set_collider trig.world trig.entity (collider_trigger (shape_box (vec3 2.5 1.0 0.6))) in
     let post : Post := { respawn := v3_add p (v3_scale up (mo_stand + 0.01)), up := up,
-                         index := index, flag := flag.entity,
+                         index := index, flag := flag_e,
                          lit := mesh_component lk.cube lk.flag_on : Post } in
     insert_component w1 trig.entity post_name (Any.any post)
 
@@ -356,20 +424,19 @@ def spawn_posts (lk : Looks) (w : World) (ps : List Vec3) (lv : Level) (index : 
     }
 
 /// A flag swinging a little about its pole (y), there and back.
-def flag_wave : Clip :=
-    clip [channel "" (track Property.prop_rotation
+def flag_wave : AnimClip :=
+    anim_clip [anim_channel "" (track Property.prop_rotation
             [key_quat 0.0 (quat_from_axis_angle (vec3 0.0 1.0 0.0) (0.0 - 0.3)) Easing.linear,
              key_quat 0.8 (quat_from_axis_angle (vec3 0.0 1.0 0.0) 0.3) Easing.sine_in_out])]
          []
 
-/// The gem bobs between 2.0 and 2.35 above the pad.
-def gem_bob_up (p : Vec3) (up : Vec3) : Clip :=
-    clip [channel "" (track Property.prop_translation
-            [key_vec3 0.0 (v3_add p (v3_scale up 2.0)) Easing.linear,
-             key_vec3 0.9 (v3_add p (v3_scale up 2.35)) Easing.sine_in_out])]
+/// The gem part bobs between 2.0 and 2.35 along the goal root's local +y
+/// (the root's rotation maps that to the surface normal).
+def gem_bob_local : AnimClip :=
+    anim_clip [anim_channel "" (track Property.prop_translation
+            [key_vec3 0.0 (vec3 0.0 2.0 0.0) Easing.linear,
+             key_vec3 0.9 (vec3 0.0 2.35 0.0) Easing.sine_in_out])]
          []
-
-def gem_bob (p : Vec3) : Clip := gem_bob_up p v3_up
 
 /// The goal at platform-top point `p`: a glowing pad, a gold cube spinning
 /// and bobbing above it, and a trigger around both.
@@ -378,13 +445,18 @@ def spawn_goal_up (lk : Looks) (w : World) (p : Vec3) (up0 : Vec3) : World :=
     let up : Vec3 := if ul < 0.000001 then v3_up else v3_scale up0 (1.0 / ul) in
     let side : Vec3 := v3_normalize (v3_cross up (vec3 0.0 0.0 1.0)) in
     let rot : Quat := look_quat up side in
-    let pad : Spawned := shown w (v3_add p (v3_scale up 0.05)) rot (vec3 2.2 0.1 2.2) lk.cylinder lk.beacon in
-    let gem : Spawned :=
-        shown pad.world (v3_add p (v3_scale up 2.0)) (quat_mul rot spark_tilt) (vec3 0.7 0.7 0.7)
-            lk.cube lk.gold in
-    let w0 : World := set_animator gem.world gem.entity (animator (gem_bob_up p up) LoopMode.loop_ping_pong) in
-    let w1 : World := insert_component w0 gem.entity spin_name (Any.any { speed := 1.5, tilt := spark_tilt : Spin }) in
-    let trig : Spawned := spawn_transform w1 (transform_new (v3_add p (v3_scale up 1.5)) quat_identity (vec3 1.0 1.0 1.0)) in
+    let root : Spawned := spawn_model_at lk w "goal" p rot (vec3 1.0 1.0 1.0) in
+    let rw : World := root.world in
+    let re : Entity := root.entity in
+    let w0 : World :=
+        match find_named rw re "gem" {
+            Option.none => rw,
+            Option.some gem0 =>
+                let gem : Entity := gem0 in
+                let w1 : World := set_animator rw gem (animator gem_bob_local LoopMode.loop_ping_pong) in
+                insert_component w1 gem spin_name (Any.any { speed := 1.5, tilt := spark_tilt : Spin })
+        } in
+    let trig : Spawned := spawn_transform w0 (transform_new (v3_add p (v3_scale up 1.5)) quat_identity (vec3 1.0 1.0 1.0)) in
     let w2 : World := set_collider trig.world trig.entity (collider_trigger (shape_box (vec3 1.2 1.5 1.2))) in
     insert_component w2 trig.entity goal_name (Any.any { reached := false : Goal })
 
@@ -396,53 +468,9 @@ def spawn_goal (lk : Looks) (w : World) (p : Vec3) : World :=
 //
 // Hero identity and ability constants are in `hero.mo`.
 
-def x_axis : Vec3 := vec3 1.0 0.0 0.0
-
-def z_axis : Vec3 := vec3 0.0 0.0 1.0
-
-/// Xiaozhu: a round pink body, a flat snout with nostrils, dark eyes,
-/// floppy ears tipped forward, hooves and a curly tail. Parts are children
-/// of Mo's root, in Mo's frame (+z is the front; the body is centred 0.12
-/// below the root).
-def dress_xiaozhu (lk : Looks) (w : World) (e : Entity) : World :=
-    let w1 : World := named_part w e body_name (vec3 0.0 (0.0 - 0.12) 0.0) (vec3 1.0 0.95 1.0) lk.sphere lk.pink in
-    let w2 : World := part w1 e (vec3 0.0 (0.0 - 0.1) 0.46) (vec3 0.34 0.24 0.16) lk.sphere lk.snout in
-    let w3 : World := part w2 e (vec3 0.06 (0.0 - 0.1) 0.54) (vec3 0.05 0.08 0.02) lk.cube lk.dark in
-    let w4 : World := part w3 e (vec3 (0.0 - 0.06) (0.0 - 0.1) 0.54) (vec3 0.05 0.08 0.02) lk.cube lk.dark in
-    let w5 : World := part w4 e (vec3 0.15 0.1 0.42) (vec3 0.09 0.11 0.06) lk.sphere lk.dark in
-    let w6 : World := part w5 e (vec3 (0.0 - 0.15) 0.1 0.42) (vec3 0.09 0.11 0.06) lk.sphere lk.dark in
-    let ear : Quat := quat_from_axis_angle x_axis 0.5 in
-    let w7 : World := turned_part w6 e (vec3 0.22 0.36 0.12) (quat_mul (quat_from_axis_angle z_axis (0.0 - 0.35)) ear) (vec3 0.2 0.22 0.06) lk.cube lk.snout in
-    let w8 : World := turned_part w7 e (vec3 (0.0 - 0.22) 0.36 0.12) (quat_mul (quat_from_axis_angle z_axis 0.35) ear) (vec3 0.2 0.22 0.06) lk.cube lk.snout in
-    let w9 : World := part w8 e (vec3 0.2 (0.0 - 0.62) 0.06) (vec3 0.22 0.14 0.3) lk.cube lk.snout in
-    let w10 : World := part w9 e (vec3 (0.0 - 0.2) (0.0 - 0.62) 0.06) (vec3 0.22 0.14 0.3) lk.cube lk.snout in
-    let w11 : World := part w10 e (vec3 0.0 0.0 (0.0 - 0.52)) (vec3 0.12 0.12 0.12) lk.sphere lk.snout in
-    part w11 e (vec3 0.05 0.09 (0.0 - 0.56)) (vec3 0.08 0.08 0.08) lk.sphere lk.snout
-
-/// Xiaomao: a ginger body with a white muzzle and paws, green eyes, a pink
-/// nose, whiskers, pointed ears (cubes turned 45 degrees, half sunk into the
-/// head) and a tail held up behind.
-def dress_xiaomao (lk : Looks) (w : World) (e : Entity) : World :=
-    let w1 : World := named_part w e body_name (vec3 0.0 (0.0 - 0.12) 0.0) (vec3 0.95 1.0 0.95) lk.sphere lk.ginger in
-    let w2 : World := part w1 e (vec3 0.0 (0.0 - 0.14) 0.4) (vec3 0.36 0.24 0.2) lk.sphere lk.white in
-    let w3 : World := part w2 e (vec3 0.0 (0.0 - 0.05) 0.5) (vec3 0.08 0.06 0.05) lk.sphere lk.pink in
-    let w4 : World := part w3 e (vec3 0.15 0.1 0.41) (vec3 0.11 0.15 0.06) lk.sphere lk.green in
-    let w5 : World := part w4 e (vec3 (0.0 - 0.15) 0.1 0.41) (vec3 0.11 0.15 0.06) lk.sphere lk.green in
-    let w6 : World := part w5 e (vec3 0.15 0.1 0.44) (vec3 0.03 0.11 0.02) lk.cube lk.dark in
-    let w7 : World := part w6 e (vec3 (0.0 - 0.15) 0.1 0.44) (vec3 0.03 0.11 0.02) lk.cube lk.dark in
-    let w8 : World := part w7 e (vec3 0.24 (0.0 - 0.1) 0.44) (vec3 0.26 0.015 0.015) lk.cube lk.white in
-    let w9 : World := part w8 e (vec3 (0.0 - 0.24) (0.0 - 0.1) 0.44) (vec3 0.26 0.015 0.015) lk.cube lk.white in
-    let ear : Quat := quat_from_axis_angle z_axis 0.785 in
-    let w10 : World := turned_part w9 e (vec3 0.22 0.36 0.05) (quat_mul (quat_from_axis_angle z_axis (0.0 - 0.3)) ear) (vec3 0.2 0.2 0.08) lk.cube lk.ginger_dark in
-    let w11 : World := turned_part w10 e (vec3 (0.0 - 0.22) 0.36 0.05) (quat_mul (quat_from_axis_angle z_axis 0.3) ear) (vec3 0.2 0.2 0.08) lk.cube lk.ginger_dark in
-    let w12 : World := part w11 e (vec3 0.2 (0.0 - 0.62) 0.06) (vec3 0.22 0.14 0.3) lk.cube lk.white in
-    let w13 : World := part w12 e (vec3 (0.0 - 0.2) (0.0 - 0.62) 0.06) (vec3 0.22 0.14 0.3) lk.cube lk.white in
-    let w14 : World := turned_part w13 e (vec3 0.0 0.05 (0.0 - 0.62)) (quat_from_axis_angle x_axis (0.0 - 0.55)) (vec3 0.09 0.65 0.09) lk.cylinder lk.ginger in
-    part w14 e (vec3 0.0 0.36 (0.0 - 0.8)) (vec3 0.11 0.11 0.11) lk.sphere lk.ginger_dark
-
-/// Hero `h`'s parts on Mo's root `e`.
+/// Hero `h`'s parts under Mo's root `e`: the model file, not a part table.
 pub def dress_mo (lk : Looks) (h : I64) (w : World) (e : Entity) : World :=
-    if h == hero_xiaomao then dress_xiaomao lk w e else dress_xiaozhu lk w e
+    attach_model lk w e (if h == hero_xiaomao then "hero_xiaomao" else "hero_xiaozhu")
 
 /// Mo `e` re-dressed as hero `h`, in place: the old parts go, the new ones
 /// are added. The root (capsule, state, position) is untouched, so a switch
@@ -488,7 +516,7 @@ pub def crate_half : Vec3 := vec3 1.1 1.8 0.6
 def spawn_box (lk : Looks) (w : World) (bs : BoxSpec) : World :=
     let half : Vec3 := box_extents bs in
     let centre : Vec3 := v3_add (box_at bs) (vec3 0.0 half.y 0.0) in
-    let e : Spawned := shown w centre quat_identity (v3_scale half 2.0) lk.cube lk.wood in
+    let e : Spawned := spawn_model_at lk w "crate" centre quat_identity (v3_scale half 2.0) in
     insert_component (set_collider e.world e.entity (collider (shape_box half))) e.entity box_name (Any.any true)
 
 #[terminating]
@@ -502,9 +530,8 @@ def spawn_boxes (lk : Looks) (w : World) (ps : List BoxSpec) : World :=
 /// trigger the spin reaches.
 def spawn_switch (lk : Looks) (w : World) (sw : Switch) : World :=
     let p : Vec3 := switch_pos sw in
-    let pad : Spawned := shown w (v3_add p (vec3 0.0 0.1 0.0)) quat_identity (vec3 1.0 0.2 1.0) lk.cylinder lk.stone in
-    let orb : Spawned := shown pad.world (v3_add p (vec3 0.0 0.75 0.0)) quat_identity (vec3 0.45 0.45 0.45) lk.sphere lk.beacon in
-    let trig : Spawned := spawn_transform orb.world (transform_new (v3_add p (vec3 0.0 0.9 0.0)) quat_identity (vec3 1.0 1.0 1.0)) in
+    let root : Spawned := spawn_model_at lk w "switch" p quat_identity (vec3 1.0 1.0 1.0) in
+    let trig : Spawned := spawn_transform root.world (transform_new (v3_add p (vec3 0.0 0.9 0.0)) quat_identity (vec3 1.0 1.0 1.0)) in
     let w1 : World := set_collider trig.world trig.entity (collider_trigger (shape_sphere 1.0)) in
     insert_component w1 trig.entity switch_name (Any.any sw)
 
@@ -517,7 +544,7 @@ def spawn_switches (lk : Looks) (w : World) (sws : List Switch) : World :=
 
 /// A gate: a tall bar with a solid collider, tagged with its switch id.
 def spawn_gate (lk : Looks) (w : World) (g : Gate) : World :=
-    let e : Spawned := shown w (gate_pos g) quat_identity (v3_scale (gate_half g) 2.0) lk.cube lk.stone in
+    let e : Spawned := spawn_model_at lk w "gate" (gate_pos g) quat_identity (v3_scale (gate_half g) 2.0) in
     let w1 : World := set_collider e.world e.entity (collider (shape_box (gate_half g))) in
     insert_component w1 e.entity gate_name (Any.any g)
 
@@ -531,7 +558,7 @@ def spawn_gates (lk : Looks) (w : World) (gs : List Gate) : World :=
 /// A hazard bar: glowing (unlit), shuttling like a mover, a trigger on
 /// `layer_hazard`.
 def spawn_hazard (lk : Looks) (w : World) (h : Hazard) : World :=
-    let e : Spawned := shown w (hazard_at h) quat_identity (v3_scale (hazard_half h) 2.0) lk.cube lk.hazard in
+    let e : Spawned := spawn_model_at lk w "hazard" (hazard_at h) quat_identity (v3_scale (hazard_half h) 2.0) in
     let w1 : World := set_collider e.world e.entity
                           (collider_with_layers (collider_trigger (shape_box (hazard_half h))) layer_hazard layer_all) in
     let w2 : World := set_animator w1 e.entity (animator (shuttle_clip (hazard_at h) (hazard_to h)) LoopMode.loop_ping_pong) in
@@ -548,11 +575,23 @@ def spawn_hazards (lk : Looks) (w : World) (hs : List Hazard) : World :=
 /// player arriving from the start) and a small glowing marker above.
 def spawn_sign (lk : Looks) (w : World) (sg : Sign) : World :=
     let p : Vec3 := sign_at sg in
-    let pole : Spawned := shown w (v3_add p (vec3 0.0 0.6 0.0)) quat_identity (vec3 0.1 1.2 0.1) lk.cube lk.wood in
-    let board : Spawned := shown pole.world (v3_add p (vec3 0.0 1.25 0.0)) quat_identity (vec3 1.1 0.7 0.08) lk.cube lk.board in
-    let mark : Spawned := shown board.world (v3_add p (vec3 0.0 1.95 0.0)) spark_tilt (vec3 0.22 0.22 0.22) lk.cube lk.beacon in
-    let w1 : World := insert_component mark.world mark.entity spin_name (Any.any { speed := 1.5, tilt := spark_tilt : Spin }) in
-    insert_component w1 board.entity sign_name (Any.any sg)
+    let root : Spawned := spawn_model_at lk w "sign" p quat_identity (vec3 1.0 1.0 1.0) in
+    let rw : World := root.world in
+    let re : Entity := root.entity in
+    let w1 : World :=
+        match find_named rw re "mark" {
+            Option.none => rw,
+            Option.some mark0 =>
+                let mark : Entity := mark0 in
+                insert_component rw mark spin_name (Any.any { speed := 1.5, tilt := spark_tilt : Spin })
+        } in
+    match find_named w1 re "board" {
+        // A placeholder model has no named board: the root carries the sign.
+        Option.none => insert_component w1 re sign_name (Any.any sg),
+        Option.some board0 =>
+            let board : Entity := board0 in
+            insert_component w1 board sign_name (Any.any sg)
+    }
 
 #[terminating]
 def spawn_signs (lk : Looks) (w : World) (ss : List Sign) : World :=
@@ -590,7 +629,7 @@ def spawn_prop (lk : Looks) (w : World) (p : PropSpec) : World :=
     let b : RigidBody := body_from_collider c 1.0 in
     let s : Spawned := spawn_rigid_body w (transform_new (prop_at p) quat_identity (v3_scale half 2.0)) b in
     let w1 : World := set_collider s.world s.entity c in
-    set_mesh w1 s.entity (mesh_component lk.cube lk.wood)
+    attach_model lk w1 s.entity "prop"
 
 #[terminating]
 def spawn_props (lk : Looks) (w : World) (ps : List PropSpec) : World :=
@@ -598,24 +637,6 @@ def spawn_props (lk : Looks) (w : World) (ps : List PropSpec) : World :=
         List.empty => w,
         List.cons p rest => spawn_props lk (spawn_prop lk w p) rest
     }
-
-/// The robot's parts, under its root (local +y is up, +z its facing): a
-/// torso and head with a lit visor, arms, legs and antenna. `kind` 1 is the
-/// heavier brute.
-def dress_robot (lk : Looks) (w : World) (e : Entity) (kind : I64) : World :=
-    let big : F64 := if kind == 1 then 1.25 else 1.0 in
-    let s : F64 := big in
-    let w1 : World := part w e (vec3 0.0 (0.15 * s) 0.0) (vec3 (0.9 * s) (0.8 * s) (0.55 * s)) lk.cube lk.dark in
-    let w2 : World := part w1 e (vec3 0.0 (0.18 * s) (0.31 * s)) (vec3 (0.55 * s) (0.36 * s) (0.08 * s)) lk.cube lk.stone in
-    let w3 : World := part w2 e (vec3 0.0 (0.76 * s) 0.0) (vec3 (0.46 * s) (0.4 * s) (0.44 * s)) lk.cube lk.dark in
-    let w4 : World := part w3 e (vec3 0.0 (0.79 * s) (0.24 * s)) (vec3 (0.34 * s) (0.1 * s) (0.04 * s)) lk.cube lk.beacon in
-    let w5 : World := part w4 e (vec3 (0.13 * s) (1.03 * s) 0.0) (vec3 (0.05 * s) (0.22 * s) (0.05 * s)) lk.cylinder lk.hazard in
-    let w6 : World := part w5 e (vec3 (0.6 * s) (0.16 * s) 0.0) (vec3 (0.18 * s) (0.56 * s) (0.18 * s)) lk.cube lk.dark in
-    let w7 : World := part w6 e (vec3 (0.0 - 0.6 * s) (0.16 * s) 0.0) (vec3 (0.18 * s) (0.56 * s) (0.18 * s)) lk.cube lk.dark in
-    let w8 : World := part w7 e (vec3 (0.26 * s) (0.0 - 0.48 * s) 0.0) (vec3 (0.22 * s) (0.5 * s) (0.24 * s)) lk.cube lk.dark in
-    let w9 : World := part w8 e (vec3 (0.0 - 0.26 * s) (0.0 - 0.48 * s) 0.0) (vec3 (0.22 * s) (0.5 * s) (0.24 * s)) lk.cube lk.dark in
-    let w10 : World := part w9 e (vec3 (0.26 * s) (0.0 - 0.78 * s) (0.05 * s)) (vec3 (0.28 * s) (0.12 * s) (0.38 * s)) lk.cube lk.stone in
-    part w10 e (vec3 (0.0 - 0.26 * s) (0.0 - 0.78 * s) (0.05 * s)) (vec3 (0.28 * s) (0.12 * s) (0.38 * s)) lk.cube lk.stone
 
 /// An enemy at its ground point, standing 0.7 along the local up.
 def spawn_enemy (lk : Looks) (w : World) (spec : EnemySpec) (up : Vec3) : World :=
@@ -625,7 +646,7 @@ def spawn_enemy (lk : Looks) (w : World) (spec : EnemySpec) (up : Vec3) : World 
     let w1 : World := set_collider e.world e.entity
         (collider_with_layers (collider_trigger enemy_shape) layer_enemy layer_all) in
     let w2 : World := insert_component w1 e.entity enemy_name (Any.any (enemy_from_spec spec up)) in
-    dress_robot lk w2 e.entity (enemy_kind spec)
+    attach_model lk w2 e.entity (if enemy_kind spec == 1 then "robot_brute" else "robot_scout")
 
 #[terminating]
 def spawn_enemies (lk : Looks) (w : World) (lv : Level) (es : List EnemySpec) : World :=
@@ -641,12 +662,8 @@ pub def cannon_name : String := "mo.cannon"
 
 def spawn_cannon (lk : Looks) (w : World) (c : Cannon) (up : Vec3) : World :=
     let at : Vec3 := cannon_at c in
-    let pad : Spawned :=
-        shown w (v3_add at (v3_scale up 0.1)) (look_quat up (cannon_dir c)) (vec3 1.4 0.2 1.4)
-            lk.cylinder lk.stone in
-    let orb : Spawned :=
-        shown pad.world (v3_add at (v3_scale up 0.9)) quat_identity (vec3 0.5 0.5 0.5) lk.sphere lk.beacon in
-    insert_component orb.world orb.entity cannon_name (Any.any c)
+    let root : Spawned := spawn_model_at lk w "cannon" at (look_quat up (cannon_dir c)) (vec3 1.0 1.0 1.0) in
+    insert_component root.world root.entity cannon_name (Any.any c)
 
 #[terminating]
 def spawn_cannons (lk : Looks) (w : World) (lv : Level) (cs : List Cannon) : World :=

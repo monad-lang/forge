@@ -147,6 +147,24 @@ newest nightly; `monadup install <tag>` installs a specific one. Canopy and
 `sdl3` themselves are git motes in `mote.toml`, not part of the unpacked
 toolchain.
 
+**Do not bump to `5d8a69c2` (2026-12-08) yet.** Its `json` mote parses a
+fractional literal with `F64.bits_of_string`, whose `f64_of_string` native is
+host-only (`web_only_natives`), and `forge-app`/`forge-online` plus
+`jsonwebtoken` put that parser in every web build. Both `monad script
+web-build demo` and `mo-venture` then fail at `compile_loaded_modules_to_ir`
+with "native `f64_of_string` ... is not available on target
+`wasm32-unknown-unknown` (web)". The fix is upstream (a portable float path in
+the json parser); until then the toolchain pin stays at `74d9b3cf` and
+`monadup use nightly-2026-12-04-74d9b3cf`. `monadup update` prunes older
+nightlies, so reinstall it with `monadup install` before switching back.
+
+When the bump does happen: `frame_prims` is declared by both
+`canopy_desktop::widget_loop` (public) and `canopy_desktop::multi` (private),
+so name the declaring module explicitly (`use canopy_desktop::widget_loop
+{frame_prims}`; the shell already does). And a `monad check` cache written
+before the bump can report a cfg-gated name as missing (`std::io` declares no
+`IO.read_file_buf`); rerun that check once with `--no-cache`.
+
 If `monad fetch`/`monad update` dies in the git-mote checkout with a git-lfs
 smudge error on `fixtures/canopy/*.ppm`, rerun it with
 `GIT_LFS_SKIP_SMUDGE=1`. The bare mirror monad creates has no LFS remote, and
@@ -247,9 +265,15 @@ the reference bodies. The limits that bite when writing one:
   `use forge_app::input {Input}`. A bare `ok` collides with `Result.ok`.
 - **Mixing Forge and Canopy in one native binary** exposes whole-program
   collisions that per-mote `check` does not see: `Color` (`forge_render` vs
-  `canopy_paint`), `Transform` (`forge_scene` vs `canopy_text`) and `close`
-  (`forge_render::light` vs `sdl3`) were renamed at their declarations to
-  `RenderColor`, `NodeTransform` and `close_enough`; `run` or `Outcome` can
+  `canopy_paint`), `Transform` (`forge_scene` vs `canopy_text`), `Frame`
+  (`forge_app::app` vs `canopy::headless`), `Clip` (`forge_animate` vs
+  `canopy_raster`), `button_middle` (`forge_app::input` vs `sdl3::ffi`) and
+  the `clip`/`channel` constructors (`forge_animate` vs `canopy`/
+  `canopy_paint`) were renamed at their declarations to `RenderColor`,
+  `NodeTransform`, `AppFrame`, `AnimClip`, `input_button_middle`,
+  `anim_clip`, `anim_channel`, `GameTime` (`forge_schedule` vs
+  `canopy_desktop`), `SoftClipPoly` (`forge_soft` vs `forge_physics`' private
+  `ClipPoly`) and (`close`) `close_enough`; `run` or `Outcome` can
   resolve to `canopy_desktop`'s same-named def, so the native shell names its
   entry points `run_studio` / `StudioOutcome` and calls
   `canopy::event::dispatch_metrics` (the bare `dispatch` is private at this
@@ -268,10 +292,15 @@ the reference bodies. The limits that bite when writing one:
 
 ## Layout rules
 
-- `forge-webgl`, `forge_app::web` and `motes/forge-app/src/main.mo` are
-  **web-only**. `lib.mo` must not re-export `web.mo`, so the native test
-  binary never links WebGL externs. Put logic in native modules and test
-  it there; the web side gets only thin glue.
+- `forge-webgl` and the whole `motes/forge-app-web` mote (the Oak host,
+  `web.mo`/`online.mo`/`signin.mo` and its demo bin) are **web-only**. The
+  native `motes/forge-app` deliberately has none of them (and none of their
+  oak/web_wasm dependencies), so a native binary can link the App. Note that
+  `forge_online` -> `json` still pulls `parsec` at this pin, so a native
+  binary that also links `canopy_text` hits G41; the game host avoids
+  `canopy_desktop` for that reason.
+  Put logic in native modules and test it there; the web side gets only
+  thin glue.
 - `motes/forge-studio-native` is the desktop display. Its `lib.mo` re-exports
   the pure `model` and `view`; `shell.mo` is the one file
   that reaches SDL3 and `canopy_desktop`, so `monad test` never links SDL. The
@@ -279,6 +308,16 @@ the reference bodies. The limits that bite when writing one:
   perform IO and does not expose raw pointer/key events; keep that loop small
   and borrow Canopy's `to_canopy`/`dispatch_metrics`/`frame_prims`/
   `paint_font_images`/`show` rather than reimplementing them.
+- `games/mo-venture-native` is the game's native host (bin
+  `mo-venture-native`: App -> FramePlan -> `forge_soft` ->
+  `sdl3.upload`/`present`). It links no Canopy module: `canopy_text::Bytes`
+  cannot coexist with the `parsec::Bytes` that `forge_online` -> `json` pulls
+  in at this pin, and `canopy_raster::raster` names `canopy_text` even though
+  its manifest lists it only as a dev-dependency (G41). It is a separate mote
+  on purpose: `motes/forge-studio-native` depends on `clap` (which depends on
+  `parsec`), and mote dependencies are shared by all of a mote's bins, so a
+  game host must not sit beside a mote that names `parsec`. Its `src/main.mo`
+  owns the SDL event loop.
 - **The viewport is a two-pass paint.** The view always contains the keyed
   `viewport#image` element (handle 0 draws Canopy's placeholder). Pass 1 lays
   the view out, finds that key's rect, and either reuses `ViewportCache` (same
@@ -320,14 +359,28 @@ the reference bodies. The limits that bite when writing one:
   `.glb`; the page fetches the roster (`levels/index.json`) and each picked
   level's bytes with `Fetch.get_bytes` + `ByteBuf.to_list_own`, while native
   code reads the same files through `src/content.mo` (`IO.read_file_buf`).
+  Heroes, robots and reusable objects ship in `web/models/models.glb` (the
+  page fetches it as bytes; `put_models` on `CoopHooks` rebuilds the game's
+  `Looks`/`Assets` and the page re-runs renderer setup; native callers use
+  `src/model.mo` + `load_with_models`). A missing file keeps the
+  placeholder spawns. `world_to_gltf` writes an entity's `Name` as the node
+  name (models are identified by it); unnamed entities keep `entity <id>`,
+  so the level files' bytes are unchanged. Decode many meshes from one `.glb`
+  on web with `gltf_mesh_seq` (meshes in ascending index order; a `MeshCursor`
+  shares one buffer walk), not `gltf_mesh` per mesh: the per-accessor
+  `drop_bytes` from the buffer start allocated gigabytes in one web tick.
+  `bytes.mo`'s `read_le` has 1/2/4-byte fast paths for the same reason.
 - Backend-neutral rendering decisions go in `forge-render`
   (`frame_plan`). `forge-webgl` only executes a `FramePlan`; `motes/forge-soft`
   is the native CPU executor (RGBA8 + depth, flat shading) and the home of the
   first `#[kernel]`. It must not depend on Canopy: it returns a pixel buffer
   and the shell wraps it in `canopy_raster::Image`.
-- A game lives in `games/<name>`: game logic in native modules with tests,
-  a web bin `src/main.mo`. It builds its `App` with `forge_app` and names
-  engine types from their own motes (G12).
+- A game lives in `games/<name>`: game logic in native modules with tests.
+  It builds its `App` with `forge_app` and names engine types from their own
+  motes (G12). The browser bin lives in a sibling web-only mote
+  (`games/<name>-web`, as `games/mo-venture-web` does): a web bin inside the
+  game mote would put `forge_app_web`'s `oak_wasm` -> `parsec` closure in
+  every native dependent and break the native host (G41).
 - Collision is `forge-collide` (shapes, GJK/EPA, broad phase, queries,
   events, `move_and_slide`). Its tests are the fast loop (~30 s).
 - A module file cannot share a name with a directory in the same folder:

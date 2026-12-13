@@ -5,10 +5,10 @@
 //   devenv shell -- monad script web-build studio        # the glTF editor
 //   MONAD_SRC=/path/to/monad monad script web-build
 //
-// Apps: demo (motes/forge-app, bin forge-app-web, page web/), mo-venture
-// (games/mo-venture, bin mo-venture-web) and studio (motes/forge-studio, bin
-// forge-studio-web). The work is `forge_scripts::web`; this file declares the
-// clap spec and reports.
+// Apps: demo (motes/forge-app-web, bin forge-app-web, page web/), mo-venture
+// (games/mo-venture-web, bin mo-venture-web) and studio (motes/forge-studio,
+// bin forge-studio-web). The work is `forge_scripts::web`; this file declares
+// the clap spec and reports.
 
 use clap::spec {
     Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional, Cli.positional_optional,

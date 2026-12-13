@@ -45,7 +45,7 @@ pub use lib::level_gltf {level_to_gltf, level_of_gltf, level_to_glb, level_of_gl
 pub use lib::content {
     Catalog, CatalogEntry, catalog_of_text, catalog_entries, catalog_names,
     entry_name, entry_file, content_root, read_rel, read_bytes_rel, load_catalog, load_campaign,
-    load_level_bytes
+    load_level_bytes, load_models
 }
 
 pub use lib::levels {
@@ -70,8 +70,15 @@ pub use lib::mo {
     Carrier, carrier_name, carrier_at, carrier_delta, carriers_step, body_name
 }
 
+pub use lib::model {
+    Models, Model, ModelPart, models_empty, models_of_glb, models_list, models_warnings,
+    find_model, model_tag, model_parts, part_name, part_at, part_rot, part_scale, part_mesh, part_material
+}
+
 pub use lib::look {
-    Looks, Loaded, loaded_assets, loaded_looks, load, Spark, spark_name, spark_index_name, Post, post_name,
+    Looks, Loaded, loaded_assets, loaded_looks, loaded_models, load, load_with_models,
+    palette_material, spawn_model_at, attach_model,
+    Spark, spark_name, spark_index_name, Post, post_name,
     Goal, goal_name, Spin, spin_name, spawn_mo, level_world, spawn_level, clear_level, sun_name,
     dress_mo, redress_mo, spawn_mo_as, spawn_mo_as_up, spawn_level_as,
     box_name, switch_name, gate_name, crate_half, hazard_name, crumble_name, sign_name, layer_hazard, Crumble,
@@ -100,12 +107,14 @@ pub use lib::companion {
 pub use lib::controls {keys_intent, autopilot_pressed}
 
 pub use lib::game {
-    Campaign, campaign_name, world_campaign_opt, campaign_index, campaign_count, campaign_hero, world_hero, world_level,
+    Campaign, campaign_name, world_campaign_opt, world_set_campaign, campaign_put_models,
+    campaign_index, campaign_count, campaign_hero, world_hero, world_level,
     campaign_names, campaign_file, campaign_level_name, world_level_names, world_level_file,
     put_level, put_level_glb, put_index, export_level,
     world_level_index, campaign_step, select_level, banner_step, mo_rig, level_camera, mo_sun, sun_for, sky_rgb, intent_step, think_step, move_step, gravity_step, animate_level, spin_step,
     control_step, companion_now,
-    mo_venture_levels, mo_venture_on, mo_venture, mo_venture_levels_autopilot, mo_venture_autopilot
+    mo_venture_levels, mo_venture_levels_from, mo_venture_on, mo_venture, mo_venture_with_models,
+    mo_venture_levels_autopilot, mo_venture_autopilot
 }
 
 // Co-op: a guest's intent for the companion, and the state a host ships to

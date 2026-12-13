@@ -33,7 +33,7 @@ use lib::mo {
 use lib::rules {
     GameState, world_game_opt, game_new, game_sparks, game_total, game_falls, game_time, game_won
 }
-use lib::game {world_level, world_level_index, view_orbit, select_level, world_level_names, export_level, put_level, put_level_glb, put_index, world_level_file}
+use lib::game {world_level, world_level_index, view_orbit, select_level, world_level_names, export_level, put_level, put_level_glb, put_index, world_level_file, campaign_put_models}
 use forge_core::ecs {
     World, Entity, spawn, get_component_named, insert_component, Spawned
 }
@@ -41,6 +41,7 @@ use forge_core::query {query_entities}
 use forge_math {Vec3, v3_zero, vec3, f64_abs, f64_sqrt, v3_add, v3_scale}
 use forge_app {
     CoopHooks, coop_hooks, coop_hooks_with_levels, coop_hooks_with_index, coop_hooks_with_files,
+    coop_hooks_with_models,
     orbit_forward, orbit_right, input_key_held, input_key_pressed, input_axis, world_input
 }
 use forge_app::input {Input}
@@ -205,11 +206,13 @@ pub def coop_input_intent (world : World) (i : Input) : WireIntent :=
 
 /// Mo Venture's hooks for a co-op page.
 pub def mo_coop_hooks : CoopHooks :=
-    coop_hooks_with_files
-        (coop_hooks_with_index
-            (coop_hooks_with_levels
-                (coop_hooks coop_state_text apply_state_text world_set_guest_intent
-                    world_clear_guest_intent coop_input_intent)
-                world_level_names select_level export_level put_level)
-            world_level_index)
-        put_level_glb put_index world_level_file
+    coop_hooks_with_models
+        (coop_hooks_with_files
+            (coop_hooks_with_index
+                (coop_hooks_with_levels
+                    (coop_hooks coop_state_text apply_state_text world_set_guest_intent
+                        world_clear_guest_intent coop_input_intent)
+                    world_level_names select_level export_level put_level)
+                world_level_index)
+            put_level_glb put_index world_level_file)
+        campaign_put_models

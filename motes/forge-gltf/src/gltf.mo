@@ -640,6 +640,150 @@ def primitive_mesh (g : GltfIn) (prim : Jv) : Result String (Pair MeshData I64) 
             }
     }
 
+/// A walk position into one buffer: the byte offset and the list tail there.
+/// Meshes are decoded in ascending offset order (`gltf_mesh_seq`), so each
+/// accessor continues from the previous one instead of re-walking the whole
+/// buffer. That re-walk allocated ~2.4 GiB in one web tick for a 326 KB
+/// model BIN (100 accessors x an average 160 KB drop).
+pub struct MeshCursor {
+    buffer : I64,
+    at : I64,
+    tail : List U8,
+    has : Bool
+}
+
+pub instance Copy MeshCursor {
+    def copy (c : MeshCursor) : Pair MeshCursor MeshCursor := Pair.pair c c
+}
+
+pub def mesh_cursor_empty : MeshCursor :=
+    { buffer := 0, at := 0, tail := List.empty, has := false : MeshCursor }
+
+def decode_accessor_tail (rest : List U8) (buffer_ix : I64) (start : I64) (ct : I64)
+    (count : I64) (comps : I64) (size : I64) : Pair (List F64) MeshCursor :=
+    let want : I64 := I64.mul count comps in
+    let t : Took := (if ct == 5126 then take_f32 rest want else take_uint rest want size) in
+    Pair.pair (took_values t) { buffer := buffer_ix,
+                                 at := I64.add start (I64.mul want size),
+                                 tail := t.rest, has := true : MeshCursor }
+
+/// Accessor `i`'s document node (`Jv.jnull` when the index is absent; a
+/// null node decodes to "unsupported accessor type", the same failure the
+/// non-cursor path reports).
+def accessor_doc (g : GltfIn) (i : I64) : Jv :=
+    match nth (jv_list_of g.doc "accessors") i {
+        Option.none => Jv.jnull,
+        Option.some a => a
+    }
+
+/// Accessor `acc`'s values, continuing from `c0` when the accessor is at or
+/// after it and in the same buffer.
+def accessor_values_cur (g : GltfIn) (acc : Jv) (c0 : MeshCursor) : Result String (Pair (List F64) MeshCursor) :=
+    let ct : I64 := jv_int_or acc "componentType" 0 in
+    let comps : I64 := comps_of (jv_str_or acc "type" "") in
+    let count : I64 := jv_int_or acc "count" 0 in
+    let size : I64 := size_of ct in
+    if comps == 0 || size == 0 then Result.err "unsupported accessor type"
+    else
+        match nth (jv_list_of g.doc "bufferViews") (jv_int_or acc "bufferView" (0 - 1)) {
+            Option.none => Result.ok (Pair.pair (zeros (count * comps)) c0),
+            Option.some view0 =>
+                let view : Jv := view0 in
+                let stride : I64 := jv_int_or view "byteStride" 0 in
+                if stride > 0 && Bool.not (stride == size * comps) then Result.err "interleaved buffer views are not supported"
+                else
+                    let buffer_ix : I64 := jv_int_or view "buffer" 0 in
+                    let start : I64 := jv_int_or view "byteOffset" 0 + jv_int_or acc "byteOffset" 0 in
+                    if c0.has && buffer_ix == c0.buffer && start >= c0.at
+                    then
+                        let rest : List U8 := drop_bytes c0.tail (I64.sub start c0.at) in
+                        Result.ok (decode_accessor_tail rest buffer_ix start ct count comps size)
+                    else
+                        match List.get buffer_ix g.buffers {
+                            Option.none => Result.err "missing buffer",
+                            Option.some bytes =>
+                                let rest : List U8 := drop_bytes bytes start in
+                                Result.ok (decode_accessor_tail rest buffer_ix start ct count comps size)
+                        }
+        }
+
+def attr_or_cur (g : GltfIn) (attrs : Jv) (name : String) (fallback : List F64) (c0 : MeshCursor)
+    : Result String (Pair (List F64) MeshCursor) :=
+    match jv_get attrs name {
+        Option.none => Result.ok (Pair.pair fallback c0),
+        Option.some ix =>
+            match jv_as_num ix {
+                Option.none => Result.ok (Pair.pair fallback c0),
+                Option.some k => accessor_values_cur g (accessor_doc g (F64.to_i64 k)) c0
+            }
+    }
+
+def primitive_mesh_cur (g : GltfIn) (prim : Jv) (c0 : MeshCursor)
+    : Result String (Pair MeshCursor (Pair MeshData I64)) :=
+    match jv_get prim "attributes" {
+        Option.none => Result.err "a primitive without attributes",
+        Option.some attrs0 =>
+            let attrs : Jv := attrs0 in
+            match attr_or_cur g attrs "POSITION" List.empty c0 {
+                Result.err e => Result.err e,
+                Result.ok pc =>
+                    match pc {
+                        Pair.pair pos0 c1 =>
+                            let sp : Shared (List F64) := Shared.of pos0 in
+                            let n : I64 := I64.div (List.length (Shared.get sp)) 3 in
+                            if n == 0 then Result.err "a primitive without positions"
+                            else
+                                match attr_or_cur g attrs "NORMAL" (ups n) c1 {
+                                    Result.err e => Result.err e,
+                                    Result.ok nc =>
+                                        match nc {
+                                            Pair.pair nrm c2 =>
+                                                match attr_or_cur g attrs "TEXCOORD_0" (zeros (2 * n)) c2 {
+                                                    Result.err e => Result.err e,
+                                                    Result.ok uc =>
+                                                        match uc {
+                                                            Pair.pair uv c3 =>
+                                                                match jv_get prim "indices" {
+                                                                    Option.none =>
+                                                                        Result.ok (Pair.pair c3
+                                                                            (Pair.pair (mesh_data (interleave (Clone.clone sp) uv nrm List.empty) (range_go 0 n))
+                                                                                (jv_int_or prim "material" (0 - 1)))),
+                                                                    Option.some k =>
+                                                                        match accessor_values_cur g (accessor_doc g (F64.to_i64 (jv_as_num_or k))) c3 {
+                                                                            Result.err e => Result.err e,
+                                                                            Result.ok ic =>
+                                                                                match ic {
+                                                                                    Pair.pair idx0 c4 =>
+                                                                                        Result.ok (Pair.pair c4
+                                                                                            (Pair.pair (mesh_data (interleave (Clone.clone sp) uv nrm List.empty) (to_ints idx0))
+                                                                                                (jv_int_or prim "material" (0 - 1))))
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                    }
+            }
+    }
+
+/// Mesh `i`'s first triangle primitive, decoded after cursor `c0` (see
+/// `MeshCursor`); answers the advanced cursor.
+pub def gltf_mesh_seq (g : GltfIn) (c0 : MeshCursor) (i : I64)
+    : Result String (Pair MeshCursor (Pair MeshData I64)) :=
+    match nth (jv_list_of g.doc "meshes") i {
+        Option.none => Result.err (String.concat "no mesh " (I64.to_string i)),
+        Option.some mesh =>
+            match List.first (jv_list_of mesh "primitives") {
+                Option.none => Result.err "a mesh without primitives",
+                Option.some prim0 =>
+                    let prim : Jv := prim0 in
+                    if Bool.not (jv_int_or prim "mode" 4 == 4) then Result.err "only triangle primitives are supported"
+                    else primitive_mesh_cur g prim c0
+            }
+    }
+
 def jv_as_num_or (j : Jv) : F64 :=
     match jv_as_num j { Option.some n => n, Option.none => 0.0 - 1.0 }
 

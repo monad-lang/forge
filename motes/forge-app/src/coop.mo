@@ -17,6 +17,7 @@
 use std::derive {derive_copy, derive_clone}
 use init::copy {Copy}
 use forge_core::ecs {World}
+use forge_render {Assets}
 use lib::input {Input}
 use forge_online::{
     NetMsg, WireState, WireIntent, wire_neutral, net_encode, net_decode, coop_protocol,
@@ -350,6 +351,10 @@ pub struct CoopHooks {
     /// Adopt a shipped `index.json`: the roster's names, in order, and the
     /// file each level lives in.
     put_index : World -> String -> World,
+    /// Adopt a model library file (`models.glb`): the game rebuilds its
+    /// asset tables and answers them for the renderer to upload (`none`: the
+    /// game has no models).
+    put_models : World -> List U8 -> Pair World (Option Assets),
     /// The file a campaign index lives in ("" when the game has no catalog;
     /// the page then uses `<i+1>.glb`).
     level_file : World -> I64 -> String,
@@ -373,6 +378,7 @@ pub def coop_hooks
       select_level := (fn (w : World) (_i : I64) => w), export_level := (fn (_w : World) => ""),
       put_level := (fn (w : World) (_i : I64) (_t : String) => Pair.pair w "this game loads no levels"),
       put_level_glb := (fn (w : World) (_i : I64) (_b : List U8) => Pair.pair w "this game loads no levels"),
+      put_models := (fn (w : World) (_b : List U8) => Pair.pair w (Option.none : Option Assets)),
       put_index := (fn (w : World) (_t : String) => w),
       level_file := (fn (_w : World) (_i : I64) => ""),
       level_index := (fn (_w : World) => 0) : CoopHooks }
@@ -404,6 +410,14 @@ pub def coop_hooks_with_files (h : CoopHooks)
 
 pub def coop_put_level_glb (h : CoopHooks) (w : World) (i : I64) (bytes : List U8) : Pair World String :=
     h.put_level_glb w i bytes
+
+/// `h` with the model library loader (see `put_models`).
+pub def coop_hooks_with_models (h : CoopHooks)
+    (put_models : World -> List U8 -> Pair World (Option Assets)) : CoopHooks :=
+    { h with put_models := put_models }
+
+pub def coop_put_models (h : CoopHooks) (w : World) (bytes : List U8) : Pair World (Option Assets) :=
+    h.put_models w bytes
 
 pub def coop_put_index (h : CoopHooks) (w : World) (text : String) : World := h.put_index w text
 

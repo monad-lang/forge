@@ -130,7 +130,12 @@ pub def levels_check (root : String) : IO I64 := do {
         else IO.pure 0;
     let c : I64 := built;
     if Bool.not (status_ok c) then IO.pure c
-    else exec_cmd tool ["check", String.concat root "/games/mo-venture/web/levels"]
+    else do {
+        let lv <- exec_cmd tool ["check", String.concat root "/games/mo-venture/web/levels"];
+        if status_ok lv
+        then exec_cmd tool ["check-models", String.concat root "/games/mo-venture/web/models"]
+        else IO.pure lv
+    }
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────

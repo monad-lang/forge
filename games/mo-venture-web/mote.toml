@@ -1,0 +1,22 @@
+[mote]
+name = "mo_venture_web"
+version = "0.1.0"
+edition = "2026"
+
+# The browser bin: the three exports the page loader calls, over the game in
+# `games/mo-venture`. Keeping it in its own web-only mote is what lets the
+# native host (`motes/forge-studio-native`, bin `mo-venture-native`) link the
+# game without the browser stack: `forge_app_web` reaches `oak_wasm` ->
+# `parsec`, whose `Bytes` then collides with `canopy_text`'s in one native
+# binary (PLAN.md G41). `games/mo-venture` itself now has no web-only code.
+targets = ["web"]
+
+[[bin]]
+name = "mo-venture-web"
+path = "src/main.mo"
+
+[dependencies.mo_venture]
+path = "../mo-venture"
+
+[dependencies.forge_app_web]
+workspace = true

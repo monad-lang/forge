@@ -34,7 +34,7 @@ use lib::input {
     Input, input_empty, input_apply, input_apply_all, input_end_frame, world_input, world_set_input,
     input_axis, input_button_held, input_delta_x, input_delta_y, input_wheel_delta, input_look_dx, input_look_dy,
     input_key_down, input_pointer_move, input_pointer_down, input_wheel,
-    button_secondary, button_middle, button_primary
+    button_secondary, input_button_middle, button_primary
 }
 
 /// Radians per pixel of drag.
@@ -199,7 +199,7 @@ pub def orbit_touch_gain : F64 := 1.4
 
 /// One frame of control: drag/keys rotate, the wheel zooms.
 pub def orbit_update (o : Orbit) (i : Input) (dt : F64) : Orbit :=
-    let dragging : Bool := input_button_held i button_secondary || input_button_held i button_middle in
+    let dragging : Bool := input_button_held i button_secondary || input_button_held i input_button_middle in
     // A touch drag on the canvas (`input_look`) turns the camera like a
     // secondary-button drag; a thumb moves less than a mouse, hence the gain.
     let drag_x : F64 := (if dragging then input_delta_x i else 0.0) + input_look_dx i * orbit_touch_gain in
@@ -240,7 +240,7 @@ pub def orbit_zoom (o : Orbit) (i : Input) : Orbit :=
 /// pans the target, the wheel zooms, Q/E and R/F rotate. The primary button
 /// stays free for picking.
 pub def orbit_nav_update (o : Orbit) (i : Input) (dt : F64) : Orbit :=
-    if input_button_held i button_middle
+    if input_button_held i input_button_middle
     then orbit_pan (orbit_zoom o i) (input_delta_x i) (input_delta_y i)
     else orbit_update o i dt
 
@@ -454,7 +454,7 @@ def test_secondary_drag_rotates : Bool :=
 def test_middle_drag_pans_without_rotating : Bool :=
     let i : Input :=
         input_apply_all input_empty
-            [input_pointer_move 100.0 100.0, input_pointer_down button_middle 100.0 100.0,
+            [input_pointer_move 100.0 100.0, input_pointer_down input_button_middle 100.0 100.0,
              input_pointer_move 150.0 120.0] in
     let o : Orbit := orbit_nav_update o0 i 0.016 in
     let t : Vec3 := orbit_target o in
@@ -473,7 +473,7 @@ def test_secondary_drag_still_rotates_in_nav : Bool :=
 def test_nav_wheel_zooms_while_panning : Bool :=
     let i : Input :=
         input_apply_all input_empty
-            [input_pointer_move 100.0 100.0, input_pointer_down button_middle 100.0 100.0,
+            [input_pointer_move 100.0 100.0, input_pointer_down input_button_middle 100.0 100.0,
              input_wheel 100.0] in
     near (orbit_distance (orbit_nav_update o0 i 0.016)) 11.5
 

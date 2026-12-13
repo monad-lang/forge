@@ -1,5 +1,5 @@
 // forge-schedule: ScheduleState stages, System registration, conflict-based
-// batching, the Schedule builder, fixed timestep and the Time resource.
+// batching, the Schedule builder, fixed timestep and the GameTime resource.
 // Phase 4, see ../../../PLAN.md.
 //
 // Systems carry a `WorldM Id Unit` computation, so the whole schedule is PURE
@@ -24,7 +24,7 @@ pub use lib::schedule {
     schedule_len, systems_in_stage, stage_system_count, stage_batches,
     run_systems, run_stage, run_schedule, run_schedule_pure, run_fixed_steps,
     run_schedule_timed, run_frame,
-    Time, time_new, time_advance, time_elapsed, time_delta, time_fixed_steps,
+    GameTime, time_new, time_advance, time_elapsed, time_delta, time_fixed_steps,
     time_accumulator, time_fixed_delta,
     time_name, default_fixed_delta, world_time_opt, world_time, world_set_time,
     world_advance_time

@@ -39,19 +39,19 @@ use forge_render {
     mesh_cylinder, mesh_quad, material_flat, material_textured, texture_from_url,
     mesh_component, set_mesh, MeshHandle, MaterialHandle
 }
-use lib::app {
+use forge_app::app {
     App, app_new, app_add_system, app_set_assets, app_set_initial_world,
     app_set_clear_color, CameraRig, camera_rig
 }
-use lib::input {Input, world_input, input_axis, input_key_held}
-use lib::orbit {
+use forge_app::input {Input, world_input, input_axis, input_key_held}
+use forge_app::orbit {
     Orbit, orbit_new, orbit_rig, orbit_forward, orbit_right, world_orbit_opt, app_add_orbit_camera
 }
 use lib::web {web_mount, web_dispatch, web_tick}
-use lib::coop {coop_hooks_none}
+use forge_app::coop {coop_hooks_none}
 use forge_collide {Collider, collider, shape_box, set_collider}
 use forge_animate {
-    Easing, Property, key_vec3, track, channel, Clip, clip, animator, LoopMode, set_animator, animate_system
+    Easing, Property, key_vec3, track, anim_channel, AnimClip, anim_clip, animator, LoopMode, set_animator, animate_system
 }
 
 // ── Spin ────────────────────────────────────────────────────────────
@@ -196,8 +196,8 @@ def load : Loaded :=
 
 /// The gold cube bobs on its arm: up 0.3 and back, a forge-animate clip
 /// played ping-pong (Phase 11).
-def bob : Clip :=
-    clip [channel "" (track Property.prop_translation
+def bob : AnimClip :=
+    anim_clip [anim_channel "" (track Property.prop_translation
             [key_vec3 0.0 (vec3 0.0 0.8 0.0) Easing.linear, key_vec3 0.8 (vec3 0.0 1.1 0.0) Easing.sine_in_out])]
          []
 

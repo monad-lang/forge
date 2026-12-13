@@ -23,7 +23,7 @@ pub use lib::app {
     app_set_renderer, app_set_camera, app_set_clear_color, app_set_initial_world, app_set_light,
     app_set_frames, app_add_plugin, app_add_system,
     app_assets, app_fixed_delta, app_set_assets, app_set_fixed_delta,
-    Frame, frame_world, frame_commands, app_frame, app_frame_dt, app_frame_input, app_frame_viewed, app_plan,
+    AppFrame, frame_world, frame_commands, app_frame, app_frame_dt, app_frame_input, app_frame_viewed, app_plan,
     app_step, app_run, demo_app, spawn_one
 }
 
@@ -31,7 +31,7 @@ pub use lib::input {
     Input, InputEvent, input_empty, input_apply, input_apply_all, input_end_frame,
     input_key_down, input_key_up, input_pointer_move, input_pointer_down, input_pointer_up,
     input_pointer_leave, input_wheel, input_focus_lost, input_wheel_pixels, input_is_scroll_key,
-    button_primary, button_middle, button_secondary,
+    button_primary, input_button_middle, button_secondary,
     input_key_held, input_key_pressed, input_key_released,
     input_button_held, input_button_pressed, input_button_released,
     input_pointer_x, input_pointer_y, input_delta_x, input_delta_y, input_wheel_delta,
@@ -75,5 +75,6 @@ pub use lib::coop {
     intent_of_input, encode_state, end_session, coop_protocol_name,
     CoopHooks, coop_hooks, coop_hooks_none, coop_hooks_with_levels, coop_level_names, coop_select_level, coop_export_level, coop_put_level, coop_hooks_with_index, coop_level_index, coop_state_text_of, coop_apply_state_text,
     coop_hooks_with_files, coop_put_level_glb, coop_put_index, coop_level_file,
+    coop_hooks_with_models, coop_put_models,
     coop_set_guest_intent, coop_clear_guest, coop_intent_of_input
 }

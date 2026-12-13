@@ -1,4 +1,4 @@
-// forge-schedule: the `Schedule` builder, stage execution, and `Time`.
+// forge-schedule: the `Schedule` builder, stage execution, and `GameTime`.
 //
 // Systems run in REGISTRATION order within a stage -- correctness first. The
 // conflict-based `batches` from `system.mo` are exposed as metadata
@@ -22,7 +22,7 @@ use init::id {Id}
 use lib::system {
     ScheduleState, start_s, update_s, fixed_update_s, render_s, cleanup_s,
     all_stages, stage_ordinal, System, system_new, system_run, system_in_stage,
-    Clock, clock_advance, system_noop, batches
+    Clock, clock_advance, Step, system_noop, batches
 }
 
 // ── Test systems ────────────────────────────────────────────────────
@@ -152,13 +152,13 @@ def run_timed_go (world : World) (sch : Schedule) (stages : List ScheduleState) 
 pub def run_schedule_timed (world : World) (sch : Schedule) (fixed_steps : I64) : World :=
     run_timed_go world sch all_stages fixed_steps
 
-// ── Time ────────────────────────────────────────────────────────────
+// ── GameTime ────────────────────────────────────────────────────────────
 
 /// The frame clock resource: elapsed wall time, the last delta, the fixed step,
 /// the leftover accumulator, and how many fixed steps the last advance asked
 /// for.
 #[derive Copy Clone Debug]
-pub struct Time {
+pub struct GameTime {
     elapsed : F64,
     delta : F64,
     fixed_delta : F64,
@@ -166,33 +166,33 @@ pub struct Time {
     fixed_steps : I64
 }
 
-pub def time_new (fixed_delta : F64) : Time :=
+pub def time_new (fixed_delta : F64) : GameTime :=
     { elapsed := 0.0, delta := 0.0, fixed_delta := fixed_delta,
       accumulator := 0.0, fixed_steps := 0
-      : Time }
+      : GameTime }
 
 /// Advance the clock by `dt`; `fixed_steps` is what the fixed stage should run.
-pub def time_advance (t : Time) (dt : F64) : Time :=
+pub def time_advance (t : GameTime) (dt : F64) : GameTime :=
     let c : Clock := { accumulator := t.accumulator, fixed_delta := t.fixed_delta : Clock } in
-    let s := clock_advance c dt in
+    let s : Step := clock_advance c dt in
     { elapsed := t.elapsed + dt,
       delta := dt,
       fixed_delta := t.fixed_delta,
       accumulator := s.clock.accumulator,
       fixed_steps := s.steps
-      : Time }
+      : GameTime }
 
-pub def time_elapsed (t : Time) : F64 := t.elapsed
+pub def time_elapsed (t : GameTime) : F64 := t.elapsed
 
-pub def time_delta (t : Time) : F64 := t.delta
+pub def time_delta (t : GameTime) : F64 := t.delta
 
-pub def time_fixed_steps (t : Time) : I64 := t.fixed_steps
+pub def time_fixed_steps (t : GameTime) : I64 := t.fixed_steps
 
-pub def time_accumulator (t : Time) : F64 := t.accumulator
+pub def time_accumulator (t : GameTime) : F64 := t.accumulator
 
-pub def time_fixed_delta (t : Time) : F64 := t.fixed_delta
+pub def time_fixed_delta (t : GameTime) : F64 := t.fixed_delta
 
-// ── Time as a world resource ────────────────────────────────────────
+// ── GameTime as a world resource ────────────────────────────────────────
 //
 // A system is a `WorldM` computation and sees only the `World`, so the frame
 // clock has to live IN the world for a system to read `dt`. forge-core has no
@@ -204,10 +204,10 @@ pub def time_name : String := "forge.time"
 /// The default fixed step: 60 Hz.
 pub def default_fixed_delta : F64 := 1.0 / 60.0
 
-def as_time (v : Any) : Time :=
-    match v { Any.any x => let t : Time := x in t }
+def as_time (v : Any) : GameTime :=
+    match v { Any.any x => let t : GameTime := x in t }
 
-def time_of (world : World) (holder : Option Entity) : Option Time :=
+def time_of (world : World) (holder : Option Entity) : Option GameTime :=
     match holder {
         Option.none => Option.none,
         Option.some e =>
@@ -218,22 +218,22 @@ def time_of (world : World) (holder : Option Entity) : Option Time :=
     }
 
 /// The world's clock, if one has been installed.
-pub def world_time_opt (world : World) : Option Time :=
+pub def world_time_opt (world : World) : Option GameTime :=
     time_of world (List.first (query_entities world [time_name] []))
 
 /// The world's clock (a fresh 60 Hz clock when none is installed).
-pub def world_time (world : World) : Time :=
+pub def world_time (world : World) : GameTime :=
     match world_time_opt world {
         Option.some t => t,
         Option.none => time_new default_fixed_delta
     }
 
-def spawn_time (world : World) (t : Time) : World :=
+def spawn_time (world : World) (t : GameTime) : World :=
     let s : Spawned := spawn world [Pair.pair time_name (Any.any t)] in
     s.world
 
 /// Install or replace the world's clock.
-pub def world_set_time (world : World) (t : Time) : World :=
+pub def world_set_time (world : World) (t : GameTime) : World :=
     match List.first (query_entities world [time_name] []) {
         Option.some e => insert_component world e time_name (Any.any t),
         Option.none => spawn_time world t
@@ -242,7 +242,7 @@ pub def world_set_time (world : World) (t : Time) : World :=
 /// Advance the world's clock by `dt` seconds, installing one (with
 /// `fixed_delta`) on first use.
 pub def world_advance_time (world : World) (fixed_delta : F64) (dt : F64) : World :=
-    let t : Time :=
+    let t : GameTime :=
         match world_time_opt world {
             Option.some t0 => t0,
             Option.none => time_new fixed_delta
@@ -311,19 +311,19 @@ def test_stage_batches_metadata : Bool :=
 
 #[test]
 def test_time_first_advance_below_step : Bool :=
-    let t : Time := time_advance (time_new 0.1) 0.05 in
+    let t : GameTime := time_advance (time_new 0.1) 0.05 in
     I64.beq (time_fixed_steps t) 0
 
 #[test]
 def test_time_advance_accumulates : Bool :=
-    let t1 : Time := time_advance (time_new 0.1) 0.06 in
-    let t2 : Time := time_advance t1 0.06 in
+    let t1 : GameTime := time_advance (time_new 0.1) 0.06 in
+    let t2 : GameTime := time_advance t1 0.06 in
     I64.beq (time_fixed_steps t2) 1
 
 #[test]
 def test_time_elapsed_grows : Bool :=
-    let t1 : Time := time_advance (time_new 0.1) 0.25 in
-    let t2 : Time := time_advance t1 0.25 in
+    let t1 : GameTime := time_advance (time_new 0.1) 0.25 in
+    let t2 : GameTime := time_advance t1 0.25 in
     time_elapsed t2 > 0.4999 && time_elapsed t2 < 0.5001
 
 #[test]

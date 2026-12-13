@@ -6,7 +6,7 @@
 // `Input` in the world before the frame runs (`app_frame_input`), and calls
 // `input_end_frame` once the frame is done. Systems read it with
 // `world_input`, the same singleton-entity resource pattern forge-schedule
-// uses for `Time`.
+// uses for `GameTime`.
 //
 // Keys are named by their PHYSICAL code (`KeyboardEvent.code`: "KeyW",
 // "ArrowLeft", "Space"), so WASD stays WASD on any keyboard layout. Pointer
@@ -78,7 +78,7 @@ pub def input_focus_lost : InputEvent := focus_lost_ev
 /// Pointer button numbers.
 pub def button_primary : I64 := 0
 
-pub def button_middle : I64 := 1
+pub def input_button_middle : I64 := 1
 
 pub def button_secondary : I64 := 2
 

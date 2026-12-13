@@ -1,0 +1,78 @@
+[mote]
+name = "forge_app_web"
+version = "0.1.0"
+edition = "2026"
+
+# The browser host: an Oak program over `forge_app`'s native App. It reaches
+# `web_wasm`/`oak_wasm`/`oak` externs that exist only on the browser target,
+# so this mote is web-only. Keeping it apart from `motes/forge-app` is what
+# lets a native binary (the Studio, the native game host) link `forge_app`
+# without loading the web stack -- and without its `oak_wasm` -> `parsec`
+# dependency, whose `Bytes` collides with `canopy_text`'s (PLAN.md G41).
+targets = ["web"]
+
+[[bin]]
+name = "forge-app-web"
+path = "src/main.mo"
+
+# The native App the page drives, and the engine vocabulary it names (G12).
+[dependencies.forge_app]
+workspace = true
+
+[dependencies.forge_core]
+workspace = true
+
+[dependencies.forge_math]
+workspace = true
+
+[dependencies.forge_schedule]
+workspace = true
+
+[dependencies.forge_scene]
+workspace = true
+
+[dependencies.forge_render]
+workspace = true
+
+[dependencies.forge_collide]
+workspace = true
+
+[dependencies.forge_animate]
+workspace = true
+
+[dependencies.forge_webgl]
+workspace = true
+
+[dependencies.forge_gltf]
+workspace = true
+
+[dependencies.forge_online]
+workspace = true
+
+# Keys are `use`-spelled, so `_` not `-` (directories keep their hyphens).
+[dependencies.json]
+workspace = true
+
+[dependencies.web_event]
+workspace = true
+
+[dependencies.oak]
+workspace = true
+
+[dependencies.oak_ui]
+workspace = true
+
+[dependencies.oak_wasm]
+workspace = true
+
+[dependencies.web_wasm]
+workspace = true
+
+[dependencies.atproto_common]
+workspace = true
+
+[dependencies.atproto_oauth]
+workspace = true
+
+[dependencies.atproto_web]
+workspace = true

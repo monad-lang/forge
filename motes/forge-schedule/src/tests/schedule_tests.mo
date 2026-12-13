@@ -2,7 +2,7 @@
 //
 // The in-file unit tests cover each module; these drive the whole pipeline the
 // way the app will: build a schedule out of `WorldM` systems, run it for
-// frames, and advance the `Time` resource.
+// frames, and advance the `GameTime` resource.
 
 use lib::{
     ScheduleState, update_s, fixed_update_s, render_s, start_s, cleanup_s,
@@ -11,7 +11,7 @@ use lib::{
     system_in_stage, schedule_len, systems_in_stage, stage_system_count,
     Schedule, empty_schedule, add_system, add_system_to, run_schedule_pure,
     run_fixed_steps, run_stage, stage_batches,
-    Time, time_new, time_advance, time_elapsed, time_fixed_steps
+    GameTime, time_new, time_advance, time_elapsed, time_fixed_steps
 }
 use forge_core::ecs {
     World, Spawned, spawn, empty_world, world_entity_count, despawn
@@ -65,17 +65,17 @@ def test_a_system_that_spawns_and_despawns_leaves_no_entities : Bool :=
 def test_frame_loop_accumulates_fixed_steps : Bool :=
     let sch : Schedule :=
         add_system empty_schedule (system_new "fixed" fixed_update_s [] [] spawn_one) in
-    let t0 : Time := time_new 0.1 in
+    let t0 : GameTime := time_new 0.1 in
     // 0.35s at a 0.1s fixed step asks for 3 steps.
-    let t1 : Time := time_advance t0 0.35 in
+    let t1 : GameTime := time_advance t0 0.35 in
     I64.beq (time_fixed_steps t1) 3
         && I64.beq (world_entity_count (run_fixed_steps empty_world sch (time_fixed_steps t1))) 3
 
 #[test]
 def test_time_advances_over_many_frames : Bool :=
-    let t1 : Time := time_advance (time_new 0.1) 0.06 in
-    let t2 : Time := time_advance t1 0.06 in
-    let t3 : Time := time_advance t2 0.06 in
+    let t1 : GameTime := time_advance (time_new 0.1) 0.06 in
+    let t2 : GameTime := time_advance t1 0.06 in
+    let t3 : GameTime := time_advance t2 0.06 in
     // 0.18s total at a 0.1s step: exactly one fixed step fires, on t2.
     time_elapsed t3 > 0.1799 && time_elapsed t3 < 0.1801
         && I64.beq (time_fixed_steps t1) 0

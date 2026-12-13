@@ -1,6 +1,6 @@
 // forge-animate: clips and the `Animator` component.
 //
-// A `Clip` is a set of channels, each one track driving one property of
+// An `AnimClip` is a set of channels, each one track driving one property of
 // one entity: the animator's own entity (target "") or a descendant found
 // by its `Name` (forge-scene). Markers are named times; crossing one emits
 // an `AnimEvent` to the `"forge.anim_events"` resource for that frame.
@@ -48,7 +48,7 @@ pub instance Clone Channel {
     def clone (c : Shared Channel) : Channel := Shared.get c
 }
 
-pub def channel (target : String) (tr : Track) : Channel := { target := target, track := tr : Channel }
+pub def anim_channel (target : String) (tr : Track) : Channel := { target := target, track := tr : Channel }
 
 /// A named time in a clip. `Copy`.
 #[derive Copy Clone Debug]
@@ -60,14 +60,14 @@ pub struct Marker {
 pub def marker (time : F64) (name : String) : Marker := { time := time, name := name : Marker }
 
 /// Channels, markers and a length. `Copy` (identity: persistent lists).
-pub struct Clip {
+pub struct AnimClip {
     channels : List Channel,
     markers : List Marker,
     duration : F64
 }
 
-pub instance Copy Clip {
-    def copy (c : Clip) : Pair Clip Clip := Pair.pair c c
+pub instance Copy AnimClip {
+    def copy (c : AnimClip) : Pair AnimClip AnimClip := Pair.pair c c
 }
 
 #[terminating]
@@ -78,17 +78,17 @@ def longest (cs : List Channel) (acc : F64) : F64 :=
     }
 
 /// A clip as long as its longest track.
-pub def clip (channels : List Channel) (markers : List Marker) : Clip :=
+pub def anim_clip (channels : List Channel) (markers : List Marker) : AnimClip :=
     let sh : Shared (List Channel) := Shared.of channels in
-    { channels := channels, markers := markers, duration := longest (Clone.clone sh) 0.0 : Clip }
+    { channels := channels, markers := markers, duration := longest (Clone.clone sh) 0.0 : AnimClip }
 
 /// A clip of exactly `duration` seconds (a loop may end after its last key).
-pub def clip_timed (duration : F64) (channels : List Channel) (markers : List Marker) : Clip :=
-    { channels := channels, markers := markers, duration := duration : Clip }
+pub def clip_timed (duration : F64) (channels : List Channel) (markers : List Marker) : AnimClip :=
+    { channels := channels, markers := markers, duration := duration : AnimClip }
 
-pub def clip_empty : Clip := { channels := [], markers := [], duration := 0.0 : Clip }
+pub def clip_empty : AnimClip := { channels := [], markers := [], duration := 0.0 : AnimClip }
 
-pub def clip_duration (c : Clip) : F64 := c.duration
+pub def clip_duration (c : AnimClip) : F64 := c.duration
 
 // ── Time ────────────────────────────────────────────────────────────
 
@@ -120,12 +120,12 @@ pub def loop_time (mode : LoopMode) (t : F64) (dur : F64) : F64 :=
 
 /// A playing clip, and maybe one it is fading to. `Copy` (identity).
 pub struct Animator {
-    clip : Clip,
+    clip : AnimClip,
     time : F64,
     speed : F64,
     mode : LoopMode,
     playing : Bool,
-    next : Clip,
+    next : AnimClip,
     next_time : F64,
     fade : F64,
     fade_for : F64
@@ -136,7 +136,7 @@ pub instance Copy Animator {
 }
 
 /// Play `c` from the start in `mode`, at normal speed.
-pub def animator (c : Clip) (mode : LoopMode) : Animator :=
+pub def animator (c : AnimClip) (mode : LoopMode) : Animator :=
     { clip := c, time := 0.0, speed := 1.0, mode := mode, playing := true, next := clip_empty,
       next_time := 0.0, fade := 0.0, fade_for := 0.0 : Animator }
 
@@ -148,7 +148,7 @@ pub def animator_at (a : Animator) (t : F64) : Animator := { a with time := t }
 pub def animator_playing (a : Animator) (on : Bool) : Animator := { a with playing := on }
 
 /// Blend to `c` (from its start) over `seconds`.
-pub def animator_crossfade (a : Animator) (c : Clip) (seconds : F64) : Animator :=
+pub def animator_crossfade (a : Animator) (c : AnimClip) (seconds : F64) : Animator :=
     { a with next := c, next_time := 0.0, fade := 0.0, fade_for := f64_max seconds 0.0001 }
 
 pub def animator_time (a : Animator) : F64 := a.time

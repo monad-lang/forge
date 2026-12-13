@@ -24,12 +24,13 @@ instance Copy App {
 
 /// The forge demo: a spinning cube hierarchy over a checkered floor.
 pub def app_demo : App :=
-    { name := "demo", mote := "motes/forge-app", bin := "forge-app-web",
+    { name := "demo", mote := "motes/forge-app-web", bin := "forge-app-web",
       page := "web" : App }
 
-/// Mo Venture, the example game.
+/// Mo Venture, the example game. The game itself (`games/mo-venture`) is a
+/// native mote; its browser bin lives in `games/mo-venture-web`.
 pub def app_mo_venture : App :=
-    { name := "mo-venture", mote := "games/mo-venture", bin := "mo-venture-web",
+    { name := "mo-venture", mote := "games/mo-venture-web", bin := "mo-venture-web",
       page := "games/mo-venture/web" : App }
 
 /// Forge Studio, the glTF viewer/editor.
@@ -88,7 +89,7 @@ def test_a_game_names_its_own_mote : Bool :=
     match (app_of "mo-venture") {
         Option.some a =>
             let g : App := a in
-            g.mote == "games/mo-venture" && g.bin == "mo-venture-web"
+            g.mote == "games/mo-venture-web" && g.bin == "mo-venture-web"
                 && g.page == "games/mo-venture/web",
         Option.none => false,
     }

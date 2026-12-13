@@ -286,7 +286,7 @@ pub def column_set (c : Column) (row : I64) (v : Any) : Column :=
 #[terminating]
 def fill_n (n : I64) : List Any :=
     if I64.lt 0 n
-    then List.cons (Any.any Unit.unit) (fill_n (I64.sub n 1))
+    then List.cons (Any.any unit) (fill_n (I64.sub n 1))
     else []
 
 /// Keep the first `keep` elements.
@@ -561,7 +561,7 @@ def zip_pairs_go (ids : List ComponentId) (comps : List (Pair String Any)) : Lis
 def value_at (pairs : List (Pair ComponentId Any)) (want : ComponentId) : Any :=
     match find_value_go pairs want {
         Option.some v => v,
-        Option.none => Any.any Unit.unit
+        Option.none => Any.any unit
     }
 
 /// A row's values in `ids` order; `Unit` where the row has no value (a column

@@ -23,8 +23,13 @@ def crossing (a : Vec4) (b : Vec4) : Vec4 :=
     v4_add a (v4_scale (v4_sub b a) t)
 
 /// A triangle clipped to the near plane: 0, 3 or 4 vertices.
+///
+/// `SoftClipPoly`, not `ClipPoly`: `forge-physics`' contact module declares
+/// its own private `ClipPoly`, and a whole-program binary that links both
+/// (the native game host) cannot elaborate either under one bare name.
+/// This is the G12 family of cross-mote collisions.
 #[derive Copy Clone]
-pub struct ClipPoly {
+pub struct SoftClipPoly {
     n : I64,
     p0 : Vec4,
     p1 : Vec4,
@@ -32,10 +37,10 @@ pub struct ClipPoly {
     p3 : Vec4
 }
 
-pub def clip_poly_count (p : ClipPoly) : I64 := p.n
+pub def clip_poly_count (p : SoftClipPoly) : I64 := p.n
 
 /// The `i`-th vertex of a clipped polygon, if it has one.
-pub def clip_poly_at (p : ClipPoly) (i : I64) : Option Vec4 :=
+pub def clip_poly_at (p : SoftClipPoly) (i : I64) : Option Vec4 :=
     if i < 0 then Option.none
     else if I64.beq i 0 then Option.some p.p0
     else if I64.beq i 1 then Option.some p.p1
@@ -43,26 +48,26 @@ pub def clip_poly_at (p : ClipPoly) (i : I64) : Option Vec4 :=
     else if I64.beq i 3 then Option.some p.p3
     else Option.none
 
-pub def clip_poly_empty : ClipPoly :=
-    { n := 0, p0 := v4_zero, p1 := v4_zero, p2 := v4_zero, p3 := v4_zero : ClipPoly }
+pub def clip_poly_empty : SoftClipPoly :=
+    { n := 0, p0 := v4_zero, p1 := v4_zero, p2 := v4_zero, p3 := v4_zero : SoftClipPoly }
 
 /// Append a vertex to the polygon (the capacity is never exceeded: at most
 /// four vertices survive one clip plane).
-def push (p : ClipPoly) (v : Vec4) : ClipPoly :=
+def push (p : SoftClipPoly) (v : Vec4) : SoftClipPoly :=
     if I64.beq p.n 0 then { p with n := 1, p0 := v }
     else if I64.beq p.n 1 then { p with n := 2, p1 := v }
     else if I64.beq p.n 2 then { p with n := 3, p2 := v }
     else { p with n := 4, p3 := v }
 
 /// One Sutherland-Hodgman edge step against the near plane.
-def clip_edge (p : ClipPoly) (prev : Vec4) (cur : Vec4) : ClipPoly :=
+def clip_edge (p : SoftClipPoly) (prev : Vec4) (cur : Vec4) : SoftClipPoly :=
     if in_front cur
     then (if in_front prev then push p cur else push (push p (crossing prev cur)) cur)
     else if in_front prev then push p (crossing prev cur)
     else p
 
 /// Clip triangle `a b c` to the near plane.
-pub def clip_near (a : Vec4) (b : Vec4) (c : Vec4) : ClipPoly :=
+pub def clip_near (a : Vec4) (b : Vec4) (c : Vec4) : SoftClipPoly :=
     clip_edge (clip_edge (clip_edge clip_poly_empty a b) b c) c a
 
 // ── Screen space ────────────────────────────────────────────────────

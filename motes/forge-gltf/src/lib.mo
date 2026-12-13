@@ -22,7 +22,7 @@ pub use lib::gltf {
     gltf_add_image_uri, gltf_add_texture, gltf_add_material_textured, gltf_node,
     gltf_add_node, gltf_node_count, gltf_text, gltf_bin, gltf_glb,
     GltfIn, gltf_doc, gltf_read, gltf_read_glb, gltf_read_buf, gltf_doc_to_glb, gltf_to_glb,
-    gltf_accessor, gltf_mesh, NodeIn, node_name, node_mesh, node_local,
+    gltf_accessor, gltf_mesh, MeshCursor, mesh_cursor_empty, gltf_mesh_seq, NodeIn, node_name, node_mesh, node_local,
     node_children, node_extras, gltf_nodes, gltf_scene_roots, gltf_scene_extras, gltf_material_color,
     gltf_material_name, GltfTexture, gltf_texture_index, gltf_texture_scale_x, gltf_texture_scale_y,
     gltf_texture_uri, gltf_material_texture, gltf_world_matrices
