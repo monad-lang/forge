@@ -13,6 +13,7 @@
 use std::derive {derive_copy, derive_clone, derive_beq, derive_debug}
 use std::list {List.filter}
 use init::copy {Copy}
+use init::clone {Clone}
 
 /// Where a plugin's panel goes in the host's layout.
 #[derive Copy Clone BEq Debug]
@@ -160,7 +161,7 @@ def self_requires (reqs : List String) (provides : Shared (List String)) : Bool 
     match reqs {
         List.empty => false,
         List.cons r rest =>
-            contains_str (Shared.get provides) r || self_requires rest provides
+            (Shared.read provides (fn ps => contains_str ps r)) || self_requires rest provides
     }
 
 #[terminating]
@@ -197,9 +198,11 @@ def no_clash (ids : List String) (taken : List String) : Bool :=
     match ids {
         List.empty => true,
         List.cons x rest =>
-            let ts : Shared (List String) := Shared.of taken in
-            if contains_str (Shared.get ts) x then false
-            else no_clash rest (List.cons x taken)
+            match Clone.clone taken {
+                Pair.pair taken_check taken_extend =>
+                    if contains_str taken_check x then false
+                    else no_clash rest (List.cons x taken_extend)
+            }
     }
 
 // ── Registration ────────────────────────────────────────────────────
@@ -242,7 +245,8 @@ def without (xs : List String) (x : String) : List String :=
 def all_met (reqs : List String) (served : Shared (List String)) : Bool :=
     match reqs {
         List.empty => true,
-        List.cons r rest => contains_str (Shared.get served) r && all_met rest served
+        List.cons r rest =>
+            (Shared.read served (fn ss => contains_str ss r)) && all_met rest served
     }
 
 #[terminating]
@@ -259,14 +263,18 @@ def pass (ps : Shared (List StudioPlugin)) (n : I64) (i : I64)
     if i >= n
     then Pair.pair acc served
     else
-        match List.get i (Shared.get ps) {
+        match (Shared.read ps (fn ps_list => List.get i ps_list)) {
             Option.none => pass ps n (i + 1) enabled served acc,
             Option.some p0 =>
                 let p : StudioPlugin := p0 in
-                if contains_str (Shared.get enabled) p.name
-                    && all_met p.requires (Shared.of served)
-                then pass ps n (i + 1) enabled (add_provides p.provides served) (List.cons p acc)
-                else pass ps n (i + 1) enabled served acc
+                let is_enabled : Bool := Shared.read enabled (fn es => contains_str es p.name) in
+                match Clone.clone served {
+                    Pair.pair served_check served_pass =>
+                        let met : Bool := all_met p.requires (Shared.of served_check) in
+                        if is_enabled && met
+                        then pass ps n (i + 1) enabled (add_provides p.provides served_pass) (List.cons p acc)
+                        else pass ps n (i + 1) enabled served_pass acc
+                }
         }
 
 #[terminating]
@@ -274,21 +282,27 @@ def settle (ps : Shared (List StudioPlugin)) (n : I64) (enabled : Shared (List S
     (served : List String) (round : I64) (last : List StudioPlugin) : List StudioPlugin :=
     if round > 16 then last
     else
-        let ss : Shared (List String) := Shared.of served in
-        let len0 : I64 := List.length (Shared.get ss) in
-        let r := pass ps n 0 enabled served List.empty in
-        match r {
-            Pair.pair active served2 =>
-                let s2 : Shared (List String) := Shared.of served2 in
-                if List.length (Shared.get s2) <= len0 then active
-                else settle ps n enabled served2 (round + 1) active
+        match Clone.clone served {
+            Pair.pair served_len served_pass =>
+                let len0 : I64 := List.length served_len in
+                let r := pass ps n 0 enabled served_pass List.empty in
+                match r {
+                    Pair.pair active served2 =>
+                        match Clone.clone served2 {
+                            Pair.pair served2_len served2_next =>
+                                let len2 : I64 := List.length served2_len in
+                                if len2 <= len0 then active
+                                else settle ps n enabled served2_next (round + 1) active
+                        }
+                }
         }
 
 /// The enabled plugins whose requires are all served (base plus active
 /// plugins' provides), in activation order.
 pub def studio_registry_active (r : StudioRegistry) : List StudioPlugin :=
     let ps : Shared (List StudioPlugin) := Shared.of r.plugins in
-    settle ps (List.length (Shared.get ps)) (Shared.of r.enabled) r.base 0 List.empty
+    let n : I64 := Shared.read ps (fn ps_list => List.length ps_list) in
+    settle ps n (Shared.of r.enabled) r.base 0 List.empty
 
 #[terminating]
 def missing_req (reqs : List String) (served : Shared (List String)) (acc : List String)
@@ -296,7 +310,7 @@ def missing_req (reqs : List String) (served : Shared (List String)) (acc : List
     match reqs {
         List.empty => acc,
         List.cons r rest =>
-            if contains_str (Shared.get served) r
+            if (Shared.read served (fn ss => contains_str ss r))
             then missing_req rest served acc
             else missing_req rest served (List.cons r acc)
     }
@@ -315,14 +329,16 @@ def missing_go (ps : List StudioPlugin) (served : Shared (List String))
     match ps {
         List.empty => List.reverse acc,
         List.cons p rest =>
-            if contains_str (Shared.get active) p.name
+            if (Shared.read active (fn as => contains_str as p.name))
             then missing_go rest served active acc
             else
                 let miss : List String := missing_req p.requires served List.empty in
-                let ms : Shared (List String) := Shared.of miss in
-                if List.length (Shared.get ms) == 0
-                then missing_go rest served active acc
-                else missing_go rest served active (List.cons (Pair.pair p.name miss) acc)
+                match Clone.clone miss {
+                    Pair.pair miss_len miss_pair =>
+                        if List.length miss_len == 0
+                        then missing_go rest served active acc
+                        else missing_go rest served active (List.cons (Pair.pair p.name miss_pair) acc)
+                }
     }
 
 /// Enabled plugins that did not activate, and the services they still need.
@@ -330,8 +346,8 @@ pub def studio_registry_missing (r : StudioRegistry)
     : List (Pair String (List String)) :=
     let active : List StudioPlugin := studio_registry_active r in
     let active_s : Shared (List StudioPlugin) := Shared.of active in
-    let served : List String := served_of (Shared.get active_s) r.base in
-    let names : List String := List.map (fn (p : StudioPlugin) => p.name) (Shared.get active_s) in
+    let served : List String := Shared.read active_s (fn as => served_of as r.base) in
+    let names : List String := Shared.read active_s (fn as => List.map (fn (p : StudioPlugin) => p.name) as) in
     let enabled : List StudioPlugin :=
         List.filter (fn (p : StudioPlugin) => contains_str r.enabled p.name) r.plugins in
     missing_go enabled (Shared.of served) (Shared.of names) List.empty

@@ -136,22 +136,22 @@ def in_indices (i : I64) (xs : List I64) : Bool :=
 /// After a replay respawned the level, despawn the sparks that were already
 /// collected before the checkpoint.
 #[terminating]
-def restore_go (world : World) (es : List Entity) (kept0 : List I64) : World :=
-    let kept : Shared (List I64) := Shared.of kept0 in
+def restore_go (world : World) (es : List Entity) (kept : Shared (List I64)) : World :=
     match es {
         List.empty => world,
         List.cons e rest =>
             match get_component_named world e spark_index_name {
                 Option.some v0 =>
                     let i : I64 := as_i64 v0 in
-                    if in_indices i (Shared.get kept) then restore_go (despawn world e) rest (Clone.clone kept)
-                    else restore_go world rest (Clone.clone kept),
-                Option.none => restore_go world rest (Clone.clone kept)
+                    if Shared.read kept (fn (xs : List I64) => in_indices i xs)
+                    then restore_go (despawn world e) rest kept
+                    else restore_go world rest kept,
+                Option.none => restore_go world rest kept
             }
     }
 
 pub def restore_collected (world : World) (kept : List I64) : World :=
-    restore_go world (query_entities world [spark_name] []) kept
+    restore_go world (query_entities world [spark_name] []) (Shared.of kept)
 
 /// Light the checkpoint flags up to (and including) `upto`, after a replay.
 #[terminating]
@@ -513,19 +513,26 @@ def rules_for (lv : Level) (sc : Scene) (world : World) (g0 : GameState) (mo : E
     let mo_pose : Pose := pose_new pos (look_quat (mo_up s0) (mo_facing s0)) in
     let touched : List Entity := overlap sc mo_shape mo_pose layer_all (Option.some mo) in
     let st : Shared (List Entity) := Shared.of touched in
-    let enemies : List Entity := List.filter (fn e => has_named world e enemy_name) (Clone.clone st) in
-    let enemies2 : List Entity := Clone.clone (Shared.of enemies) in
-    let enemy_hit : Bool := List.length enemies > 0 in
-    let can_beat : Bool :=
-        mo_ability s0 == ability_slam || mo_ability s0 == ability_spin
-            || v3_dot (mo_vel s0) (mo_up s0) < (0.0 - tune.stomp_speed) in
-    let w0 : World := if can_beat && enemy_hit then defeat_enemies world enemies2 else world in
-    let p0 : Play := touch_all { world := w0, game := tick g0 (time_delta (world_time world)) : Play } (Clone.clone st) in
-    let zapped : Bool := (enemy_hit && Bool.not can_beat) || touched_hazard p0.world (Clone.clone st) in
-    let p1 : Play := if zapped then respawn p0 mo "zap" else p0 in
-    let w1 : World := abilities tune sc p1.world mo pos in
-    let p2 : Play := (if zapped then { world := w1, game := p1.game : Play } else fall_check { world := w1, game := p1.game : Play } mo pos) in
-    show (world_set_game p2.world p2.game) lv p2.game (mo_position p2.world mo)
+    let enemies : List Entity :=
+        Shared.read st (fn (ts : List Entity) => List.filter (fn e => has_named world e enemy_name) ts) in
+    match Clone.clone enemies {
+        Pair.pair enemies1 enemies2 =>
+            let enemy_hit : Bool := List.length enemies1 > 0 in
+            let can_beat : Bool :=
+                mo_ability s0 == ability_slam || mo_ability s0 == ability_spin
+                    || v3_dot (mo_vel s0) (mo_up s0) < (0.0 - tune.stomp_speed) in
+            let w0 : World := if can_beat && enemy_hit then defeat_enemies world enemies2 else world in
+            let p0 : Play :=
+                Shared.read st (fn (ts : List Entity) =>
+                    touch_all { world := w0, game := tick g0 (time_delta (world_time world)) : Play } ts) in
+            let zapped : Bool :=
+                (enemy_hit && Bool.not can_beat)
+                    || Shared.read st (fn (ts : List Entity) => touched_hazard p0.world ts) in
+            let p1 : Play := if zapped then respawn p0 mo "zap" else p0 in
+            let w1 : World := abilities tune sc p1.world mo pos in
+            let p2 : Play := (if zapped then { world := w1, game := p1.game : Play } else fall_check { world := w1, game := p1.game : Play } mo pos) in
+            show (world_set_game p2.world p2.game) lv p2.game (mo_position p2.world mo)
+    }
 
 /// One frame of rules for level `lv` (its state is created on first use).
 pub def rules_step (lv : Level) (world : World) : World := rules_step_in lv (collision_scene world) world

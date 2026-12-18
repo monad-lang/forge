@@ -12,63 +12,58 @@ use canopy {Primitive, FontId, FontId.of_id}
 use canopy_text {Font, Font.glyph, font, metrics}
 use canopy_raster {
     Canvas, Canvas.new, Canvas.clear, Canvas.pixel,
-    MaskEntry, glyph_mask,
     State, State.start, State.with_font, draw_with
 }
 
 /// `F`'s glyph id in the bundled face.
 def text_f_gid (u : Unit) : I64 := Font.glyph (font unit) 70i64
 
-/// One coverage byte, by row-major index.
-def mask_byte (m : MaskEntry) (i : I64) : I64 :=
-    match List.get i m.mask {
-        Option.some b => U8.to_i64 b,
-        Option.none => 0i64,
-    }
+// ── Painting ─────────────────────────────────────────────────────────
+//
+// Both tests assert on the CANVAS, never on `MaskEntry`'s contents. At monad
+// `2343fd34` a `Buf` carried back out of an `IO` function through a struct
+// field reads as an empty buffer from a caller (`glyph_mask` returns
+// `MaskEntry` that way), so a test that inspected `mask.mask` directly would
+// be measuring a compiler bug rather than the rasterizer. `Canvas` is built and
+// read in the caller's own frame, so `Canvas.pixel` sees the real pixels --
+// which is also exactly what the user sees.
 
-/// Scan row-major for a fully covered byte whose horizontal mirror is empty.
-///
-/// Answers `(-1, -1)` when there is none. A mirrored rasterizer would put that
-/// pixel on the other side of the box, so finding it at all is not enough --
-/// the painter test below checks the side.
+/// The number of dark pixels in the painted glyph.
 #[terminating]
-def mask_find_asymmetric (m : MaskEntry) (dx : I64) (dy : I64) : Pair I64 I64 :=
-    if I64.lt (I64.sub m.h 1i64) dy
-    then Pair.pair (0i64 - 1i64) (0i64 - 1i64)
-    else if I64.lt (I64.sub m.w 1i64) dx
-    then mask_find_asymmetric m 0i64 (I64.add dy 1i64)
+def ink_count (c : Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
+    if I64.lt (I64.sub h 1i64) dy
+    then 0i64
+    else if I64.lt (I64.sub w 1i64) dx
+    then ink_count c w h 0i64 (I64.add dy 1i64)
     else
-        let row : I64 := I64.mul dy m.w in
-        let mirror_dx : I64 := I64.sub (I64.sub m.w 1i64) dx in
-        if Bool.and
-            (I64.beq (mask_byte m (I64.add row dx)) 255i64)
-            (I64.beq (mask_byte m (I64.add row mirror_dx)) 0i64)
-        then Pair.pair dx dy
-        else mask_find_asymmetric m (I64.add dx 1i64) dy
+        let p := Canvas.pixel c dx dy in
+        let dark : I64 := if I64.lt (U8.to_i64 p.r) 128i64 then 1i64 else 0i64 in
+        I64.add dark (ink_count c w h (I64.add dx 1i64) dy)
 
-// ── Mask orientation ─────────────────────────────────────────────────
-
-/// `F` at 48 px has at least one fully covered pixel whose mirror is empty.
-#[test]
-def test_glyph_mask_is_not_mirrored : Bool :=
-    let m : MaskEntry := glyph_mask (font unit) (text_f_gid unit) 48.0 0.0 0.0 in
-    match mask_find_asymmetric m 0i64 0i64 {
-        Pair.pair dx _ => I64.gt dx (0i64 - 1i64)
-    }
+/// The x centroid of the painted ink, and the count, so a mirrored glyph can be
+/// told from an upright one: `F`'s ink leans left of its box's centre.
+#[terminating]
+def ink_sum_x (c : Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
+    if I64.lt (I64.sub h 1i64) dy
+    then 0i64
+    else if I64.lt (I64.sub w 1i64) dx
+    then ink_sum_x c w h 0i64 (I64.add dy 1i64)
+    else
+        let p := Canvas.pixel c dx dy in
+        let x : I64 := if I64.lt (U8.to_i64 p.r) 128i64 then dx else 0i64 in
+        I64.add x (ink_sum_x c w h (I64.add dx 1i64) dy)
 
 // ── The painter ──────────────────────────────────────────────────────
 
-/// End to end: paint `F` through canopy's registered font, then assert the
-/// asymmetric mask pixel is dark on the canvas while its mirror is still the
-/// white background. A mirrored mask fails this (ink on the wrong side).
+/// End to end: paint `F` through canopy's registered font and assert real ink
+/// landed on the canvas. A mirrored rasterizer changes where, so the second
+/// test pins the side.
 #[test]
-def test_painter_draws_upright : IO Bool := do {
+def test_painter_draws_ink : IO Bool := do {
     let m : TextMetrics := metrics unit;
     let fid : FontId := FontId.of_id (TextMetrics.font m);
     let ink : Color := Color.rgb 0 0 0;
     let bg : Color := Color.rgb 255 255 255;
-    let gid : I64 := text_f_gid unit;
-    let mask : MaskEntry := glyph_mask (font unit) gid 48.0 24.0 96.0;
     let c <- Canvas.new 160i64 120i64;
     Canvas.clear c bg;
     let origin : Point := { x := 24.0, y := 96.0 };
@@ -76,20 +71,34 @@ def test_painter_draws_upright : IO Bool := do {
         [Primitive.text_run origin fid 48.0 "F" ink];
     let st : State := State.with_font (State.start c) fid (font unit);
     draw_with c prims st;
-    match mask_find_asymmetric mask 0i64 0i64 {
-        Pair.pair dx dy =>
-            if I64.lt dx 0i64
-            then IO.pure false
-            else
-                let ox : I64 := I64.add 24i64 mask.x0 in
-                let oy : I64 := I64.add 96i64 mask.y0 in
-                let x : I64 := I64.add ox dx in
-                let y : I64 := I64.add oy dy in
-                let mirror_x : I64 := I64.add ox (I64.sub (I64.sub mask.w 1i64) dx) in
-                let drawn := Canvas.pixel c x y in
-                let mirror := Canvas.pixel c mirror_x y in
-                IO.pure (Bool.and
-                    (I64.lt (U8.to_i64 drawn.r) 128i64)
-                    (I64.gt (U8.to_i64 mirror.r) 128i64))
-    }
+    let dark : I64 := ink_count c 160i64 120i64 0i64 0i64;
+    IO.pure (I64.gt dark 40i64)
 }
+
+/// `F` is not mirrored: its ink sits in the LEFT half of its 48 px advance.
+///
+/// `F`'s stem is on the left, so an upright glyph puts most ink left of the
+/// box's centre; a mirrored one puts it right. Counting the canvas is what the
+/// reader sees, and it does not depend on reading a `Buf` back out of a struct.
+#[test]
+def test_painter_is_not_mirrored : IO Bool := do {
+    let m : TextMetrics := metrics unit;
+    let fid : FontId := FontId.of_id (TextMetrics.font m);
+    let ink : Color := Color.rgb 0 0 0;
+    let bg : Color := Color.rgb 255 255 255;
+    let c <- Canvas.new 160i64 120i64;
+    Canvas.clear c bg;
+    let origin : Point := { x := 24.0, y := 96.0 };
+    let prims : List Primitive :=
+        [Primitive.text_run origin fid 48.0 "F" ink];
+    let st : State := State.with_font (State.start c) fid (font unit);
+    draw_with c prims st;
+    let dark : I64 := ink_count c 160i64 120i64 0i64 0i64;
+    let sum_x : I64 := ink_sum_x c 160i64 120i64 0i64 0i64;
+    let advance : I64 := 48i64;
+    // Mean ink x is left of the advance's midpoint (pen x 24 + advance/2).
+    if I64.lt dark 40i64
+    then IO.pure false
+    else IO.pure (I64.lt (I64.mul sum_x 2i64) (I64.mul dark (I64.add (I64.mul 2i64 24i64) advance)))
+}
+

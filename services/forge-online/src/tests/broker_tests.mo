@@ -2,7 +2,6 @@
 // exercise the same `AppState` the binary builds (sessions, static fallback,
 // dev provider) with synthetic Requests.
 
-use init::clone {Clone}
 use std::ref {Ref, Ref.get, Ref.set}
 use log::level {LogLevel, LogLevel.name}
 use log::logger {Logger}
@@ -165,8 +164,9 @@ def test_dev_sign_in_then_me_then_csrf_logout : IO Bool := do {
             let login <- dispatch st (post path_dev_session);
             match Headers.get "set-cookie" login.headers {
                 Option.none => IO.pure false,
-                Option.some cookie => do {
-                    let me_req : Request := with_header (get path_me) "cookie" (Clone.clone (Shared.of cookie));
+                Option.some cookie0 => do {
+                    let cookie : String := cookie0;
+                    let me_req : Request := with_header (get path_me) "cookie" cookie;
                     let me <- dispatch st me_req;
                     match whoami_decode (body_text me) {
                         Result.err _ => IO.pure false,
@@ -176,12 +176,12 @@ def test_dev_sign_in_then_me_then_csrf_logout : IO Bool := do {
                             let subject_ok : Bool := identity_subject (whoami_identity who) == "dev:player";
                             let no_csrf <- dispatch st
                                 (with_header (with_header (post path_logout) origin_header
-                                    "http://127.0.0.1:8099") "cookie" (Clone.clone (Shared.of cookie)));
+                                    "http://127.0.0.1:8099") "cookie" cookie);
                             let with_csrf <- dispatch st
                                 (with_header (with_header (with_header (post path_logout) origin_header
-                                    "http://127.0.0.1:8099") "x-csrf-token" csrf) "cookie" (Clone.clone (Shared.of cookie)));
+                                    "http://127.0.0.1:8099") "x-csrf-token" csrf) "cookie" cookie);
                             let after <- dispatch st
-                                (with_header (get path_me) "cookie" (Clone.clone (Shared.of cookie)));
+                                (with_header (get path_me) "cookie" cookie);
                             IO.pure (me.status == 200u16 && subject_ok
                                 && no_csrf.status == 403u16
                                 && with_csrf.status == 204u16

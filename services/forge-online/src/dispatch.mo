@@ -246,9 +246,9 @@ def dev_sign_in (st : AppState) (req : Request) (redirect : Bool) : IO Response 
     else do {
         let name : String :=
             match query_param req "name" {
-                Option.some n =>
-                    let n2 : String := Clone.clone (Shared.of n) in
-                    if String.is_empty n2 then "player" else n,
+                Option.some n0 =>
+                    let n : String := n0 in
+                    if String.is_empty n then "player" else n,
                 Option.none => "player"
             };
         let r <- forge_sessions_sign_in st.sessions (dev_identity name);
@@ -284,9 +284,9 @@ def atproto_session (st : AppState) (req : Request) : IO Response := do {
         let url : String := String.concat st.cfg.public_origin path_atproto_session;
         let verified <- verify_exchange st.atp url auth dpop;
         match verified {
-            Result.err e => do {
-                let logged : String := Clone.clone (Shared.of e);
-                let _ <- obs_reject st.log path_atproto_session err_invalid_token logged;
+            Result.err e0 => do {
+                let e : String := e0;
+                let _ <- obs_reject st.log path_atproto_session err_invalid_token e;
                 IO.pure (error_response 401u16 err_invalid_token e)
             },
             Result.ok v => do {
@@ -405,7 +405,11 @@ pub def dispatch (st : AppState) (req : Request) : IO Response := do {
 /// only projection a borrowed view allows; none of this broker's routes
 /// streams a request body).
 def request_of_ctx (ctx : Ctx) : Request :=
-    let hs : Headers := Clone.clone (Ctx.headers ctx) in
+    let hs : Headers :=
+        Shared.read (Ctx.headers ctx) (fn (h : Headers) =>
+            match Clone.clone h {
+                Pair.pair h1 _h2 => h1
+            }) in
     let bytes : List U8 := Ctx.body_bytes ctx in
     let uri : Uri := Uri.uri "" Option.none "" Option.none (Ctx.path ctx) Option.none Option.none in
     { method := Ctx.method ctx, uri := uri, headers := hs, version := HttpVersion.http1_1,
@@ -429,8 +433,14 @@ def plain_handler (st : AppState) : HandlerT IO Response :=
 /// The prefix is checked here rather than with `RouterT.scope`, because a
 /// scope rewrites the context's path to the stripped one and the relay reads
 /// the ticket from the last segment of the FULL path.
+/// The all-defaults `WsConfig`. Its fields are all defaulted, so `{}` is the
+/// defaults; there is no `default` constructor at this pin (upstream spells
+/// the same thing as a literal naming every field).
+def ws_config_default : WsConfig := {}
+
 pub def dispatch_t (st : AppState) : HandlerT IO Response :=
-    dispatch_with st st.relay WsConfig.default
+    let cfg : WsConfig := ws_config_default in
+    dispatch_with st st.relay cfg
 
 pub def dispatch_with (st : AppState) (relay : Relay) (ws_cfg : WsConfig) : HandlerT IO Response :=
     HandlerT.mk (fn (ctx : Ctx) => dispatch_at st relay ws_cfg ctx)

@@ -2,6 +2,7 @@
 
 use std::buf {Buf}
 use init::shared {Shared}
+use init::clone {Clone}
 use forge_gltf {gltf_to_glb}
 use lib::{
     StudioDocument, studio_sample_document, studio_document_meshes, studio_document_materials,
@@ -11,22 +12,20 @@ use lib::{
 use lib::sample {studio_sample_gltf}
 
 #[terminating]
-def importer_fill_buf (s : Shared (Buf U8)) (xs : List U8) (i : I64) : IO Unit :=
+def importer_fill_buf (b : Buf U8) (xs : List U8) (i : I64) : Buf U8 :=
     match xs {
-        List.empty => IO.pure unit,
-        List.cons x rest => do {
-            let _ <- Buf.set_u8 (Shared.get s) i x;
-            importer_fill_buf s rest (I64.add i 1i64)
-        }
+        List.empty => b,
+        List.cons x rest => importer_fill_buf (Buf.set_u8_own b i x) rest (I64.add i 1i64)
     }
 
-def importer_buf_of (xs : List U8) : IO (Shared (Buf U8)) := do {
-    let sx : Shared (List U8) := Shared.of xs;
-    let b <- Buf.new_u8 (List.length (Shared.get sx));
-    let s : Shared (Buf U8) := Shared.of b;
-    let _ <- importer_fill_buf s (Shared.get sx) 0i64;
-    IO.pure s
-}
+def importer_buf_of (xs : List U8) : IO (Shared (Buf U8)) :=
+    match Clone.clone xs {
+        Pair.pair xs_len xs_fill =>
+            let n : I64 := List.length xs_len in
+            let b : Buf U8 := Buf.new_u8_own n in
+            let filled : Buf U8 := importer_fill_buf b xs_fill 0i64 in
+            IO.pure (Shared.of filled)
+    }
 
 #[test]
 def test_the_sample_has_two_meshes_and_materials : Bool :=

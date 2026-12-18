@@ -9,8 +9,7 @@
 // ## Why every number on this wire is an integer
 //
 // `init` has no decimal parser for `F64` (only `F64.bits_of_string`, which
-// answers a raw bit pattern and is a codegen intrinsic), and `Json`'s number
-// reader only converts to `I64` (`Json.get_num_i64` rejects floats). So a
+// answers a raw bit pattern and is a codegen intrinsic). So a
 // position travels as **milli-units** -- `round(x * 1000)` as an `I64` -- and
 // an intent axis as a quantized `-1000..1000`. That keeps the whole wire
 // exactly round-trippable and testable, and it means a hostile peer cannot
@@ -27,7 +26,7 @@
 
 use std::derive {derive_copy, derive_clone}
 use std::map {BTreeMap, Map}
-use json::json {Json, Json.parse, Json.to_string, Json.get_num_i64, Json.get_object, Json.object_get}
+use json::json {Json, Json.parse, Json.to_string, Json.get_object, Json.object_get}
 use init::copy {Copy}
 
 // `Json` is an immutable tree; sharing it is a true copy (the same reason
@@ -360,10 +359,26 @@ def object_of (j : Json) : BTreeMap String Json :=
         Result.ok o => o
     }
 
+/// A JSON number as an `I64`, truncating a fractional one.
+///
+/// `Json.get_num_i64` ERRORS on a float, which would reject the whole message
+/// for a field the wire only ever writes as an integer. Since monad
+/// `2343fd34` the json parser keeps a fractional literal's value instead of
+/// truncating it at parse time (upstream `25af2c63`), so `1.5` reaches here as
+/// a `float` and it is this decoder's job to bound it -- which is what the
+/// clamps in the `NetMsg.state` readers already assume.
 def as_int (k : String) (j : Json) : Result String I64 :=
     match Json.object_get k (object_of j) {
         Option.none => Result.err (String.concat "missing `" (String.concat k "`")),
-        Option.some v => Json.get_num_i64 (Json.get_num v)
+        Option.some v =>
+            match Json.get_num v {
+                Result.err e => Result.err e,
+                Result.ok n =>
+                    match n {
+                        Json.Number.int i => Result.ok i,
+                        Json.Number.float f => Result.ok (F64.to_i64 f),
+                    },
+            },
     }
 
 def as_bool (k : String) (j : Json) : Result String Bool :=

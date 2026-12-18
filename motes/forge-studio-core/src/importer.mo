@@ -67,15 +67,15 @@ def meshes_go (jvs : Shared (List Jv)) (g : GltfIn) (i : I64) (n : I64)
     if i >= n then List.reverse acc
     else
         let name : String :=
-            match List.get i (Shared.get jvs) {
+            Shared.read jvs (fn xs => match List.get i xs {
                 Option.none => "",
                 Option.some m => jv_str_or m "name" ""
-            } in
+            }) in
         let prim_n : I64 :=
-            match List.get i (Shared.get jvs) {
+            Shared.read jvs (fn xs => match List.get i xs {
                 Option.none => 0,
                 Option.some m => List.length (jv_list_of m "primitives")
-            } in
+            }) in
         let row : StudioMesh :=
             match gltf_mesh g i {
                 Result.err _ => studio_mesh i name prim_n 0 0,
@@ -95,10 +95,11 @@ def materials_go (g : GltfIn) (i : I64) (n : I64) (acc : List StudioMaterial)
     else
         let c : Shared (List F64) := Shared.of (gltf_material_color g i) in
         let row : StudioMaterial :=
-            studio_material i (gltf_material_name g i) (f64_at (Shared.get c) 0 1.0)
-                (f64_at (Shared.get c) 1 1.0) (f64_at (Shared.get c) 2 1.0)
-                (f64_at (Shared.get c) 3 1.0) (gltf_material_unlit g i)
-                (gltf_material_roughness g i) in
+            Shared.read c (fn cs =>
+                studio_material i (gltf_material_name g i) (f64_at cs 0 1.0)
+                    (f64_at cs 1 1.0) (f64_at cs 2 1.0)
+                    (f64_at cs 3 1.0) (gltf_material_unlit g i)
+                    (gltf_material_roughness g i)) in
         materials_go g (i + 1) n (List.cons row acc)
 
 #[terminating]
@@ -122,21 +123,24 @@ pub def studio_document_of_import (source : String) (g : GltfIn) : Result String
         Result.err e => Result.err e,
         Result.ok imp0 =>
             let imp : GltfImport := imp0 in
-            let nodes : List StudioNode := nodes_of (import_nodes imp) List.empty in
-            let nodes_s : Shared (List StudioNode) := Shared.of nodes in
-            let roots : List I64 := roots_of (Shared.get nodes_s) List.empty in
+            let nodes_s : Shared (List StudioNode) :=
+                Shared.of (nodes_of (import_nodes imp) List.empty) in
+            let roots : List I64 :=
+                Shared.read nodes_s (fn ns => roots_of ns List.empty) in
             let doc : Jv := gltf_doc g in
             let mesh_jvs : Shared (List Jv) := Shared.of (jv_list_of doc "meshes") in
-            let meshes : List StudioMesh :=
-                meshes_go mesh_jvs g 0 (List.length (Shared.get mesh_jvs)) List.empty in
-            let meshes_s : Shared (List StudioMesh) := Shared.of meshes in
+            let mesh_count : I64 := Shared.read mesh_jvs (fn xs => List.length xs) in
+            let meshes_s : Shared (List StudioMesh) :=
+                Shared.of (meshes_go mesh_jvs g 0 mesh_count List.empty) in
             let materials : List StudioMaterial :=
                 materials_go g 0 (List.length (jv_list_of doc "materials")) List.empty in
-            let vc : I64 := sum_vertices (Shared.get meshes_s) 0 in
-            let tc : I64 := sum_triangles (Shared.get meshes_s) 0 in
-            Result.ok
-                (studio_document source (import_assets imp) (import_world imp) roots nodes meshes
-                    materials (import_warnings imp) (gltf_scene_extras g) vc tc)
+            let vc : I64 := Shared.read meshes_s (fn ms => sum_vertices ms 0) in
+            let tc : I64 := Shared.read meshes_s (fn ms => sum_triangles ms 0) in
+            Shared.read nodes_s (fn ns =>
+                Shared.read meshes_s (fn ms =>
+                    Result.ok
+                        (studio_document source (import_assets imp) (import_world imp) roots ns ms
+                            materials (import_warnings imp) (gltf_scene_extras g) vc tc)))
     }
 
 /// Parse glTF text and import it.

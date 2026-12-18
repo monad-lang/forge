@@ -12,7 +12,8 @@
 
 use std::list {}
 use init::buf {
-    Buf, Buf.new_f64, Buf.new_u8, Buf.get_f64, Buf.set_f64, Buf.set_u8, Buf.copy_into
+    Buf, Buf.new_f64, Buf.new_u8, Buf.get_f64, Buf.set_f64, Buf.set_u8, Buf.copy_into,
+    Buf.set_f64_own, Buf.set_u8_own
 }
 use forge_math {
     Mat4, Vec3, Vec4, vec3, vec4, v3_sub, v3_cross, v3_dot, v3_normalize,
@@ -45,10 +46,13 @@ def soft_fill_u8_row (row : Shared (Buf U8)) (i : I64) (w : I64)
     then IO.pure unit
     else do {
         let at : I64 := i * 4;
-        let _r <- Buf.set_u8 (Shared.get row) at r;
-        let _g <- Buf.set_u8 (Shared.get row) (at + 1) g;
-        let _b <- Buf.set_u8 (Shared.get row) (at + 2) b;
-        let _a <- Buf.set_u8 (Shared.get row) (at + 3) a;
+        let _ <- Shared.read row (fn buf => do {
+            let buf1 : Buf U8 := Buf.set_u8_own buf at r;
+            let buf2 : Buf U8 := Buf.set_u8_own buf1 (at + 1) g;
+            let buf3 : Buf U8 := Buf.set_u8_own buf2 (at + 2) b;
+            let _buf4 : Buf U8 := Buf.set_u8_own buf3 (at + 3) a;
+            IO.pure unit
+        });
         soft_fill_u8_row row (i + 1) w r g b a
     }
 
@@ -58,7 +62,7 @@ def soft_fill_f64_row (row : Shared (Buf F64)) (i : I64) (w : I64) : IO Unit :=
     if I64.gt i (w - 1)
     then IO.pure unit
     else do {
-        let _ <- Buf.set_f64 (Shared.get row) i 2.0;
+        let _ <- Shared.read row (fn buf => Buf.set_f64 buf i 2.0);
         soft_fill_f64_row row (i + 1) w
     }
 
@@ -71,7 +75,8 @@ def soft_copy_u8_rows (cs : Shared (Buf U8)) (row : Shared (Buf U8))
     if I64.gt i (h - 1)
     then IO.pure unit
     else do {
-        let _ <- Buf.copy_into (Shared.get cs) (i * stride) (Shared.get row);
+        let _ <- Shared.read cs (fn dst => Shared.read row (fn src =>
+            Buf.copy_into dst (i * stride) src));
         soft_copy_u8_rows cs row (i + 1) h stride
     }
 
@@ -81,7 +86,8 @@ def soft_copy_f64_rows (ds : Shared (Buf F64)) (row : Shared (Buf F64))
     if I64.gt i (h - 1)
     then IO.pure unit
     else do {
-        let _ <- Buf.copy_into (Shared.get ds) (i * w) (Shared.get row);
+        let _ <- Shared.read ds (fn dst => Shared.read row (fn src =>
+            Buf.copy_into dst (i * w) src));
         soft_copy_f64_rows ds row (i + 1) h w
     }
 
@@ -103,7 +109,7 @@ def soft_zero_f64 (s : Shared (Buf F64)) (i : I64) (n : I64) : IO Unit :=
     if I64.gt i (n - 1)
     then IO.pure unit
     else do {
-        let _ <- Buf.set_f64 (Shared.get s) i 0.0;
+        let _ <- Shared.read s (fn buf => Buf.set_f64 buf i 0.0);
         soft_zero_f64 s (i + 1) n
     }
 
@@ -112,7 +118,7 @@ def soft_pack_list_f64 (xs : List F64) (i : I64) (s : Shared (Buf F64)) : IO Uni
     match xs {
         List.empty => IO.pure unit,
         List.cons v rest => do {
-            let _ <- Buf.set_f64 (Shared.get s) i v;
+            let _ <- Shared.read s (fn buf => Buf.set_f64 buf i v);
             soft_pack_list_f64 rest (i + 1) s
         }
     }
@@ -140,10 +146,13 @@ def soft_pack_vertices (xs : List F64) (i : I64) (s : Shared (Buf F64)) : IO Uni
                                     List.empty => IO.pure unit,
                                     List.cons _nz rest7 => do {
                                         let at : I64 := i * 4;
-                                        let _a <- Buf.set_f64 (Shared.get s) at x0;
-                                        let _b <- Buf.set_f64 (Shared.get s) (at + 1) x1;
-                                        let _c <- Buf.set_f64 (Shared.get s) (at + 2) x2;
-                                        let _d <- Buf.set_f64 (Shared.get s) (at + 3) 1.0;
+                                        let _ <- Shared.read s (fn buf => do {
+                                            let buf1 : Buf F64 := Buf.set_f64_own buf at x0;
+                                            let buf2 : Buf F64 := Buf.set_f64_own buf1 (at + 1) x1;
+                                            let buf3 : Buf F64 := Buf.set_f64_own buf2 (at + 2) x2;
+                                            let _buf4 : Buf F64 := Buf.set_f64_own buf3 (at + 3) 1.0;
+                                            IO.pure unit
+                                        });
                                         soft_pack_vertices rest7 (i + 1) s
                                     }
                                 }
@@ -165,20 +174,20 @@ def soft_run_blocks (b : I64) (n : I64) (src : Shared (Buf F64))
     if I64.gt b (n - 1)
     then IO.pure unit
     else do {
-        let _ <- soft_transform_block (b * 256) (Shared.get src) (Shared.get dst)
-            (Shared.get mat) 256 256 16;
+        let _ <- Shared.read src (fn sb => Shared.read dst (fn db => Shared.read mat (fn mb =>
+            soft_transform_block (b * 256) sb db mb 256 256 16)));
         soft_run_blocks (b + 1) n src dst mat
     }
 
 // ── Triangles ───────────────────────────────────────────────────────
 
 def soft_clip_at (dst : Shared (Buf F64)) (i : I64) : Vec4 :=
-    vec4 (Buf.get_f64 dst (i * 4)) (Buf.get_f64 dst (i * 4 + 1))
-         (Buf.get_f64 dst (i * 4 + 2)) (Buf.get_f64 dst (i * 4 + 3))
+    Shared.read dst (fn buf => vec4 (Buf.get_f64 buf (i * 4)) (Buf.get_f64 buf (i * 4 + 1))
+         (Buf.get_f64 buf (i * 4 + 2)) (Buf.get_f64 buf (i * 4 + 3)))
 
 def soft_src_pos (src : Shared (Buf F64)) (i : I64) : Vec3 :=
-    vec3 (Buf.get_f64 src (i * 4)) (Buf.get_f64 src (i * 4 + 1))
-         (Buf.get_f64 src (i * 4 + 2))
+    Shared.read src (fn buf => vec3 (Buf.get_f64 buf (i * 4)) (Buf.get_f64 buf (i * 4 + 1))
+         (Buf.get_f64 buf (i * 4 + 2)))
 
 /// The world-space geometric normal. The model's upper 3x3 is enough for the
 /// flat shading the viewport does; a degenerate triangle falls back to up.

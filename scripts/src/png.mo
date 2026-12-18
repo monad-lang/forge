@@ -63,24 +63,32 @@ pub def adler32 (bytes : List U8) : I64 :=
     }
 
 /// `data` as one stored deflate block, wrapped in a zlib stream.
+///
+/// `data` is read three times (length, Adler-32, the block body), so it moves
+/// into one `Shared` handle -- `Shared` is `Copy`, and each read goes through
+/// `Shared.read`, which hands the payload to a continuation without giving an
+/// owner out.
 pub def zlib_stored (data : List U8) : List U8 :=
-    let len : I64 := List.length data in
+    let sh : Shared (List U8) := Shared.of data in
+    let len : I64 := Shared.read sh (fn ys => List.length ys) in
     let nlen : I64 := I64.xor len 65535 in
-    let data2 : List U8 := Clone.clone (Shared.of data) in
-    let data3 : List U8 := Clone.clone (Shared.of data2) in
-    let body1 : List U8 := List.append data2 (be32 (adler32 data3)) in
+    let adler : I64 := Shared.read sh (fn ys => adler32 ys) in
+    let body1 : List U8 := Shared.read sh (fn ys => List.append ys (be32 adler)) in
     let body2 : List U8 := List.append (le16 nlen) body1 in
     let body3 : List U8 := List.append (le16 len) body2 in
     List.append [(120 : U8), (1 : U8), (1 : U8)] body3
 
 /// One PNG chunk: length, type, data, CRC over type+data.
 def chunk (kind : String) (data : List U8) : List U8 :=
-    let dlen : I64 := List.length data in
-    let data2 : List U8 := Clone.clone (Shared.of data) in
-    let body : List U8 := List.append (String.to_list kind) data2 in
-    let body2 : List U8 := Clone.clone (Shared.of body) in
-    let bcrc : List U8 := Clone.clone (Shared.of body2) in
-    List.append (be32 dlen) (List.append body2 (be32 (crc32 bcrc)))
+    match (Clone.clone data) {
+        Pair.pair data_len data_body =>
+            let dlen : I64 := List.length data_len in
+            let body : List U8 := List.append (String.to_list kind) data_body in
+            let shb : Shared (List U8) := Shared.of body in
+            let bcrc : I64 := Shared.read shb (fn ys => crc32 ys) in
+            let body2 : List U8 := Shared.read shb (fn ys => List.append ys (be32 bcrc)) in
+            List.append (be32 dlen) body2,
+    }
 
 def png_signature : List U8 := [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -117,7 +125,10 @@ pub def png_rgba (width : I64) (height : I64) (pixels : List U8) : List U8 :=
 // ─── Tests ──────────────────────────────────────────────────────────────
 
 def byte_at_index (i : I64) (xs : Shared (List U8)) : I64 :=
-    match (List.get i (Shared.get xs)) { Option.some b => U8.to_i64 b, Option.none => 0 - 1 }
+    match (Shared.read xs (fn ys => List.get i ys)) {
+        Option.some b => U8.to_i64 b,
+        Option.none => 0 - 1,
+    }
 
 #[test]
 def test_png_starts_with_the_signature : Bool :=
@@ -154,7 +165,7 @@ def test_png_ihdr_holds_the_size_and_rgba : Bool :=
 #[test]
 def test_png_ends_with_the_iend_crc : Bool :=
     let p : Shared (List U8) := Shared.of (png_rgba 1 1 List.empty) in
-    let n : I64 := List.length (Shared.get p) in
+    let n : I64 := Shared.read p (fn ys => List.length ys) in
     byte_at_index (n - 4) p == 174
         && byte_at_index (n - 3) p == 66
         && byte_at_index (n - 2) p == 96

@@ -11,4 +11,7 @@ pub use lib::clip {
 }
 pub use lib::shade {Rgba8, rgba8, rgba_r, rgba_g, rgba_b, rgba_a, shade_flat}
 pub use lib::raster {soft_raster_tri}
+pub use lib::overlay {
+    soft_text, soft_i64_text, glyph_width, glyph_height, glyph_advance
+}
 pub use lib::render {soft_render_plan}

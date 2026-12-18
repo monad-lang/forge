@@ -11,9 +11,11 @@
 // hand-write a `Copy` instance (`Copy` is a single-parameter class keyed on one
 // carrier). A bare `Signal A` binder is therefore affine: reading a signal
 // twice would be a "used 2 times but is affine" error. `Shared A` is `Copy`
-// UNCONDITIONALLY, so signals travel as `Shared (Signal A)`. Inside an
-// accessor, the handle is destructured exactly once and its `Ref` fields are
-// read (a `Ref A` IS `Copy`).
+// UNCONDITIONALLY, so signals travel as `Shared (Signal A)`. An accessor
+// reads the payload inside a `Shared.read` continuation -- the handle is
+// `Copy`, so one accessor may read it any number of times, but the payload
+// itself never leaves the continuation as an owner (a `Ref A` field IS
+// `Copy`, so the fields the continuation binds are read freely).
 //
 // ## Derived values
 //
@@ -51,37 +53,37 @@ pub def signal_new (a : A) : IO (Shared (Signal A)) := do {
 
 /// The current value.
 pub def signal_get (sh : Shared (Signal A)) : IO A :=
-    match Shared.get sh {
+    Shared.read sh (fn (sig : Signal A) => match (sig) {
         Signal.signal_mk v _ => Ref.get v
-    }
+    })
 
 /// The current version (bumped once per `signal_set`).
 pub def signal_version (sh : Shared (Signal A)) : IO U64 :=
-    match Shared.get sh {
+    Shared.read sh (fn (sig : Signal A) => match (sig) {
         Signal.signal_mk _ n => Ref.get n
-    }
+    })
 
 /// Store a new value and bump the version. The value store and the version
 /// bump are two `Ref` writes; a reader between them sees the new value at the
 /// old version, which is why `signal_set` should be called from one fiber.
 pub def signal_set (sh : Shared (Signal A)) (a : A) : IO Unit :=
-    match Shared.get sh {
+    Shared.read sh (fn (sig : Signal A) => match (sig) {
         Signal.signal_mk v n => do {
             Ref.set v a;
             let _ <- Ref.update n (fn (x : U64) => U64.add x 1u64);
             return unit
         }
-    }
+    })
 
 /// Atomic read-modify-write of the value, bumping the version.
 pub def signal_update (sh : Shared (Signal A)) (f : A -> A) : IO A :=
-    match Shared.get sh {
+    Shared.read sh (fn (sig : Signal A) => match (sig) {
         Signal.signal_mk v n => do {
             let new_v <- Ref.update v f;
             let _ <- Ref.update n (fn (x : U64) => U64.add x 1u64);
             return new_v
         }
-    }
+    })
 
 // ── Derived ─────────────────────────────────────────────────────────
 
@@ -100,13 +102,19 @@ pub type Derived3 (A : Type) {
 
 /// Demand the value (recomputing it).
 pub def derived_get (d : Shared (Derived A)) : IO A :=
-    match Shared.get d { Derived.mk f => f unit }
+    Shared.read d (fn (der : Derived A) => match (der) {
+        Derived.mk f => f unit
+    })
 
 pub def derived2_get (d : Shared (Derived2 A)) : IO A :=
-    match Shared.get d { Derived2.mk2 f => f unit }
+    Shared.read d (fn (der : Derived2 A) => match (der) {
+        Derived2.mk2 f => f unit
+    })
 
 pub def derived3_get (d : Shared (Derived3 A)) : IO A :=
-    match Shared.get d { Derived3.mk3 f => f unit }
+    Shared.read d (fn (der : Derived3 A) => match (der) {
+        Derived3.mk3 f => f unit
+    })
 
 /// `map` over a signal.
 pub def signal_map (f : A -> B) (sh : Shared (Signal A)) : Shared (Derived B) :=
@@ -172,10 +180,14 @@ def memo_refresh
     (cache : Ref B) (seen : Ref U64) (computes : Ref I64) (now : U64)
     : IO B := do {
     let v <- signal_get sh;
-    let b <- Ref.update cache (fn (_ : B) => (Shared.get sf) v);
-    Ref.set seen now;
-    let _ <- Ref.update computes (fn (n : I64) => I64.add n 1);
-    return b
+    // The function payload is applied inside the `Shared.read` continuation:
+    // a `Shared` hands out no owner, so `f` cannot be bound outside it.
+    Shared.read sf (fn (f : A -> B) => do {
+        let b <- Ref.update cache (fn (_ : B) => f v);
+        Ref.set seen now;
+        let _ <- Ref.update computes (fn (n : I64) => I64.add n 1);
+        return b
+    })
 }
 
 /// The cached value when the source has not been written since; otherwise a
@@ -197,7 +209,9 @@ pub def signal_memo (f : A -> B) (sh : Shared (Signal A)) : IO (Shared (Memo B))
     let sf : Shared (A -> B) := Shared.of f;
     let v <- signal_get sh;
     let at <- signal_version sh;
-    let cache <- Ref.new ((Shared.get sf) v);
+    // The first computation also runs inside a `Shared.read` continuation;
+    // the function is bound under its own name because `f` is the parameter.
+    let cache <- Shared.read sf (fn (g : A -> B) => Ref.new (g v));
     let seen <- Ref.new at;
     let computes <- Ref.new 1;
     let view : Shared (Derived B) :=
@@ -207,16 +221,20 @@ pub def signal_memo (f : A -> B) (sh : Shared (Signal A)) : IO (Shared (Memo B))
 
 /// The memoized value.
 pub def memo_get (m : Shared (Memo B)) : IO B :=
-    match Shared.get m { Memo.mk view _ => derived_get view }
+    Shared.read m (fn (memo : Memo B) => match (memo) {
+        Memo.mk view _ => derived_get view
+    })
 
 /// How many times the function has run (1 right after `signal_memo`).
 pub def memo_computes (m : Shared (Memo B)) : IO I64 :=
-    match Shared.get m { Memo.mk _ computes => Ref.get computes }
+    Shared.read m (fn (memo : Memo B) => match (memo) {
+        Memo.mk _ computes => Ref.get computes
+    })
 
 /// The memo as an ordinary `Derived`, to compose with `derived_map`.
 ///
-/// It wraps the memo rather than handing out its inner view: a field read
-/// through `Shared.get` is a borrow and cannot be returned.
+/// It wraps the memo rather than handing out its inner view: a `Shared`
+/// payload never escapes its `Shared.read` continuation as an owner.
 pub def memo_derived (m : Shared (Memo B)) : Shared (Derived B) :=
     Shared.of (Derived.mk (fn (_ : Unit) => memo_get m))
 

@@ -39,7 +39,7 @@ def select_go
         List.cons p rest =>
             match p {
                 Pair.pair c _ =>
-                    if has_id (Shared.get want) c
+                    if Shared.read want (fn ws => has_id ws c)
                     then List.cons p (select_go rest want)
                     else select_go rest want
             }
@@ -60,7 +60,7 @@ def entities_go
     match archs {
         List.empty => [],
         List.cons a rest =>
-            if archetype_has_all a (Shared.get required)
+            if Shared.read required (fn rs => archetype_has_all a rs)
             then List.append a.entities (entities_go rest required)
             else entities_go rest required
     }
@@ -89,7 +89,7 @@ def rows_go
     match archs {
         List.empty => [],
         List.cons a rest =>
-            if archetype_has_all a (Shared.get required)
+            if Shared.read required (fn rs => archetype_has_all a rs)
             then List.append (rows_of_arch a 0) (rows_go rest required)
             else rows_go rest required
     }

@@ -7,8 +7,9 @@
 //
 // Every function here is one linear pass and CONSUMES its list, because a
 // `List` is affine. That is also why a test that wants both a length and an
-// element takes a `Clone.clone (Shared.of ...)` twin FIRST: the affine checker
-// counts syntactic uses of the binder, so the copy has to be its own `let`.
+// element splits its list with `match (Clone.clone xs) { Pair.pair a b => ... }`:
+// the affine checker counts syntactic uses of the binder, so the two owners
+// have to come from one explicit clone.
 
 /// `xs` from `n` on, in one pass. `xs` unchanged for `n <= 0`.
 #[terminating]
@@ -52,14 +53,18 @@ pub def head_or (fallback : A) (xs : List A) : A :=
 #[test]
 def test_dropping_none_returns_the_list : Bool :=
     let xs : List I64 := drop_n [1, 2, 3] 0 in
-    let twin : List I64 := Clone.clone (Shared.of xs) in
-    (List.length twin) == 3 && (head_or 0 xs) == 1
+    match (Clone.clone xs) {
+        Pair.pair twin rest =>
+            (List.length twin) == 3 && (head_or 0 rest) == 1,
+    }
 
 #[test]
 def test_dropping_a_prefix : Bool :=
     let xs : List I64 := drop_n [1, 2, 3, 4] 2 in
-    let twin : List I64 := Clone.clone (Shared.of xs) in
-    (List.length twin) == 2 && (head_or 0 xs) == 3
+    match (Clone.clone xs) {
+        Pair.pair twin rest =>
+            (List.length twin) == 2 && (head_or 0 rest) == 3,
+    }
 
 #[test]
 def test_dropping_everything_is_empty : Bool :=
@@ -69,8 +74,10 @@ def test_dropping_everything_is_empty : Bool :=
 #[test]
 def test_taking_a_prefix : Bool :=
     let xs : List I64 := take_n [1, 2, 3, 4] 2 List.empty in
-    let twin : List I64 := Clone.clone (Shared.of xs) in
-    (List.length twin) == 2 && (head_or 0 xs) == 1
+    match (Clone.clone xs) {
+        Pair.pair twin rest =>
+            (List.length twin) == 2 && (head_or 0 rest) == 1,
+    }
 
 #[test]
 def test_taking_more_than_there_is_takes_everything : Bool :=

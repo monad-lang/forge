@@ -136,34 +136,133 @@ it, a `commit.txt`/`active` entry, and `cache` symlinked to the real
 
 `init::math` (the elementary functions) is why the pin moved to `0da9c1f6`;
 a compiler and toolchain older than that do not have `F64.sqrt`/`sin`/`cos`/
-`abs`. The current pin `74d9b3cf` (2026-12-04) is the head that adds GPU
-kernel execution (`--gpu-chip` / `MONAD_GPU_CHIP`, the CUDA driver shim), the
-Phase 6 linalg front door (a `Tensor.matmul_kernel` body lowers to a tiled
-`linalg.matmul`), and the ungated pure `_own` `Buf`/`ByteBuf` surface; it keeps
-the `Buf`/`ByteBuf` move to `init` and the generated web JS from `7a9bd5e2`.
-`nightly-2026-12-04-74d9b3cf` matches public `main`, so the `MONAD_HOME`
-workaround is only for a pin newer than the newest nightly. `monadup update` installs the
-newest nightly; `monadup install <tag>` installs a specific one. Canopy and
+`abs`. The current pin `065b1aa2` (2026-12-25) drops `Shared.get` for the
+`View` model below, makes termination a checked rule, retypes `Clone.clone`
+to `A -> Pair A A`, enforces the affine rule without the old `Shared`
+borrow-marker exemption, and forbids non-core motes from declaring
+`#[native]`. It keeps everything `2343fd34` added (the multi-window routing,
+Canopy's HarfBuzz shaping, the stricter over-application rule, the GPU-kernel
+work, the Phase 6 linalg front door and the ungated pure `_own`
+`Buf`/`ByteBuf` surface).
+The newest nightly (`nightly-2026-12-23-a0a1658a`) is OLDER than this pin and
+lacks the termination checker, so the `MONAD_HOME` workaround below IS
+needed: build the compiler from the `../monad` checkout and stage a toolchain
+root (`scripts/stage-mote-sources.sh` output untarred beside it, `cache`
+symlinked to the real `~/.monad/cache`). (`monadup update` installs the
+newest nightly; `monadup install <tag>` installs a specific one.) Canopy and
 `sdl3` themselves are git motes in `mote.toml`, not part of the unpacked
 toolchain.
 
-**Do not bump to `5d8a69c2` (2026-12-08) yet.** Its `json` mote parses a
+**The old `5d8a69c2` blocker is NOT fixed; it is now this repo's blocker.**
+`74d9b3cf` used to be the pin because `5d8a69c2`'s `json` mote parsed a
 fractional literal with `F64.bits_of_string`, whose `f64_of_string` native is
 host-only (`web_only_natives`), and `forge-app`/`forge-online` plus
-`jsonwebtoken` put that parser in every web build. Both `monad script
-web-build demo` and `mo-venture` then fail at `compile_loaded_modules_to_ir`
-with "native `f64_of_string` ... is not available on target
-`wasm32-unknown-unknown` (web)". The fix is upstream (a portable float path in
-the json parser); until then the toolchain pin stays at `74d9b3cf` and
-`monadup use nightly-2026-12-04-74d9b3cf`. `monadup update` prunes older
-nightlies, so reinstall it with `monadup install` before switching back.
+`jsonwebtoken` put that parser in every web build. At `065b1aa2` that is
+still true: upstream `25af2c63` ("json: parse a fractional literal to its
+VALUE, not its truncation", 2026-12-08) moved the fractional branch to
+`M.Number.float (F64.of_bits (F64.bits_of_string ...))` in
+`motes/json/src/json/parser.mo` (still there at this pin), so
+`monad script web-build demo` and `web-build mo-venture` both fail at
+`compile_loaded_modules_to_ir` with
+"native `f64_of_string` (needed by def `init.number::F64.bits_of_string`) is
+not available on target `wasm32-unknown-unknown` (web)". The native builds and
+every test are unaffected. The fix is upstream: route that branch through
+`std::parse`'s portable `Parse.f64` (which deliberately avoids the native) or
+ungate `f64_of_string` behind a portable `strtod`. Until then **web builds are
+broken at this pin** and only `monad check -w`/`monad test -w`/`native-smoke`
+gate a change. Do not "fix" it by reverting the pin: `74d9b3cf` predates
+`25af2c63`, which is why the float simply truncated there instead.
 
-When the bump does happen: `frame_prims` is declared by both
+**What the bump to `065b1aa2` cost** (all fixed in the bump commit):
+
+- **`Shared.get` is GONE** (upstream `28b925eb`). `Shared A` is now a plain
+  inductive wrapping an opaque `View A`, `Copy` UNCONDITIONALLY (no `[Copy A]`
+  needed), with no `Clone` instance. Reading a payload goes through
+  `Shared.read (s : Shared A) (f : A -> B) : B` — the payload is handed to
+  `f` and never leaves as an owner; `B` may be `IO X`, so
+  `let v <- Shared.read sh (fn x => <IO action>);` works in a `do` block.
+  Idioms: `f (Shared.get s)` → `Shared.read s (fn x => f x)`;
+  `match Shared.get s { ... }` → `Shared.read s (fn x => match (x) { ... })`;
+  a function payload (`let f : A -> B := Shared.get sf`) is applied INSIDE
+  the continuation, or via `match sf { Shared.of_view v => View.call1 v a }`
+  (`View.call1`/`call2` in `init::view`). `Clone.clone s` on a `Shared` is
+  just `s` now — the checker duplicates the `Copy` handle implicitly.
+- **`Clone.clone`/`Copy.copy` return `Pair A A`** (two owners, source
+  consumed). Destructure: `match Clone.clone x { Pair.pair a b => ... }`.
+  A hand-written `instance Clone T` with the old signature is ill-typed;
+  delete it when `T` already has an identity `Copy`.
+- **The affine rule lost the `Shared` borrow-marker exemption** — multi-use
+  sites it hid are now genuine errors. Fix by single-use restructuring or
+  honest `Clone.clone` + `Pair` destructuring. Known checker gap: the affine
+  collector does not attribute MATCH-ARM binders, so a match-bound value used
+  twice errors even when its type is `Copy` (rendered as `` `p` : A ``);
+  rebind through an annotated `let` (`let p : String := p0`).
+- **Termination is a checked rule** (upstream `6a3c11cb`). A bare
+  `#[terminating]` on a def the structural rule cannot justify is an ERROR;
+  the classifications are: delete the attribute (structural recursion),
+  `#[terminating <param>]` (a VERIFIED measure — every recursive call must
+  pass a strict subterm of that parameter), or `#[partial]` (the honest label
+  for an index walk or genuine general recursion). `[termination] mode =
+  "warn"` in a mote.toml demotes exactly the unverified-assertion verdict to
+  a warning — a migration window, not an escape. Most Forge motes currently
+  carry that window (added with this bump); delete each table when its count
+  reaches zero. A written measure that does not hold is an error in both
+  modes.
+- **A non-core mote may not declare `#[native]`** (upstream `762c51f6`; the
+  diagnostic fires at CODEGEN, so `monad check` passes and `monad test`
+  fails). `forge-soft`'s `raster.mo` lost its local `raw_f64_*` passthrough
+  declarations; the arithmetic now spells through the class operators, which
+  dispatch through the `pub` `Add`/`Mul`/`Div`/`BOrd F64` instances (only
+  `F64.sub`/`beq`/`gt` are `pub` defs in `init::number`).
+- **The kernel subset moved to the owned-destination model** (see the
+  `#[kernel]` section below): the walk threads the destination as an owned
+  `Buf`, rebinds it under its parameter's name, and the kernel returns
+  `IO (Buf E)` naming one of its buffer parameters.
+- **`Fetch.get_bytes` takes a bare `RequestId`** (upstream retyped it); the
+  old `Fetch.get_bytes (Shared.of req)` wrapper now poisons the result type.
+
+**Carried-over facts from the `2343fd34` bump** (still true at `065b1aa2`):
+
+- **An over-applied def is now a hard error.** `58b03c31` rejects `f a b d`
+  for `f : A -> B -> C` instead of compiling a call through a non-function
+  (which segfaulted). `(Shared.get field) x` trips it, because `Shared.get`
+  returns the generic `A` and the checker applies it before unification pins
+  the type: `expected a function type, found 'A'`. Bind the projection with a
+  type first — `let f : Vec3 -> Vec3 := Shared.get field in` — then apply it.
+  This hit `forge-physics/step.mo` and `forge-reactive/reactive.mo` twice.
+- **`SdlEvent.key` takes the `window` first** (`key (window : I64) ...`), from
+  the multi-window change. The native host matches the new arity.
+- **`canopy_raster::MaskEntry.mask` is a `Buf U8`, not a `List U8`** (the blit
+  indexes it, and `List.get` walked from the head). A reader must bounds-check
+  itself; there is no `Option` from `List.get` any more.
+- **`forge_app`'s frame type is `AppFrame`**, not `Frame` (renamed to dodge
+  the `canopy::headless::Frame` collision); `forge-studio/src/app.mo` names it.
+- **`http::websocket_io::WsConfig` has no `default` constructor.** All its
+  fields are defaulted, so the idiom is a record literal (`ws_config_default`).
+- **A bare `close` now resolves to `std::stream`'s `Stream.close`** and asks
+  for a `Stream` instance (`no instance of Stream for F64`). `forge-render`'s
+  float comparison was called `close`; name it (`close_enough`).
+- **The json parser keeps a fractional literal's value**, so a wire field the
+  game only ever writes as an integer can arrive as `Json.Number.float`.
+  `Json.get_num_i64` errors on a float, so `forge-online`'s `as_int` now
+  truncates one (`F64.to_i64`) instead of rejecting the whole message.
+- **A `Buf` carried out of an `IO` function inside a struct reads as EMPTY.**
+  `MaskEntry` gains `mask : Buf U8` back from `glyph_mask` (an `IO` def) and a
+  caller's `Buf.length (Shared.of m.mask)` is `0`, so every `Buf.get_u8`
+  returns 0 -- `MaskEntry`'s `w`/`h` are correct, only the buffer is lost. It is
+  not the bump: the same probe fails at `74d9b3cf`. The workaround in
+  `forge-studio-native`'s `text_tests.mo` is to assert on `Canvas.pixel` (the
+  canvas is built and read in the caller's own frame) instead of reading the
+  mask struct. Do not write a test that inspects a `Buf` through a struct field
+  returned by an `IO` def; treat such a buffer as unreadable from the caller.
+
+When a bump happens: `frame_prims` is declared by both
 `canopy_desktop::widget_loop` (public) and `canopy_desktop::multi` (private),
 so name the declaring module explicitly (`use canopy_desktop::widget_loop
 {frame_prims}`; the shell already does). And a `monad check` cache written
 before the bump can report a cfg-gated name as missing (`std::io` declares no
-`IO.read_file_buf`); rerun that check once with `--no-cache`.
+`IO.read_file_buf`); rerun that check once with `--no-cache`. Expect the first
+`monad check -w` after a bump to take ~25 min cold.
 
 If `monad fetch`/`monad update` dies in the git-mote checkout with a git-lfs
 smudge error on `fixtures/canopy/*.ppm`, rerun it with
@@ -172,9 +271,11 @@ those repo-root fixtures are not part of any mote's checksum, so skipping the
 smudge is safe for this workspace. Do not set it devshell-wide: Forge's own
 `games/mo-venture/web/audio/*.wav` assets are LFS files that must smudge.
 
-### The `#[kernel]` subset (74d9b3cf)
+### The `#[kernel]` subset (065b1aa2)
 
-`monad kernels <file-or-mote> -v` is the diagnostic; a kernel that is not
+`monad kernels <file-with-call-sites> -v` is the diagnostic (a bare file probe
+passes no call-site dims, so every buffer reports "no dimension" — probe via
+a file that CALLS the kernel, e.g. its test module); a kernel that is not
 ready still compiles as its ordinary body, and `__ref` bodies are the
 differential oracle. `monad kernels --probe-dir` writes a per-kernel
 `mlir-runner` probe (and `mlir-runner` needs `-e`); `MONAD_KERNEL=off` builds
@@ -187,6 +288,17 @@ the reference bodies. The limits that bite when writing one:
   runtime-sized buffer cannot be a kernel argument. Put a runtime offset
   BEFORE the buffers (`soft_transform_block (base) (src) ...`) when a fixed
   block size must coexist with a per-block base.
+- **The walk is the owned-destination shape** (upstream `2df46f3d`; mirror
+  `motes/kernel_example`'s `saxpy_loop`): the destination travels as an
+  OWNED `Buf` parameter (a write through a `Shared` handle is untypeable in
+  the subset), each store sits in a bind action
+  (`let dst <- IO.pure (Buf.set_f64_own dst at v);`), and every non-index
+  argument of the recursive call must be that parameter UNCHANGED BY NAME —
+  rebind the threaded buffer under its parameter's name (`let dst <- ...`),
+  because `dst1`/`dst2` spellings fail recognition with "an argument changes
+  at the recursive call". The kernel itself returns `IO (Buf E)` and must
+  return one of its buffer parameters BY NAME (`let dst <- walk dst ...;
+  IO.pure dst`). An index walk carries `#[partial]`, not `#[terminating]`.
 - Buf shapes are flat and static.
 - A kernel's `Buf.get_*` call lowers: its surface result is a `Pair`, and
   `7a9bd5e2`'s `iota_buf_pair` substitutes the read for the value field
@@ -226,11 +338,13 @@ the reference bodies. The limits that bite when writing one:
   - A value bound by a match arm (`Option.some x`) is reused after
     rebinding it: `let x : T := x0`.
   - `List` is not `Copy`: write helpers that make one pass over it, or
-    `Clone.clone (Shared.of xs)` for a repeated read.
-  - `Clone.clone` takes the `Shared` itself: `Clone.clone s`. Passing
-    `Shared.get s` (a view) is accepted by the checker but can spin forever
-    (G33) -- e.g. `Clone.clone (Shared.get sb)` hung on a 912-byte list while
-    `Clone.clone sb` returned immediately.
+    duplicate honestly with `match Clone.clone xs { Pair.pair a b => ... }`
+    (the new `Clone` returns TWO owners).
+  - A `Shared A` handle is `Copy` unconditionally, so a repeated READ of a
+    shared payload goes through `Shared.read s (fn x => ...)` continuations
+    (one payload use per continuation); the handle itself may be used any
+    number of times. The old G33 hazard (`Clone.clone (Shared.get sb)`
+    spinning) is gone with `Shared.get`.
 - `==` and `+` work for `String`/`I64` in expression position; prefer them in
   new code, but the prelude's `I64.beq`/`String.beq`/`I64.add` are what most of
   this repo (and so the scripts) already uses, so either is fine in a match
@@ -248,6 +362,9 @@ the reference bodies. The limits that bite when writing one:
   Mixing them is the commonest parse failure.
 - No field access on a call result (`(f x).field` is "unknown variable
   'field'", G11). Bind it with `let`, or use a getter.
+- The prime character `'` is NOT valid in an identifier (`fn xs' => ...`
+  fails to parse, and the error lands misleadingly on the NEXT def's body).
+  Use suffixes like `xs1`/`xs_list` instead.
 - `U8.of n` type-checks but does **not** convert; use `(n : U8)`, and mask
   first (`I64.and n 255`) so an out-of-range value cannot wrap.
 - `String.slice s start len` takes a LENGTH, not an end index.
@@ -340,16 +457,54 @@ the reference bodies. The limits that bite when writing one:
   recreates the window + canvas on the next quiet frame (G36).
 - Canopy and `sdl3` are git motes at the same monad pin as `web_wasm`.
   `sdl3`'s `[link]` supplies `-lSDL3`; `devenv.nix` provides SDL3's dev output
-  for the link. A direct run needs
-  `LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3)`; `native-smoke` sets
-  it and `SDL_VIDEO_DRIVER=offscreen` for the gate.
-- If a native link dies inside `libjack.so.0` with an undefined `pw_*` symbol
-  (`pw_thread_loop_set_thread_utils`), the environment is mixing SDL3 with a
-  pipewire JACK shim from a different nixpkgs than its `libpipewire` -- an
-  environment mismatch, not a Forge bug. Link with
-  `NIX_LDFLAGS="$NIX_LDFLAGS --allow-shlib-undefined"` (set INSIDE
-  `devenv shell`, which rewrites the variable on entry); the devshell's own
-  closure resolves SDL3 to `libjack2` + pipewire 1.6.9 and does not need it.
+  for the link. The devshell also owns the *runtime* search path:
+  `enterShell` puts `pkgs.sdl3` and its `libjack2` in front of the ambient
+  `LD_LIBRARY_PATH`, so `devenv shell -- ./target/native/mo-venture-native`
+  just works and `native-smoke` needs no `LD_LIBRARY_PATH` of its own. Run a
+  native binary inside the devshell; a shell started outside it lacks that
+  prefix (the error is a `symbol lookup error` in `libjack.so.0`, see below).
+- **Do not "fix" a `pw_*` symbol error with `--allow-shlib-undefined`.** If a
+  native link dies in `libjack.so.0` on `pw_thread_loop_set_thread_utils`, or
+  the binary aborts with the same name at startup, SDL3's closure is being
+  mixed with a pipewire JACK shim from a different nixpkgs. On this host it
+  comes from `/etc/set-environment`, which exports
+  `…-pipewire-1.6.12-jack/lib` on `LD_LIBRARY_PATH`; that outranks SDL3's
+  DT_RUNPATH (`libjack2` + pipewire 1.6.9), so the 1.6.12 shim loads against
+  the 1.6.9 core. `devenv.nix`'s `sdl_runtime_libdirs` pins the pair together
+  for both the link and the run; check `readelf -d` on `libSDL3.so.0` and
+  `ldd` on the binary if it comes back. Allowing undefined shared symbols only
+  defers the failure to run time.
+- **A `F64`/`I64` operator in a hot loop allocates two objects.** `a + b`
+  is class-dispatched: the emitted IR calls `__Dict_Add_F64 ()`, which
+  allocates a *closure* and a *constructor* on every evaluation, then
+  dispatches through `apply_closure2`. In `forge-soft`'s pixel loop that made
+  the triangle fill 448 ms/frame at `74d9b3cf`; spelling the same maths with
+  the primitives took it to ~118 ms/frame (3.8x). `I64.add`/`I64.mul` are
+  fine (plain natives); it is the *class* operators (`+`, `-`, `*`, `/`, `<`)
+  that allocate. **Since `065b1aa2` (upstream `762c51f6`) a non-core mote may
+  not declare a `#[native]`** — the local `#[native f64_mul]` passthrough
+  declarations this repo used are illegal (the diagnostic fires at codegen,
+  so `monad check` passes and `monad test` fails) — so `forge-soft`'s
+  `raster.mo` now spells the arithmetic through the class operators and pays
+  the allocation cost again. Only `F64.sub`, `F64.beq`, `F64.gt` are `pub`
+  defs in `init::number`; the `Add`/`Mul`/`Div`/`BOrd F64` INSTANCES are
+  `pub`, which is what the operators dispatch through. If the pixel loop
+  regresses measurably, the fix belongs upstream (pub primitives or a
+  lowerable instance), not in a local native.
+- **A `match` cannot be bound with `;` inside a `do { }` block.** `let r :=
+  match x { ... };` fails to parse (the error lands on the enclosing def's
+  *first* body line as a misleading `expected '('`); `let r := if ... ;` is
+  fine. Put the whole `match` in its own `def` whose body is the match, and
+  call it from the `do` block. This is why `mo-venture-native`'s `pump` keeps
+  its `match ev { ... }` as the tail of the `do` block instead of binding it
+  to a local. Verified minimally on `74d9b3cf`.
+- **A `def` whose body ends in a bare application swallows the next
+  definition.** `def f ... := g x` followed by `def h (p : T) ...` parses `h`'s
+  `(p : T)` group as more arguments to `g`, and the reported error is a
+  misleading `expected '('` pointing at `h`'s *body*. End the body with a
+  `let ... in r` (or any non-application) when another `def` follows. Same
+  family as the `match`-arm comma rule above; it cost a long bisect in
+  `raster.mo`.
 - The native shell carries `[affine] mode = "warn"` for the same reason
   `canopy_desktop` does (the window, canvas and element values are read many
   times per turn). The pure `model`/`view` modules must stay warning-free; do

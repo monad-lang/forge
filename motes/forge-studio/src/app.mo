@@ -38,7 +38,7 @@ use forge_webgl {
 use forge_app {
     App, app_new, app_assets, app_frame_viewed, app_plan, app_set_assets,
     app_set_initial_world, app_set_clear_color, CameraRig, camera_rig, rig_camera,
-    Frame, frame_world,
+    AppFrame, frame_world,
     Orbit, orbit_new, orbit_rig, orbit_eye, orbit_distance, world_orbit_opt, world_camera_rig,
     app_add_orbit_nav_camera,
     input_empty, input_apply, input_end_frame, input_key_down, input_key_up,
@@ -448,11 +448,13 @@ def setup_effect (assets : Assets) : IO (Option StudioMsg) := do {
     let canvas <- Dom.query "#studio-view";
     let r <- webgl_attach canvas assets;
     match r {
-        Result.err e => do {
-            let logged : String := Clone.clone (Shared.of e);
-            let _ <- Console.log (String.concat "forge-studio: " logged);
-            IO.pure (Option.some (StudioMsg.failed e))
-        },
+        Result.err e =>
+            match Clone.clone e {
+                Pair.pair e_log e_msg => do {
+                    let _ <- Console.log (String.concat "forge-studio: " e_log);
+                    IO.pure (Option.some (StudioMsg.failed e_msg))
+                }
+            },
         Result.ok r0 =>
             let r1 : WebGlRenderer := r0 in
             IO.pure (Option.some (StudioMsg.ready r1))
@@ -468,7 +470,7 @@ def step_effect (r : WebGlRenderer) (a : App) (rig : CameraRig) (world : World)
     (input : Input) (dt : F64) : IO (Option StudioMsg) := do {
     let _ <- webgl_resize r;
     let size <- webgl_client_size r;
-    let f : Frame :=
+    let f : AppFrame :=
         app_frame_viewed a world input dt
             (fn (w : World) => view_of rig w (size_width size) (size_height size));
     let plan : FramePlan := app_plan a f;
@@ -490,7 +492,7 @@ def fetch_poll_effect (req : RequestId) : IO (Option StudioMsg) := do {
         (Result.err "the fetch failed (network error or CORS)")))
     else do {
         let status <- Fetch.status req;
-        let got <- Fetch.get_bytes (Shared.of req);
+        let got <- Fetch.get_bytes req;
         match got {
             Option.none =>
                 IO.pure (Option.some (StudioMsg.fetched status

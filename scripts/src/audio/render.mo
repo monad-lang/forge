@@ -6,9 +6,9 @@
 // kept exactly: an oscillator note with an exponential frequency ramp, a
 // white-noise burst through a swept RBJ biquad, a hat, and an arpeggio.
 //
-// The buffer is a `Buf F64`, read through a `Shared` handle and written in
-// place. `Array F64` cannot serve: its `set` is copy-then-write, which for a
-// twenty-second track means millions of full-array copies.
+// The buffer is a `Buf F64`, read and written in place through the handle the
+// `Renderer` carries. `Array F64` cannot serve: its `set` is copy-then-write,
+// which for a twenty-second track means millions of full-array copies.
 
 // `init/buf` is the real surface; `std/buf`'s shim re-exports an explicit
 // name list that does not yet include `Buf.new_f64`.
@@ -70,14 +70,13 @@ pub def zero_biquad : BiquadState :=
 
 /// Add `v` to the buffer at `i`.
 pub def mix_into (r : Renderer) (i : I64) (v : F64) : IO Unit := do {
-    let sh : Shared (Buf F64) := Shared.of r.buf;
-    let prev : F64 := Buf.get_f64 sh i;
+    let prev : F64 := Buf.get_f64 r.buf i;
     Buf.set_f64 r.buf i (prev + v)
 }
 
 /// The buffer's value at `i`.
 pub def value_at (r : Renderer) (i : I64) : F64 :=
-    Buf.get_f64 (Shared.of r.buf) i
+    Buf.get_f64 r.buf i
 
 /// Mark `at + dur + 0.05` as the new end: the old renderer cut every source
 /// 50 ms after its envelope finished, so that tail is part of the sound.
@@ -237,12 +236,15 @@ pub def samples_of (r : Renderer) (count : I64) : IO (List F64) :=
 
 /// Elements `[0, count)` of a buffer, in order. `std` ships `Buf.to_list_f32`
 /// but no `F64` counterpart, so this is the gather the audio side needs.
+///
+/// The buffer travels as a `Shared` handle because every step reads it twice
+/// (the recursion and the element read), and `Shared` is `Copy`.
 #[terminating]
 def gather_f64 (bs : Shared (Buf F64)) (i : I64) (count : I64) : IO (List F64) :=
     if I64.lt i count
     then do {
         let rest <- gather_f64 bs (i + 1) count;
-        IO.pure (List.cons (Buf.get_f64 bs i) rest)
+        IO.pure (List.cons (Shared.read bs (fn b => Buf.get_f64 b i)) rest)
     }
     else IO.pure List.empty
 

@@ -77,15 +77,21 @@ def bin_span (at : I64) (len : I64) (has : Bool) : BinSpan :=
 
 // ── Reading ───────────────────────────────────────────────────────────
 
-/// The little-endian u32 at `at`; callers range-check first.
+/// The little-endian u32 at `at`; callers range-check first. The buffer is
+/// read through `Shared.read`: `Buf.get_u8` takes the bare `Buf U8`, and the
+/// read continuation hands the payload over as a borrow that all four byte
+/// reads share.
 def glb_u32 (b : Shared (Buf U8)) (at : I64) : I64 :=
-    let b0 : I64 := U8.to_i64 (Buf.get_u8 b at) in
-    let b1 : I64 := U8.to_i64 (Buf.get_u8 b (I64.add at 1i64)) in
-    let b2 : I64 := U8.to_i64 (Buf.get_u8 b (I64.add at 2i64)) in
-    let b3 : I64 := U8.to_i64 (Buf.get_u8 b (I64.add at 3i64)) in
-    I64.add b0
-        (I64.add (I64.mul b1 256i64)
-            (I64.add (I64.mul b2 65536i64) (I64.mul b3 16777216i64)))
+    let r : I64 :=
+        Shared.read b (fn buf =>
+            let b0 : I64 := U8.to_i64 (Buf.get_u8 buf at) in
+            let b1 : I64 := U8.to_i64 (Buf.get_u8 buf (I64.add at 1i64)) in
+            let b2 : I64 := U8.to_i64 (Buf.get_u8 buf (I64.add at 2i64)) in
+            let b3 : I64 := U8.to_i64 (Buf.get_u8 buf (I64.add at 3i64)) in
+            I64.add b0
+                (I64.add (I64.mul b1 256i64)
+                    (I64.add (I64.mul b2 65536i64) (I64.mul b3 16777216i64)))) in
+    r
 
 /// The chunk tail, starting at absolute `pos` (the byte after the JSON chunk).
 ///
@@ -121,11 +127,12 @@ def glb_chunks_go (b : Shared (Buf U8)) (pos : I64) (total : I64)
 def buf_slice_go (b : Shared (Buf U8)) (i : I64) (to : I64) (acc : List U8) : List U8 :=
     if I64.gt i (I64.sub to 1i64)
     then List.reverse acc
-    else buf_slice_go b (I64.add i 1i64) to (List.cons (Buf.get_u8 b i) acc)
+    else buf_slice_go b (I64.add i 1i64) to (List.cons (Shared.read b (fn buf => Buf.get_u8 buf i)) acc)
 
 pub def buf_slice (b : Shared (Buf U8)) (from : I64) (n : I64) : List U8 :=
     let end : I64 := I64.add from n in
-    let limit : I64 := if I64.gt end (Buf.length b) then Buf.length b else end in
+    let blen : I64 := Shared.read b (fn buf => Buf.length buf) in
+    let limit : I64 := if I64.gt end blen then blen else end in
     buf_slice_go b from limit List.empty
 
 /// The sliced BIN bytes as the chunk's bucket.
@@ -139,7 +146,7 @@ def glb_chunks_of (json : String) (span : BinSpan) (b : Shared (Buf U8)) : GlbCh
 /// the `Buf` by offset, never decoded through `String` (lossy for invalid
 /// UTF-8).
 pub def glb_read (b : Shared (Buf U8)) : Result String GlbChunks :=
-    let total : I64 := Buf.length b in
+    let total : I64 := Shared.read b (fn buf => Buf.length buf) in
     if I64.lt total 20i64
     then Result.err "not a GLB file: too short for a header and JSON chunk"
     else if Bool.not (glb_magic_of_buf b)
@@ -170,18 +177,22 @@ pub def glb_read (b : Shared (Buf U8)) : Result String GlbChunks :=
 
 /// Whether `b` starts with the GLB magic (the byte path's format dispatch).
 pub def glb_magic_of_buf (b : Shared (Buf U8)) : Bool :=
-    if I64.lt (Buf.length b) 4i64
-    then false
-    else
-        U8.beq (Buf.get_u8 b 0i64) 103u8
-            && U8.beq (Buf.get_u8 b 1i64) 108u8
-            && U8.beq (Buf.get_u8 b 2i64) 84u8
-            && U8.beq (Buf.get_u8 b 3i64) 70u8
+    let r : Bool :=
+        Shared.read b (fn buf =>
+            if I64.lt (Buf.length buf) 4i64
+            then false
+            else
+                U8.beq (Buf.get_u8 buf 0i64) 103u8
+                    && U8.beq (Buf.get_u8 buf 1i64) 108u8
+                    && U8.beq (Buf.get_u8 buf 2i64) 84u8
+                    && U8.beq (Buf.get_u8 buf 3i64) 70u8) in
+    r
 
 /// The whole buffer as a String: the JSON-text fallback when the file is a
 /// `.gltf`, not a `.glb`.
 pub def glb_buf_text (b : Shared (Buf U8)) : String :=
-    String.from_list (buf_slice b 0i64 (Buf.length b))
+    let n : I64 := Shared.read b (fn buf => Buf.length buf) in
+    String.from_list (buf_slice b 0i64 n)
 
 // ── Writing ───────────────────────────────────────────────────────────
 
@@ -195,10 +206,15 @@ def padding (n : I64) (byte : U8) : List U8 :=
     let r : I64 := I64.rem n 4i64 in
     if r == 0i64 then List.empty else pad_n (I64.sub 4i64 r) byte List.empty
 
-/// `xs` followed by its chunk padding.
+/// `xs` followed by its chunk padding. The list is read twice (once for the
+/// append, once for its length), so it travels as a `Shared` handle and both
+/// reads go through `Shared.read` -- `List.append` rebuilds the first
+/// argument's spine, so the result shares nothing with the cell's payload.
 def padded (xs : List U8) (byte : U8) : List U8 :=
     let sx : Shared (List U8) := Shared.of xs in
-    List.append (Shared.get sx) (padding (List.length (Shared.get sx)) byte)
+    let r : List U8 :=
+        Shared.read sx (fn ys => List.append ys (padding (List.length ys) byte)) in
+    r
 
 /// The padded length a chunk's `n` unpadded bytes occupy.
 def pad_len (n : I64) : I64 :=
@@ -213,13 +229,18 @@ def glb_without_bin (json_bytes : List U8) (json_len : I64) : List U8 :=
 
 def glb_with_bin (json_bytes : List U8) (json_len : I64) (b0 : List U8) : List U8 :=
     let bb0 : List U8 := padded b0 0u8 in
-    let bb : Shared (List U8) := Shared.of bb0 in
-    let bin_len : I64 := List.length (Shared.get bb) in
-    let total : I64 := I64.add (I64.add 20i64 json_len) (I64.add 8i64 bin_len) in
-    List.append
-        (u32_bytes [glb_magic, glb_version, total, json_len, glb_chunk_json])
-        (List.append json_bytes
-            (List.append (u32_bytes [bin_len, glb_chunk_bin]) (Clone.clone bb)))
+    // `bb0` is named twice (its length and the append tail), and a `List` has
+    // no `Copy`, so `Clone.clone` buys the two owners the way the old
+    // `Clone.clone` of the `Shared` handle did.
+    match (Clone.clone bb0) {
+        Pair.pair bb_len bb_out =>
+            let bin_len : I64 := List.length bb_len in
+            let total : I64 := I64.add (I64.add 20i64 json_len) (I64.add 8i64 bin_len) in
+            List.append
+                (u32_bytes [glb_magic, glb_version, total, json_len, glb_chunk_json])
+                (List.append json_bytes
+                    (List.append (u32_bytes [bin_len, glb_chunk_bin]) bb_out))
+    }
 
 /// Wrap `json` and an optional binary bucket into a GLB file.
 ///

@@ -47,8 +47,8 @@ def test_extract_on_an_empty_world_is_clear_camera_present : Bool :=
 def test_extract_head_is_clear_then_camera : Bool :=
     let cmds : List RenderCommand := extract empty_world camera_stub color_black in
     let sh : Shared (List RenderCommand) := Shared.of cmds in
-    I64.beq (command_kind (option_get_or_0 (List.get 0 (Shared.get sh)))) 0
-        && I64.beq (command_kind (option_get_or_0 (List.get 1 (Shared.get sh)))) 1
+    I64.beq (command_kind (option_get_or_0 (Shared.read sh (fn xs => List.get 0 xs)))) 0
+        && I64.beq (command_kind (option_get_or_0 (Shared.read sh (fn xs => List.get 1 xs)))) 1
 
 def option_get_or_0 (o : Option RenderCommand) : RenderCommand :=
     match o {
@@ -95,7 +95,7 @@ def test_draw_commands_are_all_draws : Bool :=
     let s : Spawned := spawn_mesh_entity empty_world 0.0 in
     let cmds : List RenderCommand := draw_commands (propagate_transforms s.world) in
     let sh : Shared (List RenderCommand) := Shared.of cmds in
-    I64.beq (List.length (Shared.get sh)) 1 && I64.beq (count_draws (Shared.get sh)) 1
+    I64.beq (Shared.read sh (fn xs => List.length xs)) 1 && I64.beq (Shared.read sh (fn xs => count_draws xs)) 1
 
 #[test]
 def test_entity_mesh_roundtrips : Bool :=
@@ -169,8 +169,8 @@ def test_plan_of_an_empty_frame : Bool :=
 def test_plan_draw_count_matches_the_commands : Bool :=
     let cmds : List RenderCommand := extract two_cube_world camera_stub color_black in
     let sh : Shared (List RenderCommand) := Shared.of cmds in
-    let p : FramePlan := frame_plan cube_assets (Shared.get sh) in
-    I64.beq (plan_draw_count p) (count_draws (Shared.get sh)) && I64.beq (plan_draw_count p) 2
+    let p : FramePlan := Shared.read sh (fn xs => frame_plan cube_assets xs) in
+    I64.beq (plan_draw_count p) (Shared.read sh (fn xs => count_draws xs)) && I64.beq (plan_draw_count p) 2
 
 def draw_x (o : Option DrawCall) : F64 :=
     match o {
@@ -184,7 +184,7 @@ def draw_x (o : Option DrawCall) : F64 :=
 def test_plan_keeps_command_order : Bool :=
     let p : FramePlan := frame_plan cube_assets (extract two_cube_world camera_stub color_black) in
     let sh : Shared (List DrawCall) := Shared.of (plan_draws p) in
-    F64.beq (draw_x (List.get 0 (Shared.get sh))) 0.0 && F64.beq (draw_x (List.get 1 (Shared.get sh))) 5.0
+    F64.beq (draw_x (Shared.read sh (fn xs => List.get 0 xs))) 0.0 && F64.beq (draw_x (Shared.read sh (fn xs => List.get 1 xs))) 5.0
 
 #[test]
 def test_plan_skips_a_draw_whose_mesh_is_unknown : Bool :=
@@ -236,9 +236,9 @@ def test_soft_recording_and_plan_agree : IO Bool := do {
     let cmds : List RenderCommand := extract two_cube_world camera_stub color_black;
     let sh : Shared (List RenderCommand) := Shared.of cmds;
     let r <- soft_renderer 800 600;
-    renderer_submit r (Shared.get sh);
+    Shared.read sh (fn xs => renderer_submit r xs);
     let recorded <- renderer_recorded r;
-    let p : FramePlan := frame_plan cube_assets (Shared.get sh);
+    let p : FramePlan := Shared.read sh (fn xs => frame_plan cube_assets xs);
     return (I64.beq (count_draws recorded) (plan_draw_count p))
 }
 
@@ -306,10 +306,10 @@ def test_pick_with_no_assets_hits_nothing : Bool :=
 def test_plan_without_a_light_uses_the_default : Bool :=
     let cmds : List RenderCommand := extract two_cube_world camera_stub color_black in
     let sh : Shared (List RenderCommand) := Shared.of cmds in
-    let p : FramePlan := frame_plan cube_assets (Shared.get sh) in
+    let p : FramePlan := Shared.read sh (fn xs => frame_plan cube_assets xs) in
     let l : Light := plan_light p in
     let t : Vec3 := light_toward l in
-    I64.beq (List.length (Shared.get sh)) 5 && Bool.not (plan_shadows p) && t.y > 0.8
+    I64.beq (Shared.read sh (fn xs => List.length xs)) 5 && Bool.not (plan_shadows p) && t.y > 0.8
 
 #[test]
 def test_plan_takes_the_worlds_light : Bool :=

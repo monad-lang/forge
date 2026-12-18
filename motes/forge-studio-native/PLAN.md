@@ -139,15 +139,15 @@ From the repo root, inside `devenv shell` (SDL3 is in the dev shell now):
 ```sh
 monad build motes/forge-studio-native --bin forge-studio \
     -o "$PWD/target/native/forge-studio"
-SDL_VIDEO_DRIVER=offscreen LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
-    ./target/native/forge-studio --smoke          # CI pixel gate + viewport ink
-LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
-    ./target/native/forge-studio [scene.gltf|.glb] # real window
+SDL_VIDEO_DRIVER=offscreen ./target/native/forge-studio --smoke  # pixel gate + viewport ink
+./target/native/forge-studio [scene.gltf|.glb]                   # real window
 ```
 
-`monad script native-smoke` does the build and the offscreen probe in one step
-(`NO_BUILD=1` or `-- --no-build` reuses the last build). `--help` prints the
-clap-generated usage.
+The devshell exports SDL3's libdir and its matching `libjack2` on
+`LD_LIBRARY_PATH` (see the root `devenv.nix` and AGENTS.md), so no run line
+needs to set it. `monad script native-smoke` does the build and the offscreen
+probe in one step (`NO_BUILD=1` or `-- --no-build` reuses the last build).
+`--help` prints the clap-generated usage.
 
 ## Verified
 

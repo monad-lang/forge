@@ -25,7 +25,9 @@ pub def native_build_args (out : String) : List String :=
 
 /// SDL3's library directory, for the dynamic loader. `pkg-config` is what the
 /// mote's `[link] pkg-config = ["sdl3"]` reads at link time, so it is the right
-/// source at run time too.
+/// source at run time too. The devshell's `enterShell` already puts this first
+/// on `LD_LIBRARY_PATH` (with the `libjack2` SDL3 was linked against, see the
+/// root `devenv.nix`); this stays as the fallback for a shell that is not one.
 pub def sdl_libdir : IO (Result String String) := do {
     let r <- Proc.capture "pkg-config" ["--variable=libdir", "sdl3"];
     match r {

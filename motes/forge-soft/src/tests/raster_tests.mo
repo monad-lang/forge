@@ -2,7 +2,8 @@
 // backface culling. The screen-space sign is pinned here.
 
 use std::list {}
-use init::buf {Buf, Buf.get_u8, Buf.new_f64, Buf.new_u8, Buf.set_f64, Buf.set_u8}
+use init::buf {Buf, Buf.get_u8, Buf.new_f64, Buf.new_u8, Buf.set_f64, Buf.set_u8,
+    Buf.set_f64_own, Buf.set_u8_own}
 use lib::clip {ScreenTri, screen_tri, screen_vert}
 use lib::raster {soft_raster_tri}
 use lib::shade {rgba8, Rgba8}
@@ -16,10 +17,13 @@ def blank (cs : Shared (Buf U8)) (i : I64) (n : I64) : IO Unit :=
     then IO.pure unit
     else do {
         let at : I64 := i * 4;
-        let _r <- Buf.set_u8 (Shared.get cs) at 0u8;
-        let _g <- Buf.set_u8 (Shared.get cs) (at + 1) 0u8;
-        let _b <- Buf.set_u8 (Shared.get cs) (at + 2) 0u8;
-        let _a <- Buf.set_u8 (Shared.get cs) (at + 3) 255u8;
+        let _ <- Shared.read cs (fn buf => do {
+            let buf1 : Buf U8 := Buf.set_u8_own buf at 0u8;
+            let buf2 : Buf U8 := Buf.set_u8_own buf1 (at + 1) 0u8;
+            let buf3 : Buf U8 := Buf.set_u8_own buf2 (at + 2) 0u8;
+            let _buf4 : Buf U8 := Buf.set_u8_own buf3 (at + 3) 255u8;
+            IO.pure unit
+        });
         blank cs (i + 1) n
     }
 
@@ -28,12 +32,12 @@ def clear_depth (ds : Shared (Buf F64)) (i : I64) (n : I64) : IO Unit :=
     if I64.gt i (n - 1)
     then IO.pure unit
     else do {
-        let _ <- Buf.set_f64 (Shared.get ds) i 2.0;
+        let _ <- Shared.read ds (fn buf => Buf.set_f64 buf i 2.0);
         clear_depth ds (i + 1) n
     }
 
 def channel (cs : Shared (Buf U8)) (x : I64) (y : I64) (k : I64) : I64 :=
-    U8.to_i64 (Buf.get_u8 cs ((y * size + x) * 4 + k))
+    Shared.read cs (fn buf => U8.to_i64 (Buf.get_u8 buf ((y * size + x) * 4 + k)))
 
 def is_pixel (cs : Shared (Buf U8)) (x : I64) (y : I64) (r : I64) (g : I64) (b : I64) : Bool :=
     I64.beq (channel cs x y 0) r

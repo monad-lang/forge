@@ -377,14 +377,18 @@ def test_a_shorter_list_is_unequal : Bool :=
 def test_dropping_the_first_period : Bool :=
     // `List F64` has no `BEq`, so the check is on the length and first element.
     let rest : List F64 := drop_n [1.0, 2.0, 3.0, 4.0] 2 in
-    let n : I64 := List.length (Clone.clone (Shared.of rest)) in
-    I64.beq n 2 && F64.approx 0.000001 (head_or 0.0 rest) 3.0
+    match (Clone.clone rest) {
+        Pair.pair for_len for_head =>
+            I64.beq (List.length for_len) 2 && F64.approx 0.000001 (head_or 0.0 for_head) 3.0,
+    }
 
 #[test]
-def test_taking_a_prefix : Bool :=
+def test_taking_a_prefix_of_samples : Bool :=
     let pre : List F64 := take_n [1.0, 2.0, 3.0, 4.0] 2 List.empty in
-    let n : I64 := List.length (Clone.clone (Shared.of pre)) in
-    I64.beq n 2 && F64.approx 0.000001 (head_or 0.0 pre) 1.0
+    match (Clone.clone pre) {
+        Pair.pair for_len for_head =>
+            I64.beq (List.length for_len) 2 && F64.approx 0.000001 (head_or 0.0 for_head) 1.0,
+    }
 
 #[test]
 def test_a_square_lead_is_quieter : Bool :=

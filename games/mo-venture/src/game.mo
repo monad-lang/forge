@@ -790,8 +790,9 @@ pub def physics_system_game : WorldM Id Unit := WorldM.modify physics_step_game
 /// in `models` (`web/models/models.glb`; empty builds the placeholders).
 pub def mo_venture_levels_from (models : List U8) (levels : List Level) : App :=
     let l : Loaded := load_with_models models in
-    let sh : Shared (List Level) := Shared.of levels in
-    let first : Level := match List.first (Shared.get sh) {
+    let camp : Campaign := { levels := levels, index := 0, looks := l.looks, hero := hero_xiaozhu,
+                              catalog := List.empty : Campaign } in
+    let first : Level := match List.first camp.levels {
         Option.some lv => lv,
         Option.none => skyway
     } in
@@ -814,9 +815,7 @@ pub def mo_venture_levels_from (models : List U8) (levels : List Level) : App :=
     let a7 : App := app_add_system a6 "mo.tween" update_s (WorldM.modify tween_step) in
     let a8 : App := app_add_system a7 "mo.spin" update_s (WorldM.modify spin_step) in
     let a9 : App := app_add_system a8 "mo.camera" update_s (WorldM.modify follow) in
-    let world : World := world_set_campaign (level_world l.looks first)
-                             { levels := levels, index := 0, looks := l.looks, hero := hero_xiaozhu,
-                               catalog := List.empty : Campaign } in
+    let world : World := world_set_campaign (level_world l.looks first) camp in
     app_set_light
         (app_set_clear_color (app_set_initial_world (app_set_assets a9 l.assets) world) (color 0.5 0.74 0.95 1.0))
         (sun_for first)

@@ -43,25 +43,25 @@ def split_at (xs : List A) (n : I64) : Pair (List A) (List A) :=
 
 /// Enqueue one event (atomically appended).
 pub def event_send (sh : Shared (EventStream A)) (a : A) : IO Unit :=
-    match Shared.get sh {
+    Shared.read sh (fn (es : EventStream A) => match (es) {
         EventStream.mk b _ => do {
             let _ <- Ref.update b (fn (xs : List A) => List.append xs [a]);
             return unit
         }
-    }
+    })
 
 /// How many events are queued.
 pub def event_pending (sh : Shared (EventStream A)) : IO I64 :=
-    match Shared.get sh {
+    Shared.read sh (fn (es : EventStream A) => match (es) {
         EventStream.mk b _ => do {
             let xs <- Ref.get b;
             return (List.length xs)
         }
-    }
+    })
 
 /// Take up to `max_per_frame` events from the front, leaving the rest queued.
 pub def event_drain (sh : Shared (EventStream A)) : IO (List A) :=
-    match Shared.get sh {
+    Shared.read sh (fn (es : EventStream A) => match (es) {
         EventStream.mk b budget => do {
             let xs <- Ref.get b;
             let n : I64 := U64.to_i64 budget;
@@ -72,32 +72,32 @@ pub def event_drain (sh : Shared (EventStream A)) : IO (List A) :=
                 }
             }
         }
-    }
+    })
 
 /// Take EVERY queued event (ignoring the budget).
 pub def event_drain_all (sh : Shared (EventStream A)) : IO (List A) :=
-    match Shared.get sh {
+    Shared.read sh (fn (es : EventStream A) => match (es) {
         EventStream.mk b _ => do {
             let xs <- Ref.get b;
             Ref.set b ([] : List A);
             return xs
         }
-    }
+    })
 
 /// Throw every queued event away.
 pub def event_clear (sh : Shared (EventStream A)) : IO Unit :=
-    match Shared.get sh {
+    Shared.read sh (fn (es : EventStream A) => match (es) {
         EventStream.mk b _ => do {
             Ref.set b ([] : List A);
             return unit
         }
-    }
+    })
 
 /// The current per-frame budget.
 pub def event_max_per_frame (sh : Shared (EventStream A)) : IO U64 :=
-    match Shared.get sh {
+    Shared.read sh (fn (es : EventStream A) => match (es) {
         EventStream.mk _ budget => Monad.pure budget
-    }
+    })
 
 // ── Tests ───────────────────────────────────────────────────────────
 
@@ -202,9 +202,9 @@ def test_drain_is_fifo : IO Bool := do {
     event_send s 3;
     let taken <- event_drain s;
     let sh : Shared (List I64) := Shared.of taken;
-    let n : I64 := List.length (Shared.get sh);
-    let first : Option I64 := List.first (Shared.get sh);
-    let last : Option I64 := List.last (Shared.get sh);
+    let n : I64 := Shared.read sh (fn (xs : List I64) => List.length xs);
+    let first : Option I64 := Shared.read sh (fn (xs : List I64) => List.first xs);
+    let last : Option I64 := Shared.read sh (fn (xs : List I64) => List.last xs);
     match first {
         Option.none => return (false),
         Option.some a =>

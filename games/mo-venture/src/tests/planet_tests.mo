@@ -221,6 +221,6 @@ def sample_ok (srcs : Shared (List GravitySource)) (from : Vec3) (gap : Vec3) (t
         List.empty => true,
         List.cons t rest =>
             let p : Vec3 := v3_add from (v3_scale gap t) in
-            v3_length (gravity_sources_accel (Shared.get srcs) p) > 0.5
+            v3_length (Shared.read srcs (fn (ss : List GravitySource) => gravity_sources_accel ss p)) > 0.5
                 && sample_ok srcs from gap rest
     }

@@ -57,10 +57,10 @@ def first_dir (cs : List String) : IO (Option String) :=
 pub def content_root : IO String := do {
     let env <- IO.get_env "MO_VENTURE_CONTENT";
     match env {
-        Option.some p => do {
-            let ps : Shared String := Shared.of p;
-            let ok <- IO.is_dir_native (Shared.get ps);
-            IO.pure (if ok then Shared.get ps else "")
+        Option.some p0 => do {
+            let p : String := p0;
+            let ok <- IO.is_dir_native p;
+            IO.pure (if ok then p else "")
         },
         Option.none => do {
             let got <- first_dir roots;

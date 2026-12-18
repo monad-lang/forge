@@ -27,16 +27,18 @@ def glb_fill_buf (s : Shared (Buf U8)) (xs : List U8) (i : I64) : IO Unit :=
     match xs {
         List.empty => IO.pure unit,
         List.cons x rest => do {
-            let _ <- Buf.set_u8 (Shared.get s) i x;
+            // `Buf.set_u8` takes the bare `Buf U8`; the `Shared.read`
+            // continuation hands the payload over as a borrow for the write.
+            let _ <- Shared.read s (fn buf => Buf.set_u8 buf i x);
             glb_fill_buf s rest (I64.add i 1i64)
         }
     }
 
 def glb_buf_of (xs : List U8) : IO (Shared (Buf U8)) := do {
     let sx : Shared (List U8) := Shared.of xs;
-    let b <- Buf.new_u8 (List.length (Shared.get sx));
+    let b <- Buf.new_u8 (Shared.read sx (fn ys => List.length ys));
     let s : Shared (Buf U8) := Shared.of b;
-    let _ <- glb_fill_buf s (Shared.get sx) 0i64;
+    let _ <- Shared.read sx (fn ys => glb_fill_buf s ys 0i64);
     IO.pure s
 }
 
@@ -54,10 +56,13 @@ def glb_cube_out : Pair GltfOut (List I64) :=
 /// `md` has the cube's vertex count and indices.
 def glb_mesh_matches (md : MeshData) : Bool :=
     let smd : Shared MeshData := Shared.of md in
-    let want : MeshData := mesh_cube 0.5 in
-    let swant : Shared MeshData := Shared.of want in
-    mesh_vertex_count (Shared.get smd) == mesh_vertex_count (Shared.get swant)
-        && mesh_indices (Shared.get smd) == mesh_indices (Shared.get swant)
+    let swant : Shared MeshData := Shared.of (mesh_cube 0.5) in
+    let same : Bool :=
+        Shared.read smd (fn m =>
+            Shared.read swant (fn w =>
+                mesh_vertex_count m == mesh_vertex_count w
+                    && mesh_indices m == mesh_indices w)) in
+    same
 
 /// Read GLB bytes and compare the first mesh with the cube.
 def glb_read_mesh (bs : List U8) : IO Bool := do {

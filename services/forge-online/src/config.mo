@@ -49,9 +49,9 @@ def env_or (name : String) (fallback : String) : IO String := do {
     let v <- IO.get_env name;
     match v {
         Option.none => IO.pure fallback,
-        Option.some s =>
-            let s2 : String := Clone.clone (Shared.of s) in
-            if String.is_empty s2 then IO.pure fallback else IO.pure s
+        Option.some s0 =>
+            let s : String := s0 in
+            if String.is_empty s then IO.pure fallback else IO.pure s
     }
 }
 
@@ -67,9 +67,9 @@ def env_nonempty (name : String) : IO (Option String) := do {
     let v <- IO.get_env name;
     match v {
         Option.none => IO.pure Option.none,
-        Option.some s =>
-            let s2 : String := Clone.clone (Shared.of s) in
-            if String.is_empty s2 then IO.pure Option.none else IO.pure (Option.some s)
+        Option.some s0 =>
+            let s : String := s0 in
+            if String.is_empty s then IO.pure Option.none else IO.pure (Option.some s)
     }
 }
 
@@ -135,6 +135,38 @@ def origin_shape_ok (s : String) : Bool :=
 def provider_list (dev : Bool) (_discord : Bool) : List Provider :=
     if dev then [Provider.atproto, Provider.dev] else [Provider.atproto]
 
+/// The Discord advertisement check plus the owners the `Config` keeps.
+/// `Clone` gives two owners of each option: one is spent on the both-set
+/// check, the other is stored. The result is identity-`Copy` (the `Config`
+/// pattern above) so the caller can read the flag and still store the owners.
+struct DiscordChoice {
+    on : Bool,
+    id : Option String,
+    secret : Option String
+}
+
+instance Copy DiscordChoice {
+    def copy (d : DiscordChoice) : Pair DiscordChoice DiscordChoice := Pair.pair d d
+}
+
+def discord_choice (id : Option String) (secret : Option String) : DiscordChoice :=
+    match Clone.clone id {
+        Pair.pair id_check id_keep =>
+            match Clone.clone secret {
+                Pair.pair secret_check secret_keep =>
+                    let on : Bool :=
+                        match id_check {
+                            Option.none => false,
+                            Option.some _ =>
+                                match secret_check {
+                                    Option.none => false,
+                                    Option.some _ => true
+                                }
+                        } in
+                    { on := on, id := id_keep, secret := secret_keep : DiscordChoice }
+            }
+    }
+
 pub def load : IO (Result String Config) := do {
     let port_s <- env_or "FORGE_PORT" "8080";
     let port : U16 := match parse_port port_s {
@@ -163,24 +195,15 @@ pub def load : IO (Result String Config) := do {
                 let scope <- env_or "ATPROTO_SCOPE" "atproto";
                 let discord_id <- env_nonempty "DISCORD_CLIENT_ID";
                 let discord_secret <- env_nonempty "DISCORD_CLIENT_SECRET";
-                let discord_id2 : Option String := Clone.clone (Shared.of discord_id);
-                let discord_secret2 : Option String := Clone.clone (Shared.of discord_secret);
-                let discord_on : Bool :=
-                    match discord_id2 {
-                        Option.none => false,
-                        Option.some _ =>
-                            match discord_secret2 {
-                                Option.none => false,
-                                Option.some _ => true
-                            }
-                    };
+                let discord : DiscordChoice := discord_choice discord_id discord_secret;
+                let discord_on : Bool := discord.on;
                 let steam_key <- env_nonempty "STEAM_API_KEY";
                 let steam_url <- env_or "STEAM_OPENID_URL" "https://steamcommunity.com/openid/login";
                 let cfg : Config :=
                     { public_origin := origin, port := port, static_dir := static_dir,
                       secure := secure, dev_enabled := dev_enabled, csrf_secret := secret,
                       atproto_client_name := client_name, atproto_scope := scope,
-                      discord_client_id := discord_id, discord_client_secret := discord_secret,
+                      discord_client_id := discord.id, discord_client_secret := discord.secret,
                       steam_api_key := steam_key, steam_openid_url := steam_url,
                       providers := provider_list dev_enabled discord_on : Config };
                 IO.pure (Result.ok cfg)

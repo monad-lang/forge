@@ -256,9 +256,9 @@ pub def light_fit_bounds (l : Light) (lo : Vec3) (hi : Vec3) : Light :=
     let s : Vec3 := v3_normalize (v3_cross f (up_for l.toward)) in
     let u : Vec3 := v3_cross s f in
     let cs : Shared (List Vec3) := Shared.of (box_corners lo hi) in
-    let a : LightSpan := span_of s (Shared.get cs) in
-    let b : LightSpan := span_of u (Shared.get cs) in
-    let c : LightSpan := span_of l.toward (Shared.get cs) in
+    let a : LightSpan := Shared.read cs (fn ps => span_of s ps) in
+    let b : LightSpan := Shared.read cs (fn ps => span_of u ps) in
+    let c : LightSpan := Shared.read cs (fn ps => span_of l.toward ps) in
     let centre : Vec3 :=
         v3_add (v3_scale s ((a.lo + a.hi) * 0.5))
                (v3_add (v3_scale u ((b.lo + b.hi) * 0.5)) (v3_scale l.toward ((c.lo + c.hi) * 0.5))) in
@@ -373,14 +373,14 @@ def test_plain_env_has_no_fog : Bool :=
 #[test]
 def test_env_up_defaults_to_plus_y : Bool :=
     let u : Vec3 := env_up env_plain in
-    close 0.000001 u.x 0.0 && close 0.000001 u.y 1.0 && close 0.000001 u.z 0.0
+    close_enough 0.000001 u.x 0.0 && close_enough 0.000001 u.y 1.0 && close_enough 0.000001 u.z 0.0
 
 #[test]
 def test_env_with_up_normalizes_and_survives_the_sky : Bool :=
     let e : LightEnv := env_with_up env_plain (vec3 0.0 0.0 2.0) in
     let s : LightEnv := env_with_sky e (vec3 0.1 0.2 0.3) 0.0 (vec3 0.0 1.0 0.0) (vec3 1.0 1.0 1.0) 0.1 in
     let u : Vec3 := env_up s in
-    close 0.000001 u.z 1.0 && close 0.000001 u.y 0.0
+    close_enough 0.000001 u.z 1.0 && close_enough 0.000001 u.y 0.0
 
 #[test]
 def test_light_with_up_keeps_the_shadow_box : Bool :=
@@ -388,4 +388,4 @@ def test_light_with_up_keeps_the_shadow_box : Bool :=
     let l1 : Light := light_with_up l (vec3 0.0 0.0 (0.0 - 1.0)) in
     let f : Vec3 := light_focus l1 in
     let u : Vec3 := env_up (light_env l1) in
-    f.x == 3.0 && f.y == 4.0 && f.z == 5.0 && close 0.000001 u.z (0.0 - 1.0)
+    f.x == 3.0 && f.y == 4.0 && f.z == 5.0 && close_enough 0.000001 u.z (0.0 - 1.0)

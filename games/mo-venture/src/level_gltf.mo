@@ -18,7 +18,6 @@ use std::derive {}
 
 use init::copy {Copy}
 use init::shared {Shared}
-use init::clone {Clone}
 use forge_math {
     Vec3, vec3, v3_add, v3_sub, v3_scale, v3_length, Quat, quat, quat_identity, Mat4, Mat4Trs, mat4_to_trs,
     f64_abs,
@@ -76,7 +75,7 @@ def add_palette (g : GltfOut) (cs : List (List F64)) (i : I64) : GltfOut :=
     }
 
 def nth0 (s : Shared (List F64)) (i : I64) : F64 :=
-    match List.get i (Shared.get s) { Option.some v => v, Option.none => 0.0 }
+    match Shared.read s (fn (xs : List F64) => List.get i xs) { Option.some v => v, Option.none => 0.0 }
 
 /// Meshes, one per (shape, material): cubes in materials 0..10 (indices
 /// 0..10), then a cylinder for posts (11), one for the goal (12) and a
@@ -338,12 +337,14 @@ def scale_of (m : Mat4) : Vec3 :=
 
 def v3_of (xs : List F64) (d : Vec3) : Vec3 :=
     let s : Shared (List F64) := Shared.of xs in
-    if List.length (Shared.get s) >= 3 then vec3 (nth0 s 0) (nth0 s 1) (nth0 s 2) else d
+    if Shared.read s (fn (ys : List F64) => List.length ys >= 3)
+    then vec3 (nth0 s 0) (nth0 s 1) (nth0 s 2)
+    else d
 
 /// A quaternion from `extras` (a node's written rotation), else `d`.
 def q4_of (xs : List F64) (d : Quat) : Quat :=
     let s : Shared (List F64) := Shared.of xs in
-    if List.length (Shared.get s) >= 4
+    if Shared.read s (fn (ys : List F64) => List.length ys >= 4)
     then quat (nth0 s 0) (nth0 s 1) (nth0 s 2) (nth0 s 3)
     else d
 
@@ -469,7 +470,7 @@ def gather_parts (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I6
             match pr {
                 Pair.pair i m0 =>
                     let m : Mat4 := m0 in
-                    match List.get i (Shared.get nodes) {
+                    match Shared.read nodes (fn (ns : List NodeIn) => List.get i ns) {
                         Option.none => gather_parts g nodes rest p,
                         Option.some n0 =>
                             let n : NodeIn := n0 in
@@ -491,11 +492,12 @@ def sky_of (j : Jv) : LevelSky :=
             let s : Jv := s0 in
             let d : LevelSky := sky_noon in
             let fog : Shared (List F64) := Shared.of (jv_nums_of s "fog") in
+            let fog_ok : Bool := Shared.read fog (fn (fs : List F64) => List.length fs >= 2) in
             sky_space
                 (level_sky_new (v3_of (jv_nums_of s "sun") d.sun) (v3_of (jv_nums_of s "tint") d.tint)
                     (v3_of (jv_nums_of s "sky") d.sky) (v3_of (jv_nums_of s "ground") d.ground)
-                    (if List.length (Shared.get fog) >= 2 then nth0 fog 0 else 45.0)
-                    (if List.length (Shared.get fog) >= 2 then nth0 fog 1 else 140.0))
+                    (if fog_ok then nth0 fog 0 else 45.0)
+                    (if fog_ok then nth0 fog 1 else 140.0))
                 (v3_of (jv_nums_of s "horizon") d.horizon) (v3_of (jv_nums_of s "zenith") d.zenith)
                 (v3_of (jv_nums_of s "planet_dir") d.planet_dir) (v3_of (jv_nums_of s "planet_color") d.planet_color)
                 (jv_num_or s "planet_size" d.planet_size)
@@ -507,7 +509,7 @@ def route_of (xs : List Jv) : List Way :=
         List.empty => List.empty,
         List.cons w rest =>
             let s : Shared (List F64) := Shared.of (nums_of_items (jv_items w)) in
-            if List.length (Shared.get s) >= 4
+            if Shared.read s (fn (ys : List F64) => List.length ys >= 4)
             then List.cons (way (nth0 s 0) (nth0 s 1) (nth0 s 2) (F64.to_i64 (nth0 s 3))) (route_of rest)
             else route_of rest
     }
@@ -557,11 +559,8 @@ pub def level_of_glb_buf (b : Shared (Buf U8)) : Result String Level :=
 /// A parsed document as a level.
 pub def level_of_in (g : GltfIn) : Result String Level :=
             let p : Parts := gather_parts g (Shared.of (gltf_nodes g)) (List.reverse (gltf_world_matrices g)) parts_empty in
-            let plats : Shared (List Plat) := Shared.of (List.reverse p.plats) in
-            let first_opt : Option Plat := List.first (Shared.get plats) in
-            let firsts : Shared (Option Plat) := Shared.of first_opt in
             let has_first : Bool :=
-                match (Shared.get firsts) { Option.some _ => true, Option.none => false } in
+                match p.plats { List.empty => false, List.cons _ _ => true } in
             let has_planets : Bool :=
                 match p.planets { List.empty => false, List.cons _ _ => true } in
             let has_any : Bool := has_first || has_planets in
@@ -573,7 +572,7 @@ pub def level_of_in (g : GltfIn) : Result String Level :=
                     match p.start {
                         Option.some s => s,
                         Option.none =>
-                            match (Shared.get firsts) {
+                            match List.first (List.reverse p.plats) {
                                 Option.some f => plat_top_at f,
                                 Option.none => vec3 0.0 0.0 0.0
                             }
@@ -581,11 +580,11 @@ pub def level_of_in (g : GltfIn) : Result String Level :=
                 let goal : Vec3 :=
                     match p.goal {
                         Option.some s => s,
-                        Option.none => farthest (Shared.get plats) start start 0.0
+                        Option.none => farthest (List.reverse p.plats) start start 0.0
                     } in
-                let kill : F64 := jv_num_or ex "kill_y" (lowest (Shared.get plats) 0.0 - 8.0) in
+                let kill : F64 := jv_num_or ex "kill_y" (lowest (List.reverse p.plats) 0.0 - 8.0) in
                 let base : Level :=
-                    level_new (jv_str_or ex "name" "Imported level") (Clone.clone plats) (List.reverse p.sparks)
+                    level_new (jv_str_or ex "name" "Imported level") (List.reverse p.plats) (List.reverse p.sparks)
                         (List.reverse p.posts) goal start kill (route_of (jv_list_of ex "route")) in
                 let full : Level :=
                     level_puzzles base (List.reverse p.climbs) (List.reverse p.boxes) (List.reverse p.switches) (List.reverse p.gates) in

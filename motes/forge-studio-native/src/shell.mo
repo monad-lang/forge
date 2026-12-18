@@ -13,7 +13,7 @@
 use std::list {}
 use std::path {Path}
 use std::io {IO.read_file_buf}
-use init::buf {Buf, Buf.get_u8}
+use init::buf {Buf, Buf.get_u8_own}
 use canopy {
     Element, Event, Frame, Primitive, Point, Point.origin, Rect, WidgetStates,
     WidgetStates.record_extents, MouseButton,
@@ -655,8 +655,8 @@ def smoke_probe (m : TextMetrics) (t : Theme) (initial : StudioModel) (row : Rec
         ProbeResult.sampled ss => do {
             let summary : Summary := summarise ss;
             let h := Shared.of summary;
-            let ok : Bool := Summary.ok (Shared.get h);
-            let lines : List String := Summary.lines (Shared.get h);
+            let ok : Bool := Shared.read h (fn s => Summary.ok s);
+            let lines : List String := Shared.read h (fn s => Summary.lines s);
             print_lines lines;
             if ok then do {
                 IO.println "forge-studio: pixels OK";
@@ -711,9 +711,12 @@ def count_ink (px : Shared (Buf U8)) (i : I64) (n : I64)
     then acc
     else
         let at : I64 := i * 4 in
-        let rr : I64 := U8.to_i64 (Buf.get_u8 px at) in
-        let gg : I64 := U8.to_i64 (Buf.get_u8 px (at + 1)) in
-        let bb : I64 := U8.to_i64 (Buf.get_u8 px (at + 2)) in
+        let rr : I64 := Shared.read px (fn buf =>
+            match Buf.get_u8_own buf at { Pair.pair v _ => U8.to_i64 v }) in
+        let gg : I64 := Shared.read px (fn buf =>
+            match Buf.get_u8_own buf (at + 1) { Pair.pair v _ => U8.to_i64 v }) in
+        let bb : I64 := Shared.read px (fn buf =>
+            match Buf.get_u8_own buf (at + 2) { Pair.pair v _ => U8.to_i64 v }) in
         let same : Bool :=
             Bool.and (I64.beq rr r) (Bool.and (I64.beq gg g) (I64.beq bb b)) in
         let next : I64 := if same then acc else I64.add acc 1i64 in

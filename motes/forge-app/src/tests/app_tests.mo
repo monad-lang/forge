@@ -36,7 +36,8 @@ def test_a_meshed_entity_is_drawn : IO Bool := do {
     let recorded <- renderer_recorded r;
     let sh : Shared (List RenderCommand) := Shared.of recorded;
     // clear + camera + 1 draw + present
-    return (I64.beq (List.length (Shared.get sh)) 4 && I64.beq (count_draws (Shared.get sh)) 1)
+    return (I64.beq (Shared.read sh (fn xs => List.length xs)) 4
+                && I64.beq (Shared.read sh (fn xs => count_draws xs)) 1)
 }
 
 /// The command ORDER the extract contract promises, on one frame.
@@ -71,7 +72,8 @@ def test_two_frames_record_eight_commands : IO Bool := do {
     let _ <- app_run a;
     let recorded <- renderer_recorded r;
     let sh : Shared (List RenderCommand) := Shared.of recorded;
-    return (I64.beq (List.length (Shared.get sh)) 8 && I64.beq (count_draws (Shared.get sh)) 2)
+    return (I64.beq (Shared.read sh (fn xs => List.length xs)) 8
+                && I64.beq (Shared.read sh (fn xs => count_draws xs)) 2)
 }
 
 #[test]

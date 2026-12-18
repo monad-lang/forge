@@ -167,7 +167,10 @@ def integrate_velocity (field : Shared (Vec3 -> Vec3)) (dt : F64) (st : BodyStat
     if Bool.not (body_kind_is_dynamic (body_kind b)) || body_sleeping b
     then st
     else
-        let g : Vec3 := (Shared.get field) (state_position st) in
+        // The field is applied inside a `Shared.read` continuation: a
+        // `Shared` no longer projects its payload, so the read hands the
+        // function to the closure, which applies it to the body's position.
+        let g : Vec3 := Shared.read field (fn (f : Vec3 -> Vec3) => f (state_position st)) in
         let v0 : Vec3 := body_linear_velocity b in
         let w0 : Vec3 := body_angular_velocity b in
         let v1 : Vec3 := v3_add v0 (v3_scale g (body_gravity_scale b * dt)) in
@@ -242,10 +245,11 @@ def body_needs_step (st : BodyState) : Bool :=
 /// caller can still move it into the solver afterwards.
 #[terminating]
 def body_needs_step_go (xs : Shared (List BodyState)) : Bool :=
-    match Shared.get xs {
-        List.empty => false,
-        List.cons x rest => body_needs_step x || body_needs_step_go (Shared.of rest)
-    }
+    Shared.read xs (fn (ys : List BodyState) =>
+        match ys {
+            List.empty => false,
+            List.cons x rest => body_needs_step x || body_needs_step_go (Shared.of rest)
+        })
 
 /// One fixed step with an explicit gravity field and `dt` (tests and the host
 /// use this; `physics_step` reads them from the world). The field is sampled
@@ -254,7 +258,7 @@ pub def physics_step_dt_field (world : World) (dt : F64) (field : Vec3 -> Vec3) 
     let states : BodyStates := body_states world in
     let xs : List BodyState := body_states_items states in
     let count : I64 := body_states_len states in
-    let need : Bool := body_needs_step_go (Shared.of xs) in
+    let need : Bool := body_needs_step_go (Shared.of (body_states_items states)) in
     if count == 0
     then
         // Nothing to simulate: only the command buffer needs clearing.

@@ -10,9 +10,9 @@
 //    `ComponentRegistry`, `ComponentStorage`, `World`, `Alloc`) derive
 //    `Copy`, so their fields can be read as often as a formula needs.
 //  - A helper that reuses a raw `List`/`HashMap`/`Pair` binder wraps it in
-//    `Shared` (the `std/map.mo` pattern), clones it for a second owner with
-//    `Clone.clone (Shared.of x)`, or threads it once instead of reading it
-//    twice. `Pair` itself is NOT `Copy`, so multi-field results are returned
+//    `Shared` (the `std/map.mo` pattern) and reads the payload through
+//    `Shared.read`, duplicates it honestly with `Clone.clone` (one owner in,
+//    two out), or threads it once instead of reading it twice. `Pair` itself is NOT `Copy`, so multi-field results are returned
 //    as named `Copy` structs (`Interned`, `Relocated`, ...) rather than pairs.
 //
 // ## The one trap: `#[derive Copy]` needs `use std::derive {}`
@@ -572,7 +572,7 @@ def values_go (sp : Shared (List (Pair ComponentId Any))) (ids : List ComponentI
     match ids {
         List.empty => [],
         List.cons want rest =>
-            List.cons (value_at (Shared.get sp) want) (values_go sp rest)
+            List.cons (Shared.read sp (fn ps => value_at ps want)) (values_go sp rest)
     }
 
 pub def values_for_ids (pairs : List (Pair ComponentId Any)) (ids : List ComponentId) : List Any :=
@@ -729,11 +729,15 @@ def storage_archetype_for
     (storage : ComponentStorage)
     (ids : List ComponentId)
     : Located :=
-    let s : Shared (List ComponentId) := Shared.of ids in
-    let key : String := ids_key (Shared.get s) in
-    match find_archetype_index storage key {
-        Option.some i => { storage := storage, index := i : Located },
-        Option.none => register_archetype storage key (Clone.clone s)
+    // The key walk consumes the id list and `register_archetype` stores it,
+    // so the list needs two owners: `Clone.clone` returns exactly two.
+    match Clone.clone ids {
+        Pair.pair ids1 ids2 =>
+            let key : String := ids_key ids1 in
+            match find_archetype_index storage key {
+                Option.some i => { storage := storage, index := i : Located },
+                Option.none => register_archetype storage key ids2
+            }
     }
 
 /// The archetype at `i`, or the empty one.
@@ -760,12 +764,12 @@ pub def touch_all
     : HashMap U64 (HashMap I64 U64) :=
     let s : Shared (HashMap U64 (HashMap I64 U64)) := Shared.of log in
     let entries : HashMap I64 U64 :=
-        match Map.lookup eid (Shared.get s) {
-            Option.some m => m,
+        Shared.read s (fn m => match Map.lookup eid m {
+            Option.some e0 => e0,
             Option.none => Map.empty
-        } in
+        }) in
     let entries2 : HashMap I64 U64 := stamp_go tick ids entries in
-    Map.insert eid entries2 (Shared.get s)
+    Shared.read s (fn m => Map.insert eid entries2 m)
 
 // ── Spawn ───────────────────────────────────────────────────────────
 
@@ -782,19 +786,20 @@ pub def spawn (world : World) (components : List (Pair String Any)) : Spawned :=
     let alloc : Alloc := alloc_id storage in
     let sc : Shared (List (Pair String Any)) := Shared.of components in
     let names : List String :=
-        List.map (fn (c : Pair String Any) => c.first) (Shared.get sc) in
+        Shared.read sc (fn cs => List.map (fn (c : Pair String Any) => c.first) cs) in
     let interned : InternedAll := intern_all storage.registry names in
     let ids : List ComponentId := sorted_ids interned.ids in
     let sids : Shared (List ComponentId) := Shared.of ids in
-    let pairs : List (Pair ComponentId Any) := zip_pairs_go interned.ids (Shared.get sc) in
-    let located : Located := storage_archetype_for storage (Clone.clone sids) in
+    let pairs : List (Pair ComponentId Any) :=
+        Shared.read sc (fn cs => zip_pairs_go interned.ids cs) in
+    let located : Located := Shared.read sids (fn xs => storage_archetype_for storage xs) in
     let old_a : Archetype := storage_archetype_at located.storage located.index in
     let row : I64 := archetype_rows old_a in
     let new_a : Archetype :=
-        archetype_append_row old_a (values_for_ids pairs (Clone.clone sids)) alloc.entity in
+        archetype_append_row old_a (Shared.read sids (fn xs => values_for_ids pairs xs)) alloc.entity in
     let new_clock : U64 := U64.add located.storage.clock 1u64 in
     let new_log : HashMap U64 (HashMap I64 U64) :=
-        touch_all located.storage.last_changed alloc.entity.id (Clone.clone sids) new_clock in
+        Shared.read sids (fn xs => touch_all located.storage.last_changed alloc.entity.id xs new_clock) in
     let storage2 : ComponentStorage :=
         { located.storage with
             archetypes := replace_arch_at located.storage.archetypes located.index new_a 0,
@@ -963,12 +968,12 @@ pub def relocate
                 storage_set_location storage1 m.entity.id (loc_new arch_i m.row)
         } in
     let sp : Shared (List (Pair ComponentId Any)) := Shared.of pairs in
-    let ids : List ComponentId := sorted_ids (ids_of_pairs (Shared.get sp)) in
+    let ids : List ComponentId := Shared.read sp (fn ps => sorted_ids (ids_of_pairs ps)) in
     let sids : Shared (List ComponentId) := Shared.of ids in
-    let located : Located := storage_archetype_for storage2 (Clone.clone sids) in
+    let located : Located := Shared.read sids (fn xs => storage_archetype_for storage2 xs) in
     let target : Archetype := storage_archetype_at located.storage located.index in
     let updated : Archetype :=
-        archetype_append_row target (values_for_ids pairs (Clone.clone sids)) { id := eid, generation := kept.generation : Entity } in
+        archetype_append_row target (Shared.read sids (fn xs => values_go sp xs)) { id := eid, generation := kept.generation : Entity } in
     storage_set_location
         (storage_put_archetype located.storage located.index updated)
         eid
@@ -1117,12 +1122,12 @@ pub def mark_changed (world : World) (e : Entity) (c : ComponentId) (tick : U64)
     let storage : ComponentStorage := world.storage in
     let s : Shared (HashMap U64 (HashMap I64 U64)) := Shared.of storage.last_changed in
     let entries : HashMap I64 U64 :=
-        match Map.lookup e.id (Shared.get s) {
-            Option.some m => m,
+        Shared.read s (fn m => match Map.lookup e.id m {
+            Option.some e0 => e0,
             Option.none => Map.empty
-        } in
+        }) in
     let log : HashMap U64 (HashMap I64 U64) :=
-        Map.insert e.id (Map.insert c.id tick entries) (Shared.get s) in
+        Shared.read s (fn m => Map.insert e.id (Map.insert c.id tick entries) m) in
     let storage2 : ComponentStorage := { storage with clock := tick, last_changed := log } in
     { storage := storage2 : World }
 

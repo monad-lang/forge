@@ -2,7 +2,7 @@
 // one unlit quad) and a depth-ordered pair. No SDL and no Canopy.
 
 use std::list {}
-use init::buf {Buf, Buf.get_u8}
+use init::buf {Buf, Buf.get_u8_own}
 use forge_math {vec3, mat4_identity, mat4_look_at, mat4_perspective, mat4_translate}
 use forge_render {
     Assets, Camera, MeshHandle, MaterialHandle, RenderCommand, camera_new,
@@ -27,7 +27,9 @@ def scene : Pair Assets (Pair MeshHandle (Pair MaterialHandle MaterialHandle)) :
     Pair.pair red.assets (Pair.pair m.handle (Pair.pair green.handle red.handle))
 
 def channel (cs : Shared (Buf U8)) (x : I64) (y : I64) (k : I64) : I64 :=
-    U8.to_i64 (Buf.get_u8 cs ((y * 16 + x) * 4 + k))
+    Shared.read cs (fn buf => match (Buf.get_u8_own buf ((y * 16 + x) * 4 + k)) {
+        Pair.pair v _ => U8.to_i64 v
+    })
 
 def is_pixel (cs : Shared (Buf U8)) (x : I64) (y : I64) (r : I64) (g : I64) (b : I64) : Bool :=
     I64.beq (channel cs x y 0) r

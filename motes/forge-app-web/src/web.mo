@@ -47,7 +47,6 @@ use web_wasm::types {Node}
 use web_wasm::dom {Dom.query}
 use web_wasm::window {Window.origin, Window.navigate}
 use web_wasm::fetch {Fetch.begin, Fetch.begin_with, Fetch.poll, Fetch.status, Fetch.read, Fetch.get_bytes}
-use init::shared {Shared}
 use std::bytebuf {ByteBuf, ByteBuf.length_own, ByteBuf.to_list_own, ByteBuf.free_own}
 use web_wasm::storage {Storage.get, Storage.set}
 use web_wasm::types {WebSocket, RequestId}
@@ -2054,7 +2053,7 @@ def fetch_poll_effect (kind : String) (req : RequestId) : IO (Option WebMsg) := 
     else do {
         let status <- Fetch.status req;
         if bytes_fetch kind then do {
-            let got <- Fetch.get_bytes (Shared.of req);
+            let got <- Fetch.get_bytes req;
             match got {
                 Option.none => IO.pure (Option.some (WebMsg.fetched_bytes kind 0 List.empty)),
                 Option.some bb => IO.pure (Option.some (WebMsg.fetched_bytes kind status (bytebuf_list bb)))

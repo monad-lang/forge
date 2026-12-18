@@ -116,11 +116,12 @@ def mb_palette (mat : String) : List F64 :=
     else if mat == "hazard" then [1.0, 0.32, 0.22, 1.0]
     else [1.0, 1.0, 1.0, 0.0]
 
-def mb_f64_at (xs : List F64) (i : I64) (d : F64) : F64 :=
-    match List.get i xs {
-        Option.some v => v,
-        Option.none => d
-    }
+def mb_f64_at (xs : Shared (List F64)) (i : I64) (d : F64) : F64 :=
+    Shared.read xs (fn (cs : List F64) =>
+        match List.get i cs {
+            Option.some v => v,
+            Option.none => d
+        })
 
 /// Add material `mat` once; answers its glTF index.
 def mb_material_for (b : ModelBuild) (mat : String) : Pair ModelBuild I64 :=
@@ -138,17 +139,17 @@ def mb_material_for (b : ModelBuild) (mat : String) : Pair ModelBuild I64 :=
                                     let col : Shared (List F64) := Shared.of (mb_palette mat) in
                                     let a : Added :=
                                         gltf_add_material_textured tex.g mat tex.index
-                                            (mb_f64_at (Shared.get col) 0 1.0) (mb_f64_at (Shared.get col) 1 1.0)
-                                            (mb_f64_at (Shared.get col) 2 1.0) 1.0 tr tg in
+                                            (mb_f64_at col 0 1.0) (mb_f64_at col 1 1.0)
+                                            (mb_f64_at col 2 1.0) 1.0 tr tg in
                                     Pair.pair { b with g := a.g, mats := Map.insert mat a.index b.mats } a.index
                             }
                     },
                 Option.none =>
                     let col : Shared (List F64) := Shared.of (mb_palette mat) in
-                    let unlit : Bool := mb_f64_at (Shared.get col) 3 0.0 > 0.5 in
+                    let unlit : Bool := mb_f64_at col 3 0.0 > 0.5 in
                     let a : Added :=
-                        gltf_add_material b.g mat (mb_f64_at (Shared.get col) 0 1.0)
-                            (mb_f64_at (Shared.get col) 1 1.0) (mb_f64_at (Shared.get col) 2 1.0)
+                        gltf_add_material b.g mat (mb_f64_at col 0 1.0)
+                            (mb_f64_at col 1 1.0) (mb_f64_at col 2 1.0)
                             1.0 unlit 0.55 in
                     Pair.pair { b with g := a.g, mats := Map.insert mat a.index b.mats } a.index
             }

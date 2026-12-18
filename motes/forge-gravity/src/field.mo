@@ -207,4 +207,4 @@ pub def gravity_up_at (world : World) (p : Vec3) : Vec3 :=
 /// The list is shared so the returned function can be sampled once per body.
 pub def gravity_provider (srcs : GravitySources) : Vec3 -> Vec3 :=
     let ss : Shared (List GravitySource) := Shared.of srcs.sources in
-    fn (p : Vec3) => gravity_sources_accel (Shared.get ss) p
+    fn (p : Vec3) => Shared.read ss (fn xs => gravity_sources_accel xs p)

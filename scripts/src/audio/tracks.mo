@@ -324,8 +324,9 @@ pub def track_seed (name : String) : U32 := noise_hash name
 //
 // A `Track` holds `List`s and is therefore affine (PLAN.md gap G3): nothing
 // here takes a list by value more than once. Every repeat use is an explicit
-// `Clone.clone`, on a NAMED local rather than on a call result, because the
-// checker also refuses `f g x` in some of these positions. A clone of three or
+// `Clone.clone`, destructured as the `Pair` of two owners it returns, on a
+// NAMED local rather than on a call result, because the checker also refuses
+// `f g x` in some of these positions. A clone of three or
 // eight integers is nothing next to the oscillators that follow.
 
 /// A resting note: MIDI numbers are never negative, so -1 marks "none".
@@ -414,8 +415,11 @@ def chord_degree (chords : List I64) (bar : I64) : I64 :=
 /// The patterns are eight long and the loop is sixty-four steps, so the index
 /// wraps; `max 1` keeps an empty pattern from dividing by zero.
 def lead_step (lead : List I64) (s16 : I64) : I64 :=
-    let bounded : I64 := at_least_one (List.length (Clone.clone (Shared.of lead))) in
-    at_index (Clone.clone (Shared.of lead)) (I64.rem (I64.div s16 2) bounded)
+    match (Clone.clone lead) {
+        Pair.pair lead_len lead_at =>
+            let bounded : I64 := at_least_one (List.length lead_len) in
+            at_index lead_at (I64.rem (I64.div s16 2) bounded),
+    }
 
 /// `n`, or 1 when it is 0: a divisor guard.
 def at_least_one (n : I64) : I64 := if I64.lt n 1 then 1 else n
@@ -456,25 +460,27 @@ pub struct StepFacts {
 /// every eighth step, a pad on the bar's first step, a lead on every even step
 /// indexing the chord, and a hat on every fourth step of a track with no pad.
 def step_facts (chords0 : List I64) (lead : List I64) (root : I64) (scale : List I64) (tuning : Tuning) (sixteenth : F64) (index : I64) : StepFacts :=
-    let bars : I64 := at_least_one (List.length (Clone.clone (Shared.of chords0))) in
-    let bar : I64 := I64.rem (I64.div index 16) bars in
-    let degree : I64 := chord_degree (Clone.clone (Shared.of chords0)) bar in
-    let s16 : I64 := I64.rem index 16 in
-    let lead_k : I64 := lead_step lead s16 in
-    let scale_l : List I64 := scale in
-    let scale_n : I64 := List.length (Clone.clone (Shared.of scale_l)) in
-    let n0 : I64 := chord_note_deg root scale_n degree 0 in
-    let n1 : I64 := chord_note_deg root scale_n degree 1 in
-    let n2 : I64 := chord_note_deg root scale_n degree 2 in
-    let lead_note : I64 := if I64.lt lead_k 0 then no_note else chord_note_deg root scale_n degree lead_k in
-    let swung : F64 := if I64.rem index 2 == 1 then tuning.swing * sixteenth else 0.0 in
-    { n0 := n0, n1 := n1, n2 := n2, lead := lead_note,
-      t := I64.to_f64 index * sixteenth + swung,
-      pad := tuning.pad && s16 == 0,
-      hat := Bool.not tuning.pad && I64.rem s16 4 == 2,
-      lead_wave := tuning.lead_wave, lead_peak := lead_peak_of tuning.lead_wave,
-      bass_dur := sixteenth * bass_steps, pad_dur := sixteenth * pad_steps,
-      lead_dur := sixteenth * lead_steps : StepFacts }
+    match (Clone.clone chords0) {
+        Pair.pair chords_len chords_deg =>
+            let bars : I64 := at_least_one (List.length chords_len) in
+            let bar : I64 := I64.rem (I64.div index 16) bars in
+            let degree : I64 := chord_degree chords_deg bar in
+            let s16 : I64 := I64.rem index 16 in
+            let lead_k : I64 := lead_step lead s16 in
+            let scale_n : I64 := List.length scale in
+            let n0 : I64 := chord_note_deg root scale_n degree 0 in
+            let n1 : I64 := chord_note_deg root scale_n degree 1 in
+            let n2 : I64 := chord_note_deg root scale_n degree 2 in
+            let lead_note : I64 := if I64.lt lead_k 0 then no_note else chord_note_deg root scale_n degree lead_k in
+            let swung : F64 := if I64.rem index 2 == 1 then tuning.swing * sixteenth else 0.0 in
+            { n0 := n0, n1 := n1, n2 := n2, lead := lead_note,
+              t := I64.to_f64 index * sixteenth + swung,
+              pad := tuning.pad && s16 == 0,
+              hat := Bool.not tuning.pad && I64.rem s16 4 == 2,
+              lead_wave := tuning.lead_wave, lead_peak := lead_peak_of tuning.lead_wave,
+              bass_dur := sixteenth * bass_steps, pad_dur := sixteenth * pad_steps,
+              lead_dur := sixteenth * lead_steps : StepFacts },
+    }
 
 /// One step of a track, as a `Step`.
 def step_at (chords : List I64) (lead : List I64) (key : Key) (tuning : Tuning) (sixteenth : F64) (index : I64) : Step :=
@@ -517,14 +523,18 @@ def chord_note_deg (root : I64) (n : I64) (degree : I64) (k : I64) : I64 :=
 /// A whole loop as steps: `count` sixteenths, from the first.
 #[terminating]
 def score_go (chords0 : List I64) (lead0 : List I64) (key : Key) (tuning : Tuning) (sixteenth : F64) (index : I64) (count : I64) (acc : List Step) : List Step :=
-    let chords : List I64 := chords0 in
-    let lead : List I64 := lead0 in
     if I64.lt count index then List.reverse acc
     else
-        let step : Step := step_at (Clone.clone (Shared.of chords)) (Clone.clone (Shared.of lead)) key tuning sixteenth index in
-        let next_chords : List I64 := Clone.clone (Shared.of chords) in
-        let next_lead : List I64 := Clone.clone (Shared.of lead) in
-        score_go next_chords next_lead key tuning sixteenth (index + 1) count (List.cons step acc)
+        // One clone per list per step: `step_at` consumes one owner and the
+        // recursion carries the other, so each list is mentioned once.
+        match (Clone.clone chords0) {
+            Pair.pair chords_step chords_next =>
+                match (Clone.clone lead0) {
+                    Pair.pair lead_cur lead_next =>
+                        let step : Step := step_at chords_step lead_cur key tuning sixteenth index in
+                        score_go chords_next lead_next key tuning sixteenth (index + 1) count (List.cons step acc),
+                },
+        }
 
 /// One note of `w`, at `at` seconds with `attack`.
 ///

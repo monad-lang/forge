@@ -18,7 +18,8 @@ use forge_app {app_initial_world}
 
 def names_ok (ns : List String) : Bool :=
     let s : Shared (List String) := Shared.of ns in
-    List.length (Shared.get s) == 10 && Bool.not (List.all (fn (x : String) => String.is_empty x) (Shared.get s))
+    Shared.read s (fn (xs : List String) => List.length xs == 10)
+        && Shared.read s (fn (xs : List String) => Bool.not (List.all (fn (x : String) => String.is_empty x) xs))
 
 /// The catalog the asset tool writes: ten named levels, in campaign order.
 #[test]
@@ -42,7 +43,8 @@ def test_every_shipped_level_loads : IO Bool := do {
         Result.err _ => IO.pure false,
         Result.ok ls =>
             let s : Shared (List Level) := Shared.of ls in
-            IO.pure (List.length (Shared.get s) == 10 && List.all level_ok (Shared.get s))
+            IO.pure (Shared.read s (fn (xs : List Level) => List.length xs == 10)
+                && Shared.read s (fn (xs : List Level) => List.all level_ok xs))
     }
 }
 
@@ -103,8 +105,9 @@ def test_the_shipped_model_library_has_every_model : IO Bool := do {
                 ["hero_xiaozhu", "hero_xiaomao", "robot_scout", "robot_brute", "crate", "switch",
                  "gate", "spark", "post", "goal", "hazard", "sign", "cannon", "prop"] in
             let s : Shared (List Model) := Shared.of ms in
-            IO.pure (List.length (Shared.get s) >= 14
-                     && List.all (fn (t : String) => mv_model_present (Shared.get s) t) want)
+            IO.pure (Shared.read s (fn (xs : List Model) => List.length xs >= 14)
+                     && Shared.read s (fn (xs : List Model) =>
+                         List.all (fn (t : String) => mv_model_present xs t) want))
     }
 }
 

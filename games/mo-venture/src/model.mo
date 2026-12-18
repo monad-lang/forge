@@ -159,14 +159,19 @@ def mv_lookup_mesh (ms : List LibMeshEntry) (i : I64) : Option LibMeshEntry :=
 
 /// The meshed node indices, each once.
 #[terminating]
-def mv_unique_ids_go (ns : List NodeIn) (seen : Shared (List I64)) (acc : List I64) : List I64 :=
+def mv_unique_ids_go (ns : List NodeIn) (seen : List I64) (acc : List I64) : List I64 :=
     match ns {
         List.empty => List.reverse acc,
         List.cons n rest =>
             let i : I64 := node_mesh n in
-            if i < 0 || List.any (fn (s : I64) => s == i) (Clone.clone seen)
+            if i < 0
             then mv_unique_ids_go rest seen acc
-            else mv_unique_ids_go rest (Shared.of (List.cons i (Clone.clone seen))) (List.cons i acc)
+            else match Clone.clone seen {
+                Pair.pair seen1 seen2 =>
+                    if List.any (fn (s : I64) => s == i) seen1
+                    then mv_unique_ids_go rest seen2 acc
+                    else mv_unique_ids_go rest (List.cons i seen2) (List.cons i acc)
+            }
     }
 
 #[terminating]
@@ -175,11 +180,11 @@ def mv_parts_of (nodes : Shared (List NodeIn)) (entries : Shared (List LibMeshEn
     match ids {
         List.empty => List.reverse acc,
         List.cons ix rest =>
-            match List.get ix (Shared.get nodes) {
+            match Shared.read nodes (fn (ns : List NodeIn) => List.get ix ns) {
                 Option.none => mv_parts_of nodes entries rest acc,
                 Option.some n0 =>
                     let n : NodeIn := n0 in
-                    match mv_lookup_mesh (Shared.get entries) (node_mesh n) {
+                    match Shared.read entries (fn (es : List LibMeshEntry) => mv_lookup_mesh es (node_mesh n)) {
                         Option.none => mv_parts_of nodes entries rest acc,
                         Option.some e0 =>
                             let e : LibMeshEntry := e0 in
@@ -198,7 +203,7 @@ def mv_models_of_roots (nodes : Shared (List NodeIn)) (entries : Shared (List Li
     match roots {
         List.empty => List.reverse acc,
         List.cons ix rest =>
-            match List.get ix (Shared.get nodes) {
+            match Shared.read nodes (fn (ns : List NodeIn) => List.get ix ns) {
                 Option.none => mv_models_of_roots nodes entries rest acc,
                 Option.some n0 =>
                     let n : NodeIn := n0 in
@@ -221,17 +226,18 @@ pub def models_of_glb (a : Assets) (bytes : List U8) : Pair Models Assets :=
         Result.err e => Pair.pair { models := List.empty, warnings := [e] : Models } a,
         Result.ok g0 =>
             let g : GltfIn := g0 in
-            let sg : Shared GltfIn := Shared.of g in
-            let nodes : Shared (List NodeIn) := Shared.of (gltf_nodes (Shared.get sg)) in
-            let ids : List I64 := mv_sort_ids (mv_unique_ids_go (Shared.get nodes) (Shared.of (List.empty : List I64)) List.empty) in
-            match mv_add_meshes_go (Shared.get sg) ids a List.empty List.empty mesh_cursor_empty {
+            let nodes : Shared (List NodeIn) := Shared.of (gltf_nodes g) in
+            let ids : List I64 :=
+                Shared.read nodes (fn (ns : List NodeIn) =>
+                    mv_sort_ids (mv_unique_ids_go ns (List.empty : List I64) List.empty)) in
+            match mv_add_meshes_go g ids a List.empty List.empty mesh_cursor_empty {
                 Pair.pair assets_entries warns_cur =>
                     match warns_cur {
                         Pair.pair warns _cur =>
                             match assets_entries {
                                 Pair.pair assets1 entries =>
                                     let ms : List Model :=
-                                        mv_models_of_roots nodes (Shared.of entries) (gltf_scene_roots (Shared.get sg)) List.empty in
+                                        mv_models_of_roots nodes (Shared.of entries) (gltf_scene_roots g) List.empty in
                                     Pair.pair { models := ms, warnings := warns : Models } assets1
                             }
                     }

@@ -620,12 +620,18 @@ def pos_pass_go (states : BodyStates) (js : List Joint) : BodyStates :=
 #[terminating]
 def vel_iters_go (states : BodyStates) (js : Shared (List Joint)) (dt : F64) (n : I64) : BodyStates :=
     if n < 1 then states
-    else vel_iters_go (vel_pass_go states (Shared.get js) dt) js dt (n - 1)
+    else
+        let next : BodyStates :=
+            Shared.read js (fn (list : List Joint) => vel_pass_go states list dt) in
+        vel_iters_go next js dt (n - 1)
 
 #[terminating]
 def pos_iters_go (states : BodyStates) (js : Shared (List Joint)) (n : I64) : BodyStates :=
     if n < 1 then states
-    else pos_iters_go (pos_pass_go states (Shared.get js)) js (n - 1)
+    else
+        let next : BodyStates :=
+            Shared.read js (fn (list : List Joint) => pos_pass_go states list) in
+        pos_iters_go next js (n - 1)
 
 pub def solve_joints_velocity (world : World) (states : BodyStates) (dt : F64) (iters : I64)
     : BodyStates :=

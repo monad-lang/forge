@@ -196,14 +196,14 @@ def test_the_texture_directory_is_under_the_game_web : Bool :=
 def alpha_ok_from (xs : Shared (List U8)) (i : I64) (len : I64) : Bool :=
     if i >= len then true
     else
-        match (List.get (i + 3) (Shared.get xs)) {
+        Shared.read xs (fn ys => match (List.get (i + 3) ys) {
             Option.none => false,
-            Option.some b => U8.to_i64 b == 255 && alpha_ok_from xs (i + 4) len
-        }
+            Option.some b => U8.to_i64 b == 255 && alpha_ok_from xs (i + 4) len,
+        })
 
 def opaque_recipe (name : String) : Bool :=
     let xs : Shared (List U8) := Shared.of (pixels name) in
-    alpha_ok_from xs 0 (List.length (Shared.get xs))
+    alpha_ok_from xs 0 (Shared.read xs (fn ys => List.length ys))
 
 #[terminating]
 def all_opaque (ns : List String) : Bool :=

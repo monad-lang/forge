@@ -58,6 +58,13 @@ canopy's LFS fixtures, run it as
 `GIT_LFS_SKIP_SMUDGE=1 devenv shell -- monad update` (the bare mirror has no
 LFS remote; Forge's own `*.wav` assets still smudge normally).
 
+The pin is `2343fd34` (2026-12-14). **Web builds are broken at this pin** by an
+upstream bug (PLAN.md G40): `json`'s fractional-literal branch calls the
+host-only `f64_of_string` native, so `web-build` of `demo` or `mo-venture`
+fails at `compile_loaded_modules_to_ir`. `monad check -w`, `monad test -w`,
+`native-smoke` and the native Studio/game are unaffected. `web-smoke` cannot
+be run until that is fixed upstream.
+
 ## Play Mo Venture
 
 ```sh
@@ -222,7 +229,7 @@ from the generator.
 ```sh
 devenv shell -- monad run games/mo-venture-assets -- export-models games/mo-venture/web/models
 devenv shell -- monad run games/mo-venture-assets -- check-models games/mo-venture/web/models
-./target/native/forge-studio games/mo-venture/web/levels/3.glb   # view a level
+./target/native/forge-studio games/mo-venture/web/levels/3.glb   # view a level (inside `devenv shell`)
 ```
 
 Falling off sends Mo back to the last checkpoint. The HUD shows the level,
@@ -311,26 +318,41 @@ steps it with `app_frame_viewed`, renders the `FramePlan` with `forge_soft`,
 and presents it in an SDL3 window (`sdl3.upload` + `present`). It does not link
 Canopy's window shell yet: at this monad pin `canopy_raster` loads
 `canopy_text`, whose `Bytes` type collides with `parsec`'s in one program
-(PLAN.md G41). Run it with:
+(PLAN.md G41). Run it inside the devshell, which supplies SDL3 and its
+`libjack2` on `LD_LIBRARY_PATH`:
 
 ```sh
 devenv shell -- monad build games/mo-venture-native --bin mo-venture-native \
-    -o target/native/mo-venture-native
-LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) ./target/native/mo-venture-native
+    -o "$PWD/target/native/mo-venture-native"
+devenv shell -- ./target/native/mo-venture-native
+# frames-per-second counter in the top-left corner:
+devenv shell -- env MO_VENTURE_FPS=1 ./target/native/mo-venture-native
+# per-stage frame timings (step / raster / present):
+devenv shell -- env MO_VENTURE_PROFILE=1 ./target/native/mo-venture-native
 # headless frame budget:
-SDL_VIDEO_DRIVER=offscreen MO_VENTURE_FRAMES=120 ./target/native/mo-venture-native
+devenv shell -- env SDL_VIDEO_DRIVER=offscreen MO_VENTURE_FRAMES=120 \
+    ./target/native/mo-venture-native
 ```
 
-If the link fails inside `libjack.so.0` with an undefined `pw_*` symbol
-(`undefined reference to 'pw_thread_loop_set_thread_utils'`), the environment
-is resolving SDL3's JACK dependency to a pipewire JACK shim that does not
-match the `libpipewire` beside it -- a mixed Nix closure, not a code problem.
-Build with the linker allowed to leave shared-library symbols unresolved:
+`MO_VENTURE_FPS` draws a `60 fps` counter into the frame before it is
+uploaded, so it costs no extra upload. It is a 3x5 bitmap face
+(`forge_soft::soft_text`), not a text layout: the host cannot link Canopy's
+font path (G41). The rate is smoothed over a short window; one raw frame is
+too noisy to read, and at this rasterizer's cost the honest number is often
+in the single digits.
 
-```sh
-devenv shell -- sh -c 'NIX_LDFLAGS="$NIX_LDFLAGS --allow-shlib-undefined" \
-    monad build games/mo-venture-native --bin mo-venture-native -o target/native/mo-venture-native'
-```
+`-o` is absolute on purpose: a relative `-o` resolves under
+`target/<profile>/`.
+
+A startup abort in `libjack.so.0` with `undefined symbol:
+pw_thread_loop_set_thread_utils` means SDL3 was mixed with a different
+pipewire's JACK shim. SDL3 is linked against `libjack2` + pipewire 1.6.9 and
+records them on its `DT_RUNPATH`, but a desktop with pipewire's JACK front end
+enabled (NixOS does this by default) exports its own shim through
+`LD_LIBRARY_PATH`, which the loader searches *first*. The `LD_LIBRARY_PATH`
+that `devenv.nix` exports puts SDL3's libdir and the matching `libjack2` in
+front, so building and running inside `devenv shell` is all that is needed;
+`ldd ./target/native/mo-venture-native | grep jack` shows which one won.
 
 The native display (`motes/forge-studio-native`) is the same core in a
 Canopy/SDL3 window: the M0/M1 chrome (tree, inspector, plugins, status bar)
@@ -348,8 +370,7 @@ Canopy's `ImageStore`. In the viewport:
 
 ```sh
 devenv shell -- monad script native-smoke         # build + viewport ink + offscreen pixel gate
-LD_LIBRARY_PATH=$(pkg-config --variable=libdir sdl3) \
-    ./target/native/forge-studio [scene.gltf|.glb] # real window
+devenv shell -- ./target/native/forge-studio [scene.gltf|.glb]  # real window
 devenv shell -- monad script gltf-convert -- scene.gltf scene.glb
 ```
 

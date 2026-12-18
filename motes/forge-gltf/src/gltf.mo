@@ -86,14 +86,19 @@ pub def added_index (a : Added) : I64 := a.index
 def pad_to4 (n : I64) : List U8 := if I64.rem n 4 == 0 then List.empty else List.cons (U32.to_u8 (I64.to_u32 0)) (pad_to4 (n + 1))
 
 /// Append `bs` (already a multiple of 4 long) as a new buffer view.
+/// `bs0` is named twice (its length and the chunk list), and a `List` has no
+/// `Copy`, so `Clone.clone` buys the two owners -- the same deep copy the old
+/// `Clone.clone` of the `Shared` handle paid for.
 def add_view (g : GltfOut) (bs0 : List U8) (target : I64) : Added :=
-    let sb : Shared (List U8) := Shared.of bs0 in
-    let n : I64 := List.length (Shared.get sb) in
-    let view : Jv := jv_obj [kv "buffer" (jv_int 0), kv "byteOffset" (jv_int g.byte_len),
-                             kv "byteLength" (jv_int n), kv "target" (jv_int target)] in
-    { g := { g with chunks := List.cons (Clone.clone sb) g.chunks, byte_len := g.byte_len + n,
-                    views := List.cons view g.views, view_n := g.view_n + 1 },
-      index := g.view_n : Added }
+    match (Clone.clone bs0) {
+        Pair.pair bs_len bs_chunk =>
+            let n : I64 := List.length bs_len in
+            let view : Jv := jv_obj [kv "buffer" (jv_int 0), kv "byteOffset" (jv_int g.byte_len),
+                                     kv "byteLength" (jv_int n), kv "target" (jv_int target)] in
+            { g := { g with chunks := List.cons bs_chunk g.chunks, byte_len := g.byte_len + n,
+                            views := List.cons view g.views, view_n := g.view_n + 1 },
+              index := g.view_n : Added }
+    }
 
 def add_accessor (g : GltfOut) (acc : Jv) : Added :=
     { g := { g with accessors := List.cons acc g.accessors, accessor_n := g.accessor_n + 1 },
@@ -101,25 +106,29 @@ def add_accessor (g : GltfOut) (acc : Jv) : Added :=
 
 /// A float attribute of `width` components (`"VEC3"`, `"VEC2"`).
 def add_floats (g : GltfOut) (xs0 : List F64) (width : I64) (bounds : Option (Pair (List F64) (List F64))) : Added :=
-    let sx : Shared (List F64) := Shared.of xs0 in
-    let n : I64 := List.length (Shared.get sx) in
-    let v : Added := add_view g (f32_bytes (Clone.clone sx)) 34962 in
-    let base : List (Pair String Jv) :=
-        [kv "bufferView" (jv_int v.index), kv "componentType" (jv_int 5126),
-         kv "count" (jv_int (I64.div n width)), kv "type" (jv_str (if width == 3 then "VEC3" else "VEC2"))] in
-    let fields : List (Pair String Jv) :=
-        match bounds {
-            Option.none => base,
-            Option.some b => match b { Pair.pair lo hi => List.append base [kv "min" (jv_nums lo), kv "max" (jv_nums hi)] }
-        } in
-    add_accessor v.g (jv_obj fields)
+    match (Clone.clone xs0) {
+        Pair.pair xs_len xs_view =>
+            let n : I64 := List.length xs_len in
+            let v : Added := add_view g (f32_bytes xs_view) 34962 in
+            let base : List (Pair String Jv) :=
+                [kv "bufferView" (jv_int v.index), kv "componentType" (jv_int 5126),
+                 kv "count" (jv_int (I64.div n width)), kv "type" (jv_str (if width == 3 then "VEC3" else "VEC2"))] in
+            let fields : List (Pair String Jv) :=
+                match bounds {
+                    Option.none => base,
+                    Option.some b => match b { Pair.pair lo hi => List.append base [kv "min" (jv_nums lo), kv "max" (jv_nums hi)] }
+                } in
+            add_accessor v.g (jv_obj fields)
+    }
 
 def add_indices (g : GltfOut) (ix0 : List I64) : Added :=
-    let si : Shared (List I64) := Shared.of ix0 in
-    let v : Added := add_view g (u32_bytes (Clone.clone si)) 34963 in
-    add_accessor v.g
-        (jv_obj [kv "bufferView" (jv_int v.index), kv "componentType" (jv_int 5125),
-                 kv "count" (jv_int (List.length (Shared.get si))), kv "type" (jv_str "SCALAR")])
+    match (Clone.clone ix0) {
+        Pair.pair ix_view ix_count =>
+            let v : Added := add_view g (u32_bytes ix_view) 34963 in
+            add_accessor v.g
+                (jv_obj [kv "bufferView" (jv_int v.index), kv "componentType" (jv_int 5125),
+                         kv "count" (jv_int (List.length ix_count)), kv "type" (jv_str "SCALAR")])
+    }
 
 /// forge's interleaved vertices split into the three attribute streams.
 struct Streams {
@@ -138,12 +147,15 @@ def pop (xs : List F64) : Pair F64 (List F64) :=
         List.cons x r => Pair.pair x r
     }
 
-/// Element `i` of a short list (0 when missing).
+/// Element `i` of a short list (0 when missing). The payload is read through
+/// `Shared.read`; the continuation hands it over as a borrow.
 def at (s : Shared (List F64)) (i : I64) : F64 :=
-    match List.get i (Shared.get s) {
-        Option.some v => v,
-        Option.none => 0.0
-    }
+    let r : F64 :=
+        Shared.read s (fn xs => match List.get i xs {
+            Option.some v => v,
+            Option.none => 0.0
+        }) in
+    r
 
 #[terminating]
 def split_vertices (vs : List F64) (p : List F64) (u : List F64) (n : List F64) : Streams :=
@@ -250,13 +262,15 @@ pub def gltf_add_material_textured (g : GltfOut) (name : String) (texture : I64)
 /// A node: name, mesh (-1: none), translation/rotation/scale, children and
 /// extras (`Jv.jnull`: none).
 pub def gltf_node (name : String) (mesh : I64) (t : Vec3) (r : Quat) (s : Vec3) (children0 : List I64) (extras : Jv) : Jv :=
-    let sc : Shared (List I64) := Shared.of children0 in
-    let f0 : List (Pair String Jv) :=
-        [kv "name" (jv_str name), kv "translation" (jv_nums [t.x, t.y, t.z]),
-         kv "rotation" (jv_nums [r.x, r.y, r.z, r.w]), kv "scale" (jv_nums [s.x, s.y, s.z])] in
-    let f1 : List (Pair String Jv) := if mesh >= 0 then List.append f0 [kv "mesh" (jv_int mesh)] else f0 in
-    let f2 : List (Pair String Jv) := if List.length (Shared.get sc) > 0 then List.append f1 [kv "children" (jv_ints (Clone.clone sc))] else f1 in
-    jv_obj (match extras { Jv.jnull => f2, _ => List.append f2 [kv "extras" extras] })
+    match (Clone.clone children0) {
+        Pair.pair children_len children_out =>
+            let f0 : List (Pair String Jv) :=
+                [kv "name" (jv_str name), kv "translation" (jv_nums [t.x, t.y, t.z]),
+                 kv "rotation" (jv_nums [r.x, r.y, r.z, r.w]), kv "scale" (jv_nums [s.x, s.y, s.z])] in
+            let f1 : List (Pair String Jv) := if mesh >= 0 then List.append f0 [kv "mesh" (jv_int mesh)] else f0 in
+            let f2 : List (Pair String Jv) := if List.length children_len > 0 then List.append f1 [kv "children" (jv_ints children_out)] else f1 in
+            jv_obj (match extras { Jv.jnull => f2, _ => List.append f2 [kv "extras" extras] })
+    }
 
 pub def gltf_add_node (g : GltfOut) (node : Jv) : Added :=
     { g := { g with nodes := List.cons node g.nodes, node_n := g.node_n + 1 }, index := g.node_n : Added }
@@ -324,23 +338,26 @@ def gltf_json (g : GltfOut) (roots : List I64) (extras : Jv) (buffer : Option Jv
 /// (`Jv.jnull`: none), as compact JSON text with one base64 data-URI buffer.
 pub def gltf_text (g : GltfOut) (roots : List I64) (extras : Jv) : String :=
     let sb : Shared (List U8) := Shared.of (gltf_bin g) in
-    let n : I64 := List.length (Shared.get sb) in
+    let n : I64 := Shared.read sb (fn xs => List.length xs) in
     if n == 0i64
     then gltf_json g roots extras Option.none
     else gltf_json g roots extras
         (Option.some (jv_obj
-            [kv "byteLength" (jv_int n), kv "uri" (jv_str (data_uri (Clone.clone sb)))]))
+            [kv "byteLength" (jv_int n), kv "uri" (jv_str (Shared.read sb (fn xs => data_uri xs)))]))
 
 /// The finished document as a Binary glTF file: the JSON chunk plus the raw
 /// vertex/index data as the BIN chunk (no base64).
 pub def gltf_glb (g : GltfOut) (roots : List I64) (extras : Jv) : List U8 :=
-    let sb : Shared (List U8) := Shared.of (gltf_bin g) in
-    let n : I64 := List.length (Shared.get sb) in
-    if n == 0i64
-    then glb_write (gltf_json g roots extras Option.none) Option.none
-    else glb_write
-        (gltf_json g roots extras (Option.some (jv_obj [kv "byteLength" (jv_int n)])))
-        (Option.some (Clone.clone sb))
+    let bin : List U8 := gltf_bin g in
+    match (Clone.clone bin) {
+        Pair.pair bin_len bin_out =>
+            let n : I64 := List.length bin_len in
+            if n == 0i64
+            then glb_write (gltf_json g roots extras Option.none) Option.none
+            else glb_write
+                (gltf_json g roots extras (Option.some (jv_obj [kv "byteLength" (jv_int n)])))
+                (Option.some bin_out)
+    }
 
 // ── Reading ─────────────────────────────────────────────────────────
 
@@ -395,16 +412,21 @@ def decode_buffers (bs : List Jv) (bin : Option (List U8)) (i : I64)
                 match bin {
                     Option.none => Result.err "buffer 0 has no uri and the file has no GLB BIN chunk",
                     Option.some chunk =>
-                        let sc : Shared (List U8) := Shared.of chunk in
-                        let clen : I64 := List.length (Shared.get sc) in
-                        let declared : I64 := jv_int_or b "byteLength" (0 - 1) in
-                        if declared >= 0i64
-                        then if I64.gt declared clen
-                             then Result.err "buffer 0's byteLength runs past the GLB BIN chunk"
-                             else decode_buffers rest Option.none (I64.add i 1i64)
-                                 (List.cons (take_n (Shared.get sc) declared) acc)
-                        else decode_buffers rest Option.none (I64.add i 1i64)
-                            (List.cons (Clone.clone sc) acc),
+                        // `chunk` is named on every path below (its length and
+                        // then either a `take_n` prefix or the whole list), so
+                        // `Clone.clone` buys the two owners up front.
+                        match (Clone.clone chunk) {
+                            Pair.pair chunk_len chunk_out =>
+                                let clen : I64 := List.length chunk_len in
+                                let declared : I64 := jv_int_or b "byteLength" (0 - 1) in
+                                if declared >= 0i64
+                                then if I64.gt declared clen
+                                     then Result.err "buffer 0's byteLength runs past the GLB BIN chunk"
+                                     else decode_buffers rest Option.none (I64.add i 1i64)
+                                         (List.cons (take_n chunk_out declared) acc)
+                                else decode_buffers rest Option.none (I64.add i 1i64)
+                                    (List.cons chunk_out acc)
+                        },
                 }
             else Result.err "only buffer 0 may use the GLB BIN chunk"
     }
@@ -470,22 +492,22 @@ pub def gltf_doc_to_glb (g : GltfIn) : Result String (List U8) :=
                     Result.err "only single-buffer documents can be converted to GLB",
                 List.empty =>
                     let sb : Shared (List U8) := Shared.of b0 in
-                    let len0 : I64 := List.length (Shared.get sb) in
+                    let len0 : I64 := Shared.read sb (fn xs => List.length xs) in
                     let declared : I64 :=
-                        match (Shared.get sfirst) {
+                        Shared.read sfirst (fn fo => match fo {
                             Option.none => 0i64 - 1i64,
                             Option.some f => jv_int_or f "byteLength" (0i64 - 1i64),
-                        } in
+                        }) in
                     let n : I64 := if declared >= 0i64 then declared else len0 in
                     if I64.gt n len0
                     then Result.err "the buffer's byteLength runs past its data"
                     else
-                        let bin : List U8 := take_n (Shared.get sb) n in
+                        let bin : List U8 := Shared.read sb (fn xs => take_n xs n) in
                         let buffer : Jv :=
-                            match (Shared.get sfirst) {
+                            Shared.read sfirst (fn fo => match fo {
                                 Option.none => jv_obj [kv "byteLength" (jv_int n)],
                                 Option.some f => jv_put (jv_drop f "uri") "byteLength" (jv_int n),
-                            } in
+                            }) in
                         let doc : Jv := jv_put g.doc "buffers" (jv_arr [buffer]) in
                         Result.ok (glb_write (jv_write doc) (Option.some bin)),
             }
@@ -611,7 +633,7 @@ def primitive_mesh (g : GltfIn) (prim : Jv) : Result String (Pair MeshData I64) 
                 Result.err e => Result.err e,
                 Result.ok pos0 =>
                     let sp : Shared (List F64) := Shared.of pos0 in
-                    let n : I64 := I64.div (List.length (Shared.get sp)) 3 in
+                    let n : I64 := I64.div (Shared.read sp (fn xs => List.length xs)) 3 in
                     if n == 0 then Result.err "a primitive without positions"
                     else
                         match attr_or g attrs "NORMAL" (ups n) {
@@ -632,7 +654,7 @@ def primitive_mesh (g : GltfIn) (prim : Jv) : Result String (Pair MeshData I64) 
                                         match ix {
                                             Result.err e => Result.err e,
                                             Result.ok idx =>
-                                                Result.ok (Pair.pair (mesh_data (interleave (Clone.clone sp) uv nrm List.empty) idx)
+                                                Result.ok (Pair.pair (mesh_data (Shared.read sp (fn xs => interleave xs uv nrm List.empty)) idx)
                                                                      (jv_int_or prim "material" (0 - 1)))
                                         }
                                 }
@@ -730,7 +752,7 @@ def primitive_mesh_cur (g : GltfIn) (prim : Jv) (c0 : MeshCursor)
                     match pc {
                         Pair.pair pos0 c1 =>
                             let sp : Shared (List F64) := Shared.of pos0 in
-                            let n : I64 := I64.div (List.length (Shared.get sp)) 3 in
+                            let n : I64 := I64.div (Shared.read sp (fn xs => List.length xs)) 3 in
                             if n == 0 then Result.err "a primitive without positions"
                             else
                                 match attr_or_cur g attrs "NORMAL" (ups n) c1 {
@@ -746,7 +768,7 @@ def primitive_mesh_cur (g : GltfIn) (prim : Jv) (c0 : MeshCursor)
                                                                 match jv_get prim "indices" {
                                                                     Option.none =>
                                                                         Result.ok (Pair.pair c3
-                                                                            (Pair.pair (mesh_data (interleave (Clone.clone sp) uv nrm List.empty) (range_go 0 n))
+                                                                            (Pair.pair (mesh_data (Shared.read sp (fn xs => interleave xs uv nrm List.empty)) (range_go 0 n))
                                                                                 (jv_int_or prim "material" (0 - 1)))),
                                                                     Option.some k =>
                                                                         match accessor_values_cur g (accessor_doc g (F64.to_i64 (jv_as_num_or k))) c3 {
@@ -755,7 +777,7 @@ def primitive_mesh_cur (g : GltfIn) (prim : Jv) (c0 : MeshCursor)
                                                                                 match ic {
                                                                                     Pair.pair idx0 c4 =>
                                                                                         Result.ok (Pair.pair c4
-                                                                                            (Pair.pair (mesh_data (interleave (Clone.clone sp) uv nrm List.empty) (to_ints idx0))
+                                                                                            (Pair.pair (mesh_data (Shared.read sp (fn xs => interleave xs uv nrm List.empty)) (to_ints idx0))
                                                                                                 (jv_int_or prim "material" (0 - 1))))
                                                                                 }
                                                                         }
@@ -812,22 +834,23 @@ pub def node_extras (n : NodeIn) : Jv := n.extras
 
 def vec_or (xs : List F64) (d : Vec3) : Vec3 :=
     let s : Shared (List F64) := Shared.of xs in
-    if List.length (Shared.get s) >= 3 then vec3 (at s 0) (at s 1) (at s 2) else d
+    if Shared.read s (fn ys => List.length ys) >= 3 then vec3 (at s 0) (at s 1) (at s 2) else d
 
 def quat_or (xs : List F64) : Quat :=
     let s : Shared (List F64) := Shared.of xs in
-    if List.length (Shared.get s) >= 4 then quat (at s 0) (at s 1) (at s 2) (at s 3) else quat_identity
+    if Shared.read s (fn ys => List.length ys) >= 4 then quat (at s 0) (at s 1) (at s 2) (at s 3) else quat_identity
 
-/// A column-major glTF `matrix` as forge's `Mat4` (columns).
-def matrix_of (m : List F64) : Mat4 :=
-    let s : Shared (List F64) := Shared.of m in
+/// A column-major glTF `matrix` as forge's `Mat4` (columns). The list travels
+/// as a `Shared` handle so `node_of` can read its length and then hand the
+/// same handle here, without extracting an owner.
+def matrix_of (s : Shared (List F64)) : Mat4 :=
     mat4 (vec4 (at s 0) (at s 1) (at s 2) (at s 3)) (vec4 (at s 4) (at s 5) (at s 6) (at s 7))
          (vec4 (at s 8) (at s 9) (at s 10) (at s 11)) (vec4 (at s 12) (at s 13) (at s 14) (at s 15))
 
 def node_of (j : Jv) : NodeIn :=
     let sm : Shared (List F64) := Shared.of (jv_nums_of j "matrix") in
     let local : Mat4 :=
-        if List.length (Shared.get sm) == 16 then matrix_of (Clone.clone sm)
+        if Shared.read sm (fn xs => List.length xs) == 16 then matrix_of sm
         else mat4_trs (vec_or (jv_nums_of j "translation") (vec3 0.0 0.0 0.0)) (quat_or (jv_nums_of j "rotation"))
                       (vec_or (jv_nums_of j "scale") (vec3 1.0 1.0 1.0)) in
     { name := jv_str_or j "name" "", mesh := jv_int_or j "mesh" (0 - 1), local := local,
@@ -891,8 +914,14 @@ pub def gltf_material_color (g : GltfIn) (i : I64) : List F64 :=
             match jv_get m "pbrMetallicRoughness" {
                 Option.none => [1.0, 1.0, 1.0, 1.0],
                 Option.some p =>
-                    let sc : Shared (List F64) := Shared.of (jv_nums_of p "baseColorFactor") in
-                    if List.length (Shared.get sc) == 4 then Clone.clone sc else [1.0, 1.0, 1.0, 1.0]
+                    // The colour list is named twice (the length check and the
+                    // returned owner), so `Clone.clone` buys both -- the same
+                    // deep copy the old `Clone.clone` of the handle paid.
+                    let color : List F64 := jv_nums_of p "baseColorFactor" in
+                    match (Clone.clone color) {
+                        Pair.pair color_len color_out =>
+                            if List.length color_len == 4 then color_out else [1.0, 1.0, 1.0, 1.0]
+                    }
             }
     }
 
@@ -929,16 +958,19 @@ pub def gltf_texture_uri (g : GltfIn) (i : I64) : String :=
     }
 
 def pair_scale (s : Shared (List F64)) (dx : F64) (dy : F64) : Pair F64 F64 :=
-    if List.length (Shared.get s) < 2 then Pair.pair dx dy
-    else
-        match List.get 0 (Shared.get s) {
-            Option.some x =>
-                match List.get 1 (Shared.get s) {
-                    Option.some y => Pair.pair x y,
+    let r : Pair F64 F64 :=
+        Shared.read s (fn xs =>
+            if List.length xs < 2 then Pair.pair dx dy
+            else
+                match List.get 0 xs {
+                    Option.some x =>
+                        match List.get 1 xs {
+                            Option.some y => Pair.pair x y,
+                            Option.none => Pair.pair dx dy
+                        },
                     Option.none => Pair.pair dx dy
-                },
-            Option.none => Pair.pair dx dy
-        }
+                }) in
+    r
 
 /// `KHR_texture_transform`'s scale on an object (`1,1` when absent).
 def transform_scale (j : Jv) : Pair F64 F64 :=
@@ -1001,7 +1033,8 @@ def world_go (nodes : Shared (List NodeIn)) (ids : List I64) (parent : Mat4) (de
         match ids {
             List.empty => acc,
             List.cons i rest =>
-                match List.get i (Shared.get nodes) {
+                let node_at : Option NodeIn := Shared.read nodes (fn ns => List.get i ns) in
+                match node_at {
                     Option.none => world_go nodes rest parent depth acc,
                     Option.some n0 =>
                         let n : NodeIn := n0 in

@@ -16,7 +16,6 @@
 use std::derive {}
 use std::list {List.filter, List.any}
 use init::copy {Copy}
-use init::clone {Clone}
 use forge_core::ecs {World, Entity, Spawned, empty_world}
 use forge_math {Mat4, Mat4Trs, mat4_to_trs}
 use forge_scene {
@@ -106,13 +105,16 @@ def f64_at (xs : List F64) (i : I64) (d : F64) : F64 :=
 
 def material_of (g : GltfIn) (i : I64) : Material :=
     let c : Shared (List F64) := Shared.of (gltf_material_color g i) in
-    let r : F64 := f64_at (Shared.get c) 0 1.0 in
-    let gr : F64 := f64_at (Shared.get c) 1 1.0 in
-    let b : F64 := f64_at (Shared.get c) 2 1.0 in
-    let a : F64 := f64_at (Shared.get c) 3 1.0 in
-    if gltf_material_unlit g i
-    then material_unlit (color r gr b a)
-    else material_flat (color r gr b a)
+    let m : Material :=
+        Shared.read c (fn cs =>
+            let r : F64 := f64_at cs 0 1.0 in
+            let gr : F64 := f64_at cs 1 1.0 in
+            let b : F64 := f64_at cs 2 1.0 in
+            let a : F64 := f64_at cs 3 1.0 in
+            if gltf_material_unlit g i
+            then material_unlit (color r gr b a)
+            else material_flat (color r gr b a)) in
+    m
 
 #[terminating]
 def add_materials_go (g : GltfIn) (i : I64) (n : I64) (a : Assets)
@@ -196,18 +198,24 @@ instance Copy SceneWalk {
 def warn_of (msg : String) (warns : List String) : List String := List.cons msg warns
 
 /// A fresh `Option I64` from a shared one (an `Option` is affine, so a
-/// value read twice is rebuilt each time).
+/// value read twice is rebuilt each time). The payload is read through
+/// `Shared.read` and the `Option` rebuilt inside the continuation, so nothing
+/// of the cell's payload is aliased.
 def copy_opt_i64 (p : Shared (Option I64)) : Option I64 :=
-    match Shared.get p {
-        Option.none => Option.none,
-        Option.some i => Option.some (Clone.clone (Shared.of i))
-    }
+    let r : Option I64 :=
+        Shared.read p (fn o => match o {
+            Option.none => Option.none,
+            Option.some i => Option.some i
+        }) in
+    r
 
 def copy_opt_entity (p : Shared (Option Entity)) : Option Entity :=
-    match Shared.get p {
-        Option.none => Option.none,
-        Option.some e => Option.some (Clone.clone (Shared.of e))
-    }
+    let r : Option Entity :=
+        Shared.read p (fn o => match o {
+            Option.none => Option.none,
+            Option.some e => Option.some e
+        }) in
+    r
 
 /// `Option` has no `is none` sugar in Monad; the root test is a match.
 def is_root (p : Option I64) : Bool :=
@@ -232,7 +240,8 @@ def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List Mes
                  // `scenes` lists every node as a root, children included).
                 walk_go g all meshes mats rest parent_ix parent_e depth st
             else
-                match List.get ix (Shared.get all) {
+                let node_at : Option NodeIn := Shared.read all (fn ns => List.get ix ns) in
+                match node_at {
                     Option.none =>
                         walk_go g all meshes mats rest parent_ix parent_e depth
                             { st with warns := warn_of
@@ -250,15 +259,16 @@ def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List Mes
                         let named : World :=
                             if String.is_empty (node_name n) then sp.world
                             else set_name sp.world sp.entity (node_name n) in
+                        let mesh_at : Option MeshEntry := Shared.read meshes (fn ms => lookup_mesh ms (node_mesh n)) in
                         let meshed : Pair World I64 :=
-                            match lookup_mesh (Shared.get meshes) (node_mesh n) {
+                            match mesh_at {
                                 Option.none => Pair.pair named (0 - 1),
                                 Option.some me0 =>
                                     let me : MeshEntry := me0 in
                                     Pair.pair
                                         (set_mesh named sp.entity
                                             (mesh_component me.handle
-                                                (lookup_material (Shared.get mats) me.material)))
+                                                (Shared.read mats (fn ms => lookup_material ms me.material))))
                                         me.material
                             } in
                         match meshed {
@@ -324,7 +334,7 @@ pub def gltf_to_world (g : GltfIn) : Result String GltfImport :=
     let mat_part := add_materials_go g 0 mat_n assets_empty List.empty in
     match mat_part {
         Pair.pair assets1 mats =>
-            let mesh_ids : List I64 := mesh_ids_of (Shared.get nodes_s) in
+            let mesh_ids : List I64 := Shared.read nodes_s (fn ns => mesh_ids_of ns) in
             let mesh_part := add_meshes_go g mesh_ids assets1 List.empty (gltf_warnings g) in
             match mesh_part {
                 Pair.pair assets_meshes warns =>
@@ -338,7 +348,7 @@ pub def gltf_to_world (g : GltfIn) : Result String GltfImport :=
                                     (gltf_scene_roots g)
                                     (Shared.of (Option.none : Option I64))
                                     (Shared.of (Option.none : Option Entity)) 0 start in
-                            let all_n : I64 := List.length (Shared.get nodes_s) in
+                            let all_n : I64 := Shared.read nodes_s (fn ns => List.length ns) in
                             let seen : I64 := List.length st.visited in
                             let warned : List String :=
                                 if seen < all_n
