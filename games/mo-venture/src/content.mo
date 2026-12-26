@@ -43,7 +43,6 @@ def roots : List String :=
     ["games/mo-venture/web", "web", "../games/mo-venture/web", "../web",
      "../../games/mo-venture/web", "../../web"]
 
-#[terminating]
 def first_dir (cs : List String) : IO (Option String) :=
     match cs {
         List.empty => IO.pure Option.none,
@@ -105,7 +104,6 @@ pub def read_bytes_rel (root : String) (rel : String) : IO (Option (List U8)) :=
             }
         })
 
-#[terminating]
 def entries_of (xs : List Jv) : List CatalogEntry :=
     match xs {
         List.empty => List.empty,
@@ -160,7 +158,6 @@ def load_level_rel (root : String) (e : CatalogEntry) : IO (Result String Level)
     }
 }
 
-#[terminating]
 def load_all (root : String) (es : List CatalogEntry) : IO (Result String (List Level)) :=
     match es {
         List.empty => IO.pure (Result.ok List.empty),
@@ -199,7 +196,6 @@ pub def load_models : IO (Option (List U8)) := do {
 }
 
 /// The roster's display names, in order.
-#[terminating]
 def entry_names (es : List CatalogEntry) : List String :=
     match es {
         List.empty => List.empty,

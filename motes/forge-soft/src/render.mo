@@ -39,7 +39,7 @@ use lib::shade {Rgba8, shade_flat}
 // ── Buffer fills ────────────────────────────────────────────────────
 
 /// First row of the colour clear: `w` pixels of `r g b a`.
-#[terminating]
+#[partial]
 def soft_fill_u8_row (row : Shared (Buf U8)) (i : I64) (w : I64)
     (r : U8) (g : U8) (b : U8) (a : U8) : IO Unit :=
     if I64.gt i (w - 1)
@@ -57,7 +57,7 @@ def soft_fill_u8_row (row : Shared (Buf U8)) (i : I64) (w : I64)
     }
 
 /// First row of the depth clear (`2.0` is behind every projected fragment).
-#[terminating]
+#[partial]
 def soft_fill_f64_row (row : Shared (Buf F64)) (i : I64) (w : I64) : IO Unit :=
     if I64.gt i (w - 1)
     then IO.pure unit
@@ -69,7 +69,7 @@ def soft_fill_f64_row (row : Shared (Buf F64)) (i : I64) (w : I64) : IO Unit :=
 /// Copy the prepared colour row into every row. One native `memmove` per row
 /// instead of four byte stores per pixel -- the clear was a measurable share of
 /// a first frame.
-#[terminating]
+#[partial]
 def soft_copy_u8_rows (cs : Shared (Buf U8)) (row : Shared (Buf U8))
     (i : I64) (h : I64) (stride : I64) : IO Unit :=
     if I64.gt i (h - 1)
@@ -80,7 +80,7 @@ def soft_copy_u8_rows (cs : Shared (Buf U8)) (row : Shared (Buf U8))
         soft_copy_u8_rows cs row (i + 1) h stride
     }
 
-#[terminating]
+#[partial]
 def soft_copy_f64_rows (ds : Shared (Buf F64)) (row : Shared (Buf F64))
     (i : I64) (h : I64) (w : I64) : IO Unit :=
     if I64.gt i (h - 1)
@@ -104,7 +104,7 @@ def soft_clear_frame (cs : Shared (Buf U8)) (ds : Shared (Buf F64))
     soft_copy_f64_rows ds rd 0 h w
 }
 
-#[terminating]
+#[partial]
 def soft_zero_f64 (s : Shared (Buf F64)) (i : I64) (n : I64) : IO Unit :=
     if I64.gt i (n - 1)
     then IO.pure unit
@@ -168,7 +168,7 @@ def soft_pack_vertices (xs : List F64) (i : I64) (s : Shared (Buf F64)) : IO Uni
 
 /// One kernel call per 64-vertex block. `base` is a float offset; the dims
 /// are the literals the call site must supply.
-#[terminating]
+#[partial]
 def soft_run_blocks (b : I64) (n : I64) (src : Shared (Buf F64))
     (dst : Shared (Buf F64)) (mat : Shared (Buf F64)) : IO Unit :=
     if I64.gt b (n - 1)

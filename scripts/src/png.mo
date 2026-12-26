@@ -22,7 +22,7 @@ def be32 (n : I64) : List U8 :=
 /// Two big-endian bytes.
 def be16 (n : I64) : List U8 := [byte_at n 8, byte_at n 0]
 
-#[terminating]
+#[partial]
 def crc_bits (c : I64) (n : I64) : I64 :=
     if n <= 0 then c
     else
@@ -35,7 +35,7 @@ def crc_bits (c : I64) (n : I64) : I64 :=
 def crc_byte (c : I64) (b : U8) : I64 :=
     crc_bits (I64.xor c (U8.to_i64 b)) 8
 
-#[terminating]
+#[terminating bytes]
 def crc_go (c : I64) (bytes : List U8) : I64 :=
     match (bytes) {
         List.empty => c,
@@ -46,7 +46,7 @@ def crc_go (c : I64) (bytes : List U8) : I64 :=
 pub def crc32 (bytes : List U8) : I64 :=
     I64.xor (crc_go 4294967295 bytes) 4294967295
 
-#[terminating]
+#[terminating bytes]
 def adler_go (a : I64) (b : I64) (bytes : List U8) : Pair I64 I64 :=
     match (bytes) {
         List.empty => Pair.pair a b,
@@ -93,7 +93,7 @@ def chunk (kind : String) (data : List U8) : List U8 :=
 def png_signature : List U8 := [137, 80, 78, 71, 13, 10, 26, 10]
 
 /// Take at most `n` bytes, returning `(taken, rest)`.
-#[terminating]
+#[terminating xs]
 def take_go (n : I64) (xs : List U8) (acc : List U8) : Pair (List U8) (List U8) :=
     if n <= 0 then Pair.pair (List.reverse acc) xs
     else
@@ -103,7 +103,7 @@ def take_go (n : I64) (xs : List U8) (acc : List U8) : Pair (List U8) (List U8) 
         }
 
 /// Filter-0 scanlines: a zero byte, then `width` RGBA pixels per row.
-#[terminating]
+#[partial]
 def rows_go (width : I64) (height : I64) (pixels : List U8) (acc : List U8) : List U8 :=
     if height <= 0 then acc
     else

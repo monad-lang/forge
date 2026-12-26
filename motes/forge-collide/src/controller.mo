@@ -141,7 +141,7 @@ def cast (m : Mover) (p : Vec3) (dir : Vec3) (dist : F64) : Option Hit :=
 
 // ── 1. Depenetration ────────────────────────────────────────────────
 
-#[terminating]
+#[terminating ps]
 def deepest (best : Option Push) (ps : List Push) : Option Push :=
     match ps {
         List.empty => best,
@@ -152,7 +152,7 @@ def deepest (best : Option Push) (ps : List Push) : Option Push :=
             }
     }
 
-#[terminating]
+#[partial]
 def depenetrate (m : Mover) (p : Vec3) (n : I64) : Vec3 :=
     if n > 4 then p
     else
@@ -202,7 +202,7 @@ def try_step (m : Mover) (p : Vec3) (h : Vec3) : Option Vec3 :=
                 Option.none => Option.none
             }
 
-#[terminating]
+#[partial]
 def slide_go (m : Mover) (s : Slide) (rem : Vec3) (was_grounded : Bool) (n : I64) : Slide :=
     let len : F64 := v3_length rem in
     if n > 4 || len < 0.0000001 then s

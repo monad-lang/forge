@@ -64,7 +64,6 @@ pub instance Copy AnimClip {
     def copy (c : AnimClip) : Pair AnimClip AnimClip := Pair.pair c c
 }
 
-#[terminating]
 def longest (cs : List Channel) (acc : F64) : F64 :=
     match cs {
         List.empty => acc,
@@ -246,7 +245,6 @@ pub def crossed (mode : LoopMode) (a : F64) (b : F64) (m : F64) : Bool :=
         }
     else false
 
-#[terminating]
 def fire (mode : LoopMode) (a : F64) (b : F64) (e : Entity) (ms : List Marker) (acc : List AnimEvent)
     : List AnimEvent :=
     match ms {
@@ -271,7 +269,7 @@ def apply_channel (world : World) (e : Entity) (t : F64) (w : F64) (c : Channel)
         Option.none => world
     }
 
-#[terminating]
+#[terminating cs]
 def apply_all (world : World) (e : Entity) (t : F64) (w : F64) (cs : List Channel) : World :=
     match cs {
         List.empty => world,
@@ -310,7 +308,7 @@ def step_one (dt : F64) (r : AnimRun) (e : Entity) : AnimRun :=
         Option.none => r
     }
 
-#[terminating]
+#[terminating es]
 def animate_all (dt : F64) (r : AnimRun) (es : List Entity) : AnimRun :=
     match es {
         List.empty => r,

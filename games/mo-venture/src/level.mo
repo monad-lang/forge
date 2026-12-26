@@ -513,14 +513,14 @@ pub def level_bounds (l : Level) : Pair Vec3 Vec3 :=
     let b1 : Pair Vec3 Vec3 := grow_point b0 l.goal in
     grow_planets (grow_hazards (grow_plats (grow_plats b1 l.plats) l.climbs) l.hazards) l.planets
 
-#[terminating]
+#[terminating hs]
 def grow_hazards (b : Pair Vec3 Vec3) (hs : List Hazard) : Pair Vec3 Vec3 :=
     match hs {
         List.empty => b,
         List.cons h rest => grow_hazards (grow_box (grow_box b h.at h.half) h.to h.half) rest
     }
 
-#[terminating]
+#[terminating ps]
 def grow_planets (b : Pair Vec3 Vec3) (ps : List Planet) : Pair Vec3 Vec3 :=
     match ps {
         List.empty => b,
@@ -545,7 +545,7 @@ def max2 (a : F64) (b : F64) : F64 := if a > b then a else b
 def grow_box (b : Pair Vec3 Vec3) (c : Vec3) (h : Vec3) : Pair Vec3 Vec3 :=
     grow_point (grow_point b (vec3 (c.x - h.x) (c.y - h.y) (c.z - h.z))) (vec3 (c.x + h.x) (c.y + h.y) (c.z + h.z))
 
-#[terminating]
+#[terminating ps]
 def grow_plats (b : Pair Vec3 Vec3) (ps : List Plat) : Pair Vec3 Vec3 :=
     match ps {
         List.empty => b,

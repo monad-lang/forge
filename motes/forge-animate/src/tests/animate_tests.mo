@@ -91,7 +91,7 @@ def with_animator (a : Animator) : One :=
     let s : Spawned := spawn_transform empty_world transform_identity in
     { world := set_animator s.world s.entity a, entity := s.entity : One }
 
-#[terminating]
+#[partial]
 def frames (w : World) (dt : F64) (n : I64) : World :=
     if n <= 0 then w else frames (animate_by dt w) dt (n - 1)
 

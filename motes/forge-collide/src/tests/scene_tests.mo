@@ -33,7 +33,7 @@ def unit_cube : Shape := shape_box (vec3 0.5 0.5 0.5)
 // ── Broad phase ─────────────────────────────────────────────────────
 
 /// A scatter of 24 shapes on a grid with some overlaps, plus a floor plane.
-#[terminating]
+#[partial]
 def scatter (i : I64) (acc : List Entry) : List Entry :=
     if i > 24 then acc
     else
@@ -262,7 +262,7 @@ instance Copy Walk {
 def sphere_world : Scene :=
     scene_of [solid 1 (shape_sphere 10.0) (vec3 0.0 0.0 0.0)]
 
-#[terminating]
+#[partial]
 def walk_go (n : I64) (w : Walk) : Walk :=
     if n <= 0 then w
     else
@@ -375,7 +375,7 @@ def test_collision_scene_reads_the_world : Bool :=
 /// 200 colliders on a 20 x 10 grid, each touching its neighbours: the
 /// Phase 10 budget is broad + narrow phase for these in well under a 60 Hz
 /// frame. The runner prints the time.
-#[terminating]
+#[partial]
 def grid (i : I64) (acc : List Entry) : List Entry :=
     if i >= 200 then acc
     else

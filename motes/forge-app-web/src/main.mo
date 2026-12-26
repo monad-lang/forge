@@ -83,7 +83,7 @@ def spin_to (world : World) (e : Entity) (angle : F64) : World :=
             insert_component world e transform_name (Any.any (transform_new t.translation q t.scale))
     }
 
-#[terminating]
+#[terminating es]
 def spin_go (world : World) (elapsed : F64) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -137,7 +137,7 @@ def move_by (world : World) (e : Entity) (step : Vec3) : World :=
                 (Any.any (transform_new (v3_add t.translation step) t.rotation t.scale))
     }
 
-#[terminating]
+#[terminating es]
 def move_go (world : World) (step : Vec3) (es : List Entity) : World :=
     match es {
         List.empty => world,

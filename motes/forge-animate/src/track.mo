@@ -52,7 +52,6 @@ pub def track (prop : Property) (keys : List Key) : Track := { prop := prop, key
 
 pub def track_prop (t : Track) : Property := t.prop
 
-#[terminating]
 def last_time (ks : List Key) (acc : F64) : F64 :=
     match ks {
         List.empty => acc,
@@ -67,7 +66,6 @@ def between (p : Property) (a : Key) (b : Key) (t : F64) : Vec4 :=
     if span <= 0.0 then b.value
     else prop_blend p a.value b.value (ease b.easing ((t - a.time) / span))
 
-#[terminating]
 def sample_go (p : Property) (ks : List Key) (prev : Option Key) (t : F64) : Vec4 :=
     match ks {
         List.empty =>

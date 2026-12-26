@@ -157,7 +157,6 @@ pub def input_empty : Input :=
 
 // ── Small set helpers (lists: a handful of keys at most) ────────────
 
-#[terminating]
 def has_str (xs : List String) (s : String) : Bool :=
     match xs {
         List.empty => false,
@@ -165,35 +164,30 @@ def has_str (xs : List String) (s : String) : Bool :=
     }
 
 /// `xs` with `s` appended unless already present (one pass: `xs` is affine).
-#[terminating]
 def add_str (xs : List String) (s : String) : List String :=
     match xs {
         List.empty => [s],
         List.cons x rest => if x == s then List.cons x rest else List.cons x (add_str rest s)
     }
 
-#[terminating]
 def del_str (xs : List String) (s : String) : List String :=
     match xs {
         List.empty => List.empty,
         List.cons x rest => if x == s then del_str rest s else List.cons x (del_str rest s)
     }
 
-#[terminating]
 def has_i64 (xs : List I64) (n : I64) : Bool :=
     match xs {
         List.empty => false,
         List.cons x rest => if x == n then true else has_i64 rest n
     }
 
-#[terminating]
 def add_i64 (xs : List I64) (n : I64) : List I64 :=
     match xs {
         List.empty => [n],
         List.cons x rest => if x == n then List.cons x rest else List.cons x (add_i64 rest n)
     }
 
-#[terminating]
 def del_i64 (xs : List I64) (n : I64) : List I64 :=
     match xs {
         List.empty => List.empty,
@@ -201,14 +195,14 @@ def del_i64 (xs : List I64) (n : I64) : List I64 :=
     }
 
 /// Every element of `xs` added to `into`.
-#[terminating]
+#[terminating xs]
 def union_str (into : List String) (xs : List String) : List String :=
     match xs {
         List.empty => into,
         List.cons x rest => union_str (add_str into x) rest
     }
 
-#[terminating]
+#[terminating xs]
 def union_i64 (into : List I64) (xs : List I64) : List I64 :=
     match xs {
         List.empty => into,
@@ -282,7 +276,7 @@ pub def input_apply (i : Input) (e : InputEvent) : Input :=
     }
 
 /// Fold events in order.
-#[terminating]
+#[terminating es]
 pub def input_apply_all (i : Input) (es : List InputEvent) : Input :=
     match es {
         List.empty => i,

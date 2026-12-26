@@ -17,14 +17,14 @@ def u8_of (n : I64) : U8 := U32.to_u8 (I64.to_u32 n)
 def two_23 : F64 := 8388608.0
 
 /// 2^e for an integer `e` (exact: repeated doubling or halving).
-#[terminating]
+#[partial]
 pub def pow2 (e : I64) : F64 :=
     if e == 0 then 1.0
     else if e > 0 then (if e >= 16 then 65536.0 * pow2 (e - 16) else 2.0 * pow2 (e - 1))
     else (if e <= 0 - 16 then pow2 (e + 16) / 65536.0 else pow2 (e + 1) / 2.0)
 
 /// `(a, e)` with `a = x / 2^e` in [1, 2), for a positive finite `x`.
-#[terminating]
+#[partial]
 def normalize (x : F64) (e : I64) : Pair F64 I64 :=
     if x >= 65536.0 then normalize (x / 65536.0) (e + 16)
     else if x >= 2.0 then normalize (x / 2.0) (e + 1)
@@ -135,7 +135,7 @@ pub def same_f64s (a : List F64) (b : List F64) : Bool :=
             }
     }
 
-#[terminating]
+#[partial]
 def take_go (bs : List U8) (n : I64) (size : I64) (kind : I64) (acc : List F64) : Took :=
     if n <= 0 then { values := List.reverse acc, rest := bs : Took }
     else
@@ -261,7 +261,7 @@ def enc_group (a : I64) (b : I64) (c : I64) (acc : List String) : List String :=
     let s4 : String := if c < 0 then "=" else b64_char (I64.rem n 64) in
     List.cons s4 (List.cons s3 (List.cons s2 (List.cons s1 acc)))
 
-#[terminating]
+#[partial]
 def enc_go (bs : List U8) (acc : List String) : List String :=
     let p1 : Pair I64 (List U8) := byte_or bs in
     match p1 {
@@ -305,7 +305,7 @@ def char_at (s : String) (i : I64) : I64 :=
         Option.none => 61
     }
 
-#[terminating]
+#[partial]
 def dec_go (s : String) (i : I64) (n : I64) (acc : List U8) : List U8 :=
     let next : List U8 := if i >= n then acc else dec_group s i acc in
     if i >= n then next else dec_go s (i + 4) n next
@@ -330,7 +330,7 @@ pub def data_uri_bytes (uri : String) : Result String (List U8) :=
         else
             Result.ok (b64_decode (String.drop (comma + 1) uri))
 
-#[terminating]
+#[partial]
 def index_of_comma (s : String) (i : I64) : I64 :=
     match String.get s i {
         Option.none => 0 - 1,

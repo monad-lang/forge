@@ -68,24 +68,3 @@ workspace = true
 
 [dependencies.sdl3]
 workspace = true
-
-# Affine-by-default migration exception (measured 2026-11-29). The shell loop
-# reads the same `Window`, `Canvas`, `TextMetrics`, `Element`, `Event`,
-# `Frame` and `Routed` values at every turn; that is "read a value many times"
-# by construction. `canopy_desktop` carries the same table for the same loop
-# (`motes/canopy_desktop/mote.toml`), and the alternative is the migration the
-# whole Canopy stack is waiting on. The pure `model`/`view` modules above do
-# not need it, but the table is per-mote; treat any new warning there as a
-# defect. The default (no table) is `mode = "error"`.
-# See plans/type-system/quantitative-types.md.
-[affine]
-mode = "warn"
-
-# Until this mote is migrated, its UNVERIFIED termination exemptions are
-# warnings instead of errors. `warn` demotes exactly one verdict -- a bare
-# `#[terminating]` on a def the structural rule cannot justify -- while a
-# written measure that does not HOLD is still an error in both modes, so this
-# is a migration window and not an escape. Delete this table when the count
-# reaches zero.
-[termination]
-mode = "warn"

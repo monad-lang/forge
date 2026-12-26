@@ -133,7 +133,7 @@ pub struct InternedAll {
     ids : List ComponentId
 }
 
-#[terminating]
+#[terminating names]
 def intern_all_go
     (reg : ComponentRegistry)
     (names : List String)
@@ -166,7 +166,6 @@ pub def lookup_component (reg : ComponentRegistry) (name : String) : Option Comp
 
 /// Insertion sort of component ids (small lists; there is no total
 /// `List.sort` for `I64` in the prelude).
-#[terminating]
 def insert_id (id : I64) (xs : List I64) : List I64 :=
     match xs {
         List.empty => [id],
@@ -176,7 +175,6 @@ def insert_id (id : I64) (xs : List I64) : List I64 :=
             else List.cons h (insert_id id rest)
     }
 
-#[terminating]
 pub def sort_ids (xs : List I64) : List I64 :=
     match xs {
         List.empty => [],
@@ -187,7 +185,6 @@ pub def sort_ids (xs : List I64) : List I64 :=
 /// field is ALWAYS in this order and its `columns` are parallel to it, so two
 /// entities carrying the same components in different orders land in the same
 /// archetype with correctly aligned columns.
-#[terminating]
 def sorted_go (ids : List ComponentId) (acc : List ComponentId) : List ComponentId :=
     match ids {
         List.empty => sort_by_id acc,
@@ -195,14 +192,12 @@ def sorted_go (ids : List ComponentId) (acc : List ComponentId) : List Component
     }
 
 /// Insertion sort of `ComponentId` by id (stable, small lists).
-#[terminating]
 def sort_by_id (xs : List ComponentId) : List ComponentId :=
     match xs {
         List.empty => [],
         List.cons h rest => insert_cid h (sort_by_id rest)
     }
 
-#[terminating]
 def insert_cid (c : ComponentId) (xs : List ComponentId) : List ComponentId :=
     match xs {
         List.empty => [c],
@@ -215,7 +210,6 @@ def insert_cid (c : ComponentId) (xs : List ComponentId) : List ComponentId :=
 pub def sorted_ids (ids : List ComponentId) : List ComponentId := sort_by_id ids
 
 /// Render an already-sorted id list as a canonical string key.
-#[terminating]
 def key_go (ids : List ComponentId) (acc : String) : String :=
     match ids {
         List.empty => acc,
@@ -268,7 +262,6 @@ pub def column_push (c : Column) (v : Any) : Pushed :=
       : Pushed }
 
 /// Overwrite an existing row (persistent: rebuilds the list).
-#[terminating]
 def set_at_go (xs : List Any) (row : I64) (v : Any) (n : I64) : List Any :=
     match xs {
         List.empty => [],
@@ -283,14 +276,13 @@ pub def column_set (c : Column) (row : I64) (v : Any) : Column :=
 
 /// `n` copies of the unit placeholder, in order. Pads a column that a
 /// component starting mid-archetype never wrote to.
-#[terminating]
+#[partial]
 def fill_n (n : I64) : List Any :=
     if I64.lt 0 n
     then List.cons (Any.any unit) (fill_n (I64.sub n 1))
     else []
 
 /// Keep the first `keep` elements.
-#[terminating]
 def keep_n (xs : List Any) (keep : I64) (n : I64) : List Any :=
     match xs {
         List.empty => [],
@@ -332,7 +324,6 @@ pub def world_entity_at (world : World) (i : I64) (row : I64) : Entity :=
     archetype_entity_at (storage_archetype_at world.storage i) row
 
 /// The column for `c`, if this archetype has it.
-#[terminating]
 def find_column_go (columns : List Column) (ids : List ComponentId) (want : ComponentId) : Option Column :=
     match columns {
         List.empty => Option.none,
@@ -358,7 +349,7 @@ pub def archetype_has_all (a : Archetype) (required : List ComponentId) : Bool :
 /// Add one value per component of `a`, in `a.ids` order. Columns are created
 /// on this archetype's first row and padded when a component's column does
 /// not exist yet.
-#[terminating]
+#[terminating ids]
 def append_columns_go
     (columns : List Column)
     (ids : List ComponentId)
@@ -392,7 +383,6 @@ pub def archetype_append_row (a : Archetype) (values : List Any) (entity : Entit
       entities := List.append a.entities [entity] : Archetype }
 
 /// Replace a row's entity in an archetype (keeps columns aligned).
-#[terminating]
 def set_entity_at (es : List Entity) (i : I64) (e : Entity) (n : I64) : List Entity :=
     match es {
         List.empty => [],
@@ -407,7 +397,6 @@ pub def archetype_set_entity (a : Archetype) (row : I64) (e : Entity) : Archetyp
       entities := set_entity_at a.entities row e 0 : Archetype }
 
 /// Copy row `from` into row `to` (both must exist).
-#[terminating]
 def copy_row_go (columns : List Column) (from : I64) (to : I64) : List Column :=
     match columns {
         List.empty => [],
@@ -433,7 +422,6 @@ def copy_row (a : Archetype) (from : I64) (to : I64) : Archetype :=
               entities := set_entity_at a.entities to e 0 : Archetype }
     }
 
-#[terminating]
 def pop_columns (columns : List Column) : List Column :=
     match columns {
         List.empty => [],
@@ -441,7 +429,6 @@ def pop_columns (columns : List Column) : List Column :=
     }
 
 /// Keep the first `keep` entities.
-#[terminating]
 def keep_entities (es : List Entity) (keep : I64) (n : I64) : List Entity :=
     match es {
         List.empty => [],
@@ -495,7 +482,6 @@ pub def archetype_swap_remove (a : Archetype) (row : I64) : RemoveResult :=
 // it to `relocate`.
 
 /// The value stored for `want`, if present.
-#[terminating]
 def find_value_go (pairs : List (Pair ComponentId Any)) (want : ComponentId) : Option Any :=
     match pairs {
         List.empty => Option.none,
@@ -510,7 +496,6 @@ pub def row_value (pairs : List (Pair ComponentId Any)) (want : ComponentId) : O
     find_value_go pairs want
 
 /// Drop the entry for `want`, keeping the rest in order.
-#[terminating]
 def drop_pair_go (pairs : List (Pair ComponentId Any)) (want : ComponentId) : List (Pair ComponentId Any) :=
     match pairs {
         List.empty => [],
@@ -531,7 +516,6 @@ pub def upsert_pair (pairs : List (Pair ComponentId Any)) (want : ComponentId) (
     List.cons (Pair.pair want v) (drop_pair_go pairs want)
 
 /// The ids of a row, in the order they were collected.
-#[terminating]
 def ids_of_pairs (pairs : List (Pair ComponentId Any)) : List ComponentId :=
     match pairs {
         List.empty => [],
@@ -542,7 +526,6 @@ def ids_of_pairs (pairs : List (Pair ComponentId Any)) : List ComponentId :=
     }
 
 /// Pair interned ids with the values that produced them.
-#[terminating]
 def zip_pairs_go (ids : List ComponentId) (comps : List (Pair String Any)) : List (Pair ComponentId Any) :=
     match ids {
         List.empty => [],
@@ -557,7 +540,6 @@ def zip_pairs_go (ids : List ComponentId) (comps : List (Pair String Any)) : Lis
     }
 
 /// The value for `want`, or the unit placeholder.
-#[terminating]
 def value_at (pairs : List (Pair ComponentId Any)) (want : ComponentId) : Any :=
     match find_value_go pairs want {
         Option.some v => v,
@@ -567,7 +549,6 @@ def value_at (pairs : List (Pair ComponentId Any)) (want : ComponentId) : Any :=
 /// A row's values in `ids` order; `Unit` where the row has no value (a column
 /// that a mid-archetype insert created for a different entity). `pairs` is
 /// read once per id, so it travels as a `Shared` handle.
-#[terminating]
 def values_go (sp : Shared (List (Pair ComponentId Any))) (ids : List ComponentId) : List Any :=
     match ids {
         List.empty => [],
@@ -707,7 +688,6 @@ def register_archetype
     { storage := storage2, index := i : Located }
 
 /// Replace the archetype at index `i` with `new_a`.
-#[terminating]
 def replace_arch_at (archetypes : List Archetype) (i : I64) (new_a : Archetype) (n : I64) : List Archetype :=
     match archetypes {
         List.empty => [],
@@ -748,7 +728,6 @@ pub def storage_archetype_at (storage : ComponentStorage) (i : I64) : Archetype 
     }
 
 /// Stamp `tick` for every component in `ids`, threading the entries map once.
-#[terminating]
 def stamp_go (tick : U64) (ids : List ComponentId) (entries : HashMap I64 U64) : HashMap I64 U64 :=
     match ids {
         List.empty => entries,
@@ -840,7 +819,6 @@ pub def entity_row (world : World) (e : Entity) : Option I64 :=
     }
 
 /// All of an entity's components, as `(ComponentId, value)` pairs.
-#[terminating]
 def zip_row_go
     (columns : List Column)
     (ids : List ComponentId)
@@ -923,7 +901,6 @@ pub def has_component_named (world : World) (e : Entity) (name : String) : Bool 
 
 /// Intern `names` to ids, skipping any this world has never seen (such a
 /// component cannot exist, so it can never match a query).
-#[terminating]
 def ids_of_names_go (world : World) (names : List String) : List ComponentId :=
     match names {
         List.empty => [],
@@ -1018,7 +995,6 @@ pub def remove_component (world : World) (e : Entity) (name : String) : World :=
     }
 
 /// Write `v` into the column of `want`, or `Option.none` when absent.
-#[terminating]
 def write_column_go
     (columns : List Column)
     (ids : List ComponentId)
@@ -1170,7 +1146,6 @@ def test_archetype_key_is_canonical : Bool :=
 
 /// The self-hosted parser has no NESTED patterns, so "the list is exactly
 /// [1, 2, 3]" is spelled as a walk rather than one nested `cons` pattern.
-#[terminating]
 def ids_are (xs : List I64) (want : List I64) : Bool :=
     match xs {
         List.empty => List.is_empty want,

@@ -193,7 +193,7 @@ def view_of (rig : CameraRig) (world : World) (vw : F64) (vh : F64) : Camera :=
     let r : CameraRig := world_camera_rig world rig in
     rig_camera r vw vh
 
-#[terminating]
+#[partial]
 def spaces (n : I64) : String :=
     if n <= 0 then "" else String.concat "  " (spaces (n - 1))
 

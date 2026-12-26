@@ -56,7 +56,7 @@ def is_text (o : Option String) (want : String) : Bool :=
     }
 
 #[cfg test]
-#[terminating]
+#[partial]
 def play (a : App) (w : World) (n : I64) (limit : I64) : Run :=
     if n >= limit || won w then { world := w, frames := n : Run }
     else play a (frame_world (app_frame_dt a w dt)) (n + 1) limit

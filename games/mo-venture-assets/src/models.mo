@@ -168,7 +168,7 @@ def mb_part_node (b : ModelBuild) (p : ModelPartSpec) : Pair ModelBuild I64 :=
             }
     }
 
-#[terminating]
+#[terminating ps]
 def mb_part_nodes (b : ModelBuild) (ps : List ModelPartSpec) (kids : List I64) : Pair ModelBuild (List I64) :=
     match ps {
         List.empty => Pair.pair b kids,
@@ -294,14 +294,13 @@ pub def all_models : List ModelSpec :=
       { tag := "cannon", parts := cannon_parts : ModelSpec } ]
 
 /// The model tags, in file order.
-#[terminating]
 pub def model_tags (ms : List ModelSpec) (acc : List String) : List String :=
     match ms {
         List.empty => List.reverse acc,
         List.cons m rest => model_tags rest (List.cons m.tag acc)
     }
 
-#[terminating]
+#[terminating ms]
 def mb_model_nodes (b : ModelBuild) (ms : List ModelSpec) (roots : List I64) : Pair ModelBuild (List I64) :=
     match ms {
         List.empty => Pair.pair b roots,

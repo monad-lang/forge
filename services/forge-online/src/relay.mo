@@ -353,7 +353,7 @@ def forward_step (r : Relay) (id : String) (role : Role) (code : String)
 // ── the session ─────────────────────────────────────────────────────
 
 /// One connection's whole life: read, step, repeat until the socket closes.
-#[terminating] // each turn either reads one message or ends the loop
+#[partial] // each turn either reads one message or ends the loop
 def session_go (r : Relay) (id : String) (conn : WsConn) (role : Role) : IO Unit := do {
     let r0 <- Ws.recv conn;
     let role0 : Role <- IO.pure role;
@@ -363,7 +363,7 @@ def session_go (r : Relay) (id : String) (conn : WsConn) (role : Role) : IO Unit
     }
 }
 
-#[terminating]
+#[partial]
 def session_message (r : Relay) (id : String) (conn : WsConn) (role : Role) (m : WsMessage)
     : IO Unit :=
     let decoded : Result String NetMsg := net_decode (WsMessage.text_of m) in
@@ -375,7 +375,7 @@ def session_message (r : Relay) (id : String) (conn : WsConn) (role : Role) (m :
         Result.ok msg => session_decoded r id conn role msg
     }
 
-#[terminating]
+#[partial]
 def session_decoded (r : Relay) (id : String) (conn : WsConn) (role : Role) (m : NetMsg)
     : IO Unit := do {
     let next <- step r id conn role m;

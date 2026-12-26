@@ -73,7 +73,7 @@ def env_nonempty (name : String) : IO (Option String) := do {
     }
 }
 
-#[terminating]
+#[terminating ds]
 def digit_u16 (i : I64) (ds : List U16) : U16 :=
     match ds {
         List.empty => 0u16,

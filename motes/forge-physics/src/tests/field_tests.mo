@@ -28,11 +28,11 @@ def field_vel (w : World) (e : Entity) : Vec3 :=
         Option.none => vec3 0.0 0.0 0.0
     }
 
-#[terminating]
+#[partial]
 def field_run_const (n : I64) (w : World) : World :=
     if n < 1 then w else field_run_const (n - 1) (physics_step_dt w field_dt field_gravity)
 
-#[terminating]
+#[partial]
 def field_run_field (n : I64) (w : World) : World :=
     if n < 1
     then w

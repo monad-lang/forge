@@ -19,11 +19,10 @@ use forge_math {Vec3, vec3, v3_dot, v3_add, v3_scale, v3_distance, f64_sin}
 
 def planet_dt : F64 := 1.0 / 60.0
 
-#[terminating]
+#[partial]
 def planet_frames (a : App) (w : World) (n : I64) : World :=
     if n <= 0 then w else planet_frames a (frame_world (app_frame_dt a w planet_dt)) (n - 1)
 
-#[terminating]
 def outside_all (o : Orbit) (ps : List Planet) : Bool :=
     match ps {
         List.empty => true,
@@ -32,7 +31,6 @@ def outside_all (o : Orbit) (ps : List Planet) : Bool :=
                 && outside_all o rest
     }
 
-#[terminating]
 def framed_all (o : Orbit) (ps : List Planet) : Bool :=
     match ps {
         List.empty => true,

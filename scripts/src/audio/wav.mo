@@ -49,7 +49,7 @@ pub def sample_byte (s : I64) (shift : I64) : U8 :=
     byte_at_shift (I64.and s 65535) shift
 
 /// 2^shift, for the byte extraction above.
-#[terminating]
+#[partial]
 def pow2 (shift : I64) : I64 :=
     if I64.lt shift 1 then 1 else I64.mul 2 (pow2 (shift - 1))
 

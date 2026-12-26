@@ -82,7 +82,7 @@ def wake_side (states : BodyStates) (sleeper : Entity) (other : Entity) : BodySt
             else states
     }
 
-#[terminating]
+#[terminating ms]
 def wake_go (states : BodyStates) (ms : List Manifold) : BodyStates :=
     match ms {
         List.empty => states,

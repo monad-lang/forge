@@ -268,8 +268,9 @@ pub def model_set_viewport_image (m : StudioModel) (handle : I64) : StudioModel 
 
 // ── Text shaping ─────────────────────────────────────────────────────
 
-/// Indentation for a node at `n` levels deep.
-#[terminating]
+/// Indentation for a node at `n` levels deep. The counter counts down, but an
+/// `I64` step is not a structural subterm, so `#[partial]` is the honest label.
+#[partial]
 pub def spaces (n : I64) : String :=
     if n <= 0 then "" else String.concat "  " (spaces (n - 1))
 

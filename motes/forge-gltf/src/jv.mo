@@ -305,13 +305,13 @@ def byte_at (s : String) (i : I64) : I64 :=
 
 def is_ws (c : I64) : Bool := c == 32 || c == 10 || c == 13 || c == 9
 
-#[terminating]
+#[partial]
 def skip_ws (s : String) (i : I64) : I64 := if is_ws (byte_at s i) then skip_ws s (i + 1) else i
 
 def is_num_char (c : I64) : Bool :=
     (c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46 || c == 101 || c == 69
 
-#[terminating]
+#[partial]
 def num_end (s : String) (i : I64) : I64 := if is_num_char (byte_at s i) then num_end s (i + 1) else i
 
 def parse_number (s : String) (i : I64) : JvStep :=
@@ -381,7 +381,7 @@ def str_step (s : String) (i : I64) (acc : List U8) : StrStep :=
 /// The string body from `i` (just past the opening quote), its bytes
 /// collected in reverse. One tail call: a level's 34 KB base64 buffer is a
 /// single string.
-#[terminating]
+#[partial]
 def string_go (s : String) (i : I64) (acc : List U8) : JvStep :=
     let st : StrStep := str_step s i acc in
     if st.done then string_done st else string_go s st.at st.acc
@@ -394,7 +394,7 @@ def literal (s : String) (i : I64) (word : String) (v : Jv) : JvStep :=
     if String.slice s i (String.length word) == word then ok_at v (i + String.length word)
     else fail_at "bad literal" i
 
-#[terminating]
+#[partial]
 def parse_value (s : String) (i0 : I64) : JvStep :=
     let i : I64 := skip_ws s i0 in
     let c : I64 := byte_at s i in
@@ -407,7 +407,7 @@ def parse_value (s : String) (i0 : I64) : JvStep :=
     else if c == 45 || (c >= 48 && c <= 57) then parse_number s i
     else fail_at "unexpected character" i
 
-#[terminating]
+#[partial]
 def parse_array (s : String) (i : I64) (acc : List Jv) (first : Bool) : JvStep :=
     if byte_at s i == 93 then ok_at (Jv.jarr (List.reverse acc)) (i + 1)
     else
@@ -417,7 +417,7 @@ def parse_array (s : String) (i : I64) (acc : List Jv) (first : Bool) : JvStep :
             let st : JvStep := parse_value s i1 in
             if String.is_empty st.err then parse_array s (skip_ws s st.at) (List.cons st.v acc) false else st
 
-#[terminating]
+#[partial]
 def parse_object (s : String) (i : I64) (acc : List (Pair String Jv)) (first : Bool) : JvStep :=
     if byte_at s i == 125 then ok_at (Jv.jobj (List.reverse acc)) (i + 1)
     else

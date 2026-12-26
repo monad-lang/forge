@@ -30,19 +30,3 @@ workspace = true
 
 [dependencies.sdl3]
 workspace = true
-
-# Affine-by-default migration exception, same as `motes/forge-studio-native`
-# and `canopy_desktop`: the frame loop reads the same `Window` and `Input`
-# values at every turn by construction. The pure game modules in
-# `games/mo-venture` stay at the default (warnings are errors).
-[affine]
-mode = "warn"
-
-# Until this mote is migrated, its UNVERIFIED termination exemptions are
-# warnings instead of errors. `warn` demotes exactly one verdict -- a bare
-# `#[terminating]` on a def the structural rule cannot justify -- while a
-# written measure that does not HOLD is still an error in both modes, so this
-# is a migration window and not an escape. Delete this table when the count
-# reaches zero.
-[termination]
-mode = "warn"

@@ -116,7 +116,7 @@ def material_of (g : GltfIn) (i : I64) : Material :=
             else material_flat (color r gr b a)) in
     m
 
-#[terminating]
+#[partial]
 def add_materials_go (g : GltfIn) (i : I64) (n : I64) (a : Assets)
     (acc : List (Pair I64 MaterialHandle)) : Pair Assets (List (Pair I64 MaterialHandle)) :=
     if i >= n
@@ -224,7 +224,7 @@ def is_root (p : Option I64) : Bool :=
         Option.some _ => false
     }
 
-#[terminating]
+#[partial]
 def walk_go (g : GltfIn) (all : Shared (List NodeIn)) (meshes : Shared (List MeshEntry))
     (mats : Shared (List (Pair I64 MaterialHandle))) (ids : List I64)
     (parent_ix : Shared (Option I64)) (parent_e : Shared (Option Entity))

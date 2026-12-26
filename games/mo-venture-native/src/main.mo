@@ -54,7 +54,7 @@ use sdl3 {
     SdlEvent, upload, present
 }
 use mo_venture {
-    Level, skyway, load_models, load_campaign, mo_venture_levels_from, mo_rig
+    Level, skyway, load_models, load_campaign, mo_venture_levels_from, mo_rig, world_level
 }
 
 pub def game_width : I64 := 960
@@ -94,7 +94,7 @@ pub def key_code (name : String) : String :=
 
 /// Drain up to `n` SDL events into the input; `false` once the user asked to
 /// close the window.
-#[terminating]
+#[partial]
 def pump (input : Input) (n : I64) : IO (Pair Input Bool) :=
     if n <= 0 then IO.pure (Pair.pair input true)
     else do {
@@ -103,7 +103,7 @@ def pump (input : Input) (n : I64) : IO (Pair Input Bool) :=
             Option.none => IO.pure (Pair.pair input true),
             Option.some e =>
                 match e {
-                    SdlEvent.quit => IO.pure (Pair.pair input false),
+                    SdlEvent.quit _win => IO.pure (Pair.pair input false),
                     // `SdlEvent.key` takes the originating `window` first since
                     // the multi-window change at monad `2343fd34`.
                     SdlEvent.key win name down _rep _mods =>
@@ -120,8 +120,8 @@ def pump (input : Input) (n : I64) : IO (Pair Input Bool) :=
 /// `budget` is a frame count (-1: run until the window closes); `fps` draws
 /// the frames-per-second counter, over `last_ms` (the smoothed frame time);
 /// `prof` prints the per-stage timing line.
-#[terminating]
-def game_loop (w : Window) (app : App) (rig : CameraRig) (world : World)
+#[partial]
+def game_loop (sw : Shared Window) (app : App) (rig : CameraRig) (world : World)
     (input : Input) (last : I64) (n : I64) (budget : I64) (fps : Bool)
     (prof : Bool) (last_ms : I64) : IO I64 := do {
     let pumped <- pump input 64;
@@ -130,14 +130,15 @@ def game_loop (w : Window) (app : App) (rig : CameraRig) (world : World)
             if Bool.not alive then IO.pure 0
             else if budget >= 0 && n >= budget then IO.pure 0
             else do {
+                let ic : Input := input1;
                 let now : I64 := ticks unit;
                 let ms : I64 := I64.sub now last;
                 let raw : F64 := I64.to_f64 ms / 1000.0;
                 let dt : F64 := if raw > 0.05 then 0.05 else if raw <= 0.0 then 0.016 else raw;
-                let wpx : I64 := Window.width w;
-                let hpx : I64 := Window.height w;
+                let wpx : I64 := Shared.read sw (fn (w : Window) => Window.width w);
+                let hpx : I64 := Shared.read sw (fn (w : Window) => Window.height w);
                 let t0 : I64 := ticks unit;
-                let f := app_frame_viewed app world input1 dt
+                let f := app_frame_viewed app world ic dt
                     (fn (w0 : World) =>
                         rig_camera (world_camera_rig w0 rig) (I64.to_f64 wpx) (I64.to_f64 hpx));
                 let t1 : I64 := ticks unit;
@@ -155,15 +156,15 @@ def game_loop (w : Window) (app : App) (rig : CameraRig) (world : World)
                         then soft_text pixels0 wpx hpx 8 8 2
                             (fps_line (fps_of smooth)) 255u8 255u8 96u8
                         else pixels0;
-                    let _ <- upload w pixels pitch;
-                    present w
+                    let _ <- Shared.read sw (fn (w : Window) => upload w pixels pitch);
+                    Shared.read sw (fn (w : Window) => present w)
                 });
                 let t3 : I64 := ticks unit;
                 let _ <- if prof
                     then IO.println (profile_line n (I64.sub t1 t0) (I64.sub t2 t1) (I64.sub t3 t2))
                     else IO.pure unit;
                 let _ <- delay 16;
-                game_loop w app rig (frame_world f) (input_end_frame input1)
+                game_loop sw app rig (frame_world f) (input_end_frame ic)
                     now (n + 1) budget fps prof smooth
             }
     }
@@ -226,7 +227,7 @@ pub def fps_line (fps : I64) : String :=
     let s : String := String.concat (soft_i64_text fps) " fps" in
     s
 
-def start_game (w : Window) : IO I64 := do {
+def start_game (sw : Shared Window) : IO I64 := do {
     let models <- load_models;
     let loaded <- load_campaign;
     let ls : List Level :=
@@ -240,16 +241,11 @@ def start_game (w : Window) : IO I64 := do {
             Option.none => List.empty
         };
     let app : App := mo_venture_levels_from bytes ls;
-    let first : Level :=
-        match List.first ls {
-            Option.some l => l,
-            Option.none => skyway
-        };
-    let rig : CameraRig := mo_rig first;
+    let rig : CameraRig := mo_rig (world_level (app_initial_world app));
     let budget <- frames_budget;
     let fps <- fps_enabled;
     let prof <- profile_enabled;
-    game_loop w app rig (app_initial_world app) input_empty (ticks unit) 0 budget fps prof 0
+    game_loop sw app rig (app_initial_world app) input_empty (ticks unit) 0 budget fps prof 0
 }
 
 pub def run_game : IO I64 := do {
@@ -271,8 +267,9 @@ pub def run_game : IO I64 := do {
                 IO.pure 1
             },
             Result.ok w => do {
-                let code <- start_game w;
-                Window.close w;
+                let sw : Shared Window := Shared.of w;
+                let code <- start_game sw;
+                let _ <- Shared.read sw (fn (wc : Window) => Window.close wc);
                 close unit;
                 IO.pure code
             }

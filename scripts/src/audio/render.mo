@@ -108,7 +108,7 @@ pub def tone (r : Renderer) (is_sine : Bool) (is_square : Bool) (is_saw : Bool) 
 /// The hot path of the whole renderer: one note is thousands of samples and a
 /// track is tens of seconds. The phase is threaded as a parameter rather than
 /// held in a mutable box, and every write goes straight to the `Buf`.
-#[terminating]
+#[partial]
 def tone_loop (r : Renderer) (is_sine : Bool) (is_square : Bool) (is_saw : Bool) (f0 : F64) (f1 : F64) (dur : F64) (peak : F64) (attack : F64) (n0 : I64) (n1 : I64) (n : I64) (phase : F64) : IO Renderer := do {
     if I64.lt n1 n then IO.pure r
     else if I64.lt n n1 then do {
@@ -157,7 +157,7 @@ pub def filter_of (code : I64) : FilterKind :=
 /// The coefficients are recomputed per sample because the cutoff moves: the
 /// old bridge drove `frequency.exponentialRampToValueAtTime`, and matching
 /// its SHAPE is what preserves the sound. See `sweep`.
-#[terminating]
+#[partial]
 def noise_loop (r : Renderer) (kind_code : I64) (f0 : F64) (f1 : F64) (dur : F64) (peak : F64) (attack : F64) (n0 : I64) (n1 : I64) (n : I64) (st : BiquadState) (nz : Noise) : IO Renderer := do {
     if I64.lt n1 n then IO.pure r
     else if I64.lt n n1 then do {
@@ -198,7 +198,7 @@ pub def hat_gain (tau : F64) : F64 :=
     else hat_floor
 
 /// The per-sample loop of `hat`.
-#[terminating]
+#[partial]
 def hat_loop (r : Renderer) (cutoff : F64) (n0 : I64) (n1 : I64) (n : I64) (st : BiquadState) (nz : Noise) : IO Renderer := do {
     if I64.lt n1 n then IO.pure r
     else if I64.lt n n1 then do {
@@ -239,7 +239,7 @@ pub def samples_of (r : Renderer) (count : I64) : IO (List F64) :=
 ///
 /// The buffer travels as a `Shared` handle because every step reads it twice
 /// (the recursion and the element read), and `Shared` is `Copy`.
-#[terminating]
+#[partial]
 def gather_f64 (bs : Shared (Buf F64)) (i : I64) (count : I64) : IO (List F64) :=
     if I64.lt i count
     then do {

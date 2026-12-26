@@ -24,7 +24,6 @@ def planet_dt : F64 := 1.0 / 60.0
 
 // ── Level-derived scenes and sources ────────────────────────────────
 
-#[terminating]
 def planet_entries (ps : List Planet) (i : I64) : List Entry :=
     match ps {
         List.empty => List.empty,
@@ -48,7 +47,6 @@ def lunar_sources : List GravitySource := sources_of_level lunar
 
 def orbit_sources : List GravitySource := sources_of_level orbit
 
-#[terminating]
 def nearest_planet (ps : List Planet) (p : Vec3) (best : Option Planet) : Option Planet :=
     match ps {
         List.empty => best,
@@ -78,7 +76,7 @@ instance Copy PlanetWalk {
     def copy (w : PlanetWalk) : Pair PlanetWalk PlanetWalk := Pair.pair w w
 }
 
-#[terminating]
+#[partial]
 def walk_go (n : I64) (w : PlanetWalk) : PlanetWalk :=
     if n <= 0 then w
     else
@@ -126,7 +124,7 @@ instance Copy PlanetFlight {
     def copy (f : PlanetFlight) : Pair PlanetFlight PlanetFlight := Pair.pair f f
 }
 
-#[terminating]
+#[partial]
 def flight_go (n : I64) (target : Planet) (f : PlanetFlight) : PlanetFlight :=
     if n <= 0 || f.landed then f
     else
@@ -164,7 +162,6 @@ def test_the_cannon_launches_mo_to_the_small_planet : Bool :=
 // ── Scale invariants ────────────────────────────────────────────────
 
 /// A lap of the big worlds takes 10-18 s (the small moons are quicker).
-#[terminating]
 def laps_walkable (ps : List Planet) : Bool :=
     match ps {
         List.empty => true,
@@ -178,7 +175,6 @@ def laps_walkable (ps : List Planet) : Bool :=
 def test_the_planetoid_laps_are_walkable : Bool :=
     laps_walkable (level_planets lunar) && laps_walkable (level_planets orbit)
 
-#[terminating]
 def fields_surround (ps : List Planet) : Bool :=
     match ps {
         List.empty => true,
@@ -215,7 +211,6 @@ def test_the_orbit_bridge_always_has_gravity : Bool :=
             }
     }
 
-#[terminating]
 def sample_ok (srcs : Shared (List GravitySource)) (from : Vec3) (gap : Vec3) (ts : List F64) : Bool :=
     match ts {
         List.empty => true,

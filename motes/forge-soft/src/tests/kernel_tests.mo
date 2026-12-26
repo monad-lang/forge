@@ -8,7 +8,7 @@ use init::buf {Buf, Buf.get_f64, Buf.new_f64, Buf.set_f64, Buf.set_f64_own}
 use forge_math {mat4_identity, mat4_to_list, mat4_translate, vec3}
 use lib::kernel {soft_transform_block}
 
-#[terminating]
+#[partial]
 def zero_f64 (s : Shared (Buf F64)) (i : I64) (n : I64) : IO Unit :=
     if I64.gt i (n - 1)
     then IO.pure unit
@@ -28,7 +28,7 @@ def write_list (xs : List F64) (i : I64) (s : Shared (Buf F64)) : IO Unit :=
     }
 
 /// `src[4i] = i`, `src[4i+3] = 1` for every vertex in the block.
-#[terminating]
+#[partial]
 def fill_vertices (s : Shared (Buf F64)) (i : I64) : IO Unit :=
     if I64.gt i 63
     then IO.pure unit

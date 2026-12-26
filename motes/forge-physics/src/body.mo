@@ -197,7 +197,7 @@ pub def capsule_mass_properties (density : F64) (r : F64) (hh : F64) : Pair F64 
     let axial : F64 := 0.5 * mass * r * r in
     Pair.pair mass (vec3 side axial side)
 
-#[terminating]
+#[terminating ps]
 def physics_hull_bounds (lo : Vec3) (hi : Vec3) (ps : List Vec3) : Pair Vec3 Vec3 :=
     match ps {
         List.empty => Pair.pair lo hi,

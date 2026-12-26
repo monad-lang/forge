@@ -82,7 +82,6 @@ def monotone_easings : List Easing :=
       Easing.cubic_out, Easing.cubic_in_out, Easing.quart_in, Easing.quart_out, Easing.quart_in_out,
       Easing.sine_in, Easing.sine_out, Easing.sine_in_out, Easing.step ]
 
-#[terminating]
 def ends_exact (es : List Easing) : Bool :=
     match es {
         List.empty => true,
@@ -90,14 +89,13 @@ def ends_exact (es : List Easing) : Bool :=
                                 && ease e 7.0 == 1.0 && ends_exact rest
     }
 
-#[terminating]
+#[partial]
 def rising (e : Easing) (t : F64) (prev : F64) : Bool :=
     if t > 1.0 then true
     else
         let v : F64 := ease e t in
         if v + 0.0000001 < prev then false else rising e (t + 0.01) v
 
-#[terminating]
 def all_rising (es : List Easing) : Bool :=
     match es {
         List.empty => true,

@@ -260,7 +260,7 @@ def apply_angular_pos_j (states : BodyStates) (a : Entity) (b : Entity)
 def axis_of (i : I64) : Vec3 :=
     if i == 0 then vec3 1.0 0.0 0.0 else if i == 1 then vec3 0.0 1.0 0.0 else vec3 0.0 0.0 1.0
 
-#[terminating]
+#[partial]
 def point_vel_axis (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps) (pb : JProps)
     (ra : Vec3) (rb : Vec3) (i : I64) : BodyStates :=
     if i > 2 then states
@@ -272,13 +272,13 @@ def point_vel_axis (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps)
         point_vel_axis (apply_pair_j states a b pa pb (v3_scale n lambda) ra rb)
                        a b pa pb ra rb (i + 1)
 
-#[terminating]
+#[partial]
 def point_vel_iter (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps) (pb : JProps)
     (ra : Vec3) (rb : Vec3) (iters : I64) : BodyStates :=
     if iters < 1 then states
     else point_vel_iter (point_vel_axis states a b pa pb ra rb 0) a b pa pb ra rb (iters - 1)
 
-#[terminating]
+#[partial]
 def point_pos_axis (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (lb : Vec3)
     (i : I64) : BodyStates :=
     if i > 2 then states
@@ -294,7 +294,7 @@ def point_pos_axis (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (
         point_pos_axis (apply_pos_pair_j states a b pa pb (v3_scale n lambda) ra rb)
                        a b la lb (i + 1)
 
-#[terminating]
+#[partial]
 def point_pos_iter (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (lb : Vec3)
     (iters : I64) : BodyStates :=
     if iters < 1 then states
@@ -326,7 +326,7 @@ def axis_vel_pass (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps) 
     let rel2 : Vec3 := v3_sub (angular_velocity s1 b) (angular_velocity s1 a) in
     apply_angular_j s1 a b pa pb (v3_scale d2 ((0.0 - v3_dot rel2 d2) * k2))
 
-#[terminating]
+#[partial]
 def axis_velocity (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps) (pb : JProps)
     (axis : Vec3) (iters : I64) : BodyStates :=
     if iters < 1 then states
@@ -347,7 +347,7 @@ def axis_position_pass (states : BodyStates) (a : Entity) (b : Entity)
         apply_angular_pos_j states a b pa pb (v3_scale d1 ((0.0 - 0.2 * v3_dot e d1) * k1)) in
     apply_angular_pos_j s1 a b pa pb (v3_scale d2 ((0.0 - 0.2 * v3_dot e d2) * k2))
 
-#[terminating]
+#[partial]
 def axis_position (states : BodyStates) (a : Entity) (b : Entity)
     (axis_a : Vec3) (axis_b : Vec3) (iters : I64) : BodyStates :=
     if iters < 1 then states
@@ -368,7 +368,7 @@ def distance_vel_once (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3
     let lambda : F64 := (0.0 - v3_dot rel nrm) * k in
     apply_pair_j states a b pa pb (v3_scale nrm lambda) ra rb
 
-#[terminating]
+#[partial]
 def distance_vel_go (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (lb : Vec3)
     (n : I64) : BodyStates :=
     if n < 1 then states
@@ -387,7 +387,7 @@ def distance_pos_once (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3
     let lambda : F64 := (0.0 - 0.2 * c) * k in
     apply_pos_pair_j states a b pa pb (v3_scale nrm lambda) ra rb
 
-#[terminating]
+#[partial]
 def distance_pos_go (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (lb : Vec3)
     (rest : F64) (n : I64) : BodyStates :=
     if n < 1 then states
@@ -404,7 +404,7 @@ def orientation_error (states : BodyStates) (a : Entity) (b : Entity) (target : 
 
 def dirs3 : List Vec3 := [vec3 1.0 0.0 0.0, vec3 0.0 1.0 0.0, vec3 0.0 0.0 1.0]
 
-#[terminating]
+#[terminating dirs]
 def fixed_vel_axes (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps) (pb : JProps)
     (dirs : List Vec3) : BodyStates :=
     match dirs {
@@ -417,12 +417,12 @@ def fixed_vel_axes (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps)
             fixed_vel_axes s1 a b pa pb rest
     }
 
-#[terminating]
+#[partial]
 def fixed_vel_go (states : BodyStates) (a : Entity) (b : Entity) (n : I64) : BodyStates :=
     if n < 1 then states
     else fixed_vel_go (fixed_vel_axes states a b (jprops states a) (jprops states b) dirs3) a b (n - 1)
 
-#[terminating]
+#[terminating dirs]
 def fixed_pos_axes (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps) (pb : JProps)
     (dirs : List Vec3) (e : Vec3) : BodyStates :=
     match dirs {
@@ -434,7 +434,7 @@ def fixed_pos_axes (states : BodyStates) (a : Entity) (b : Entity) (pa : JProps)
             fixed_pos_axes s1 a b pa pb rest e
     }
 
-#[terminating]
+#[partial]
 def fixed_pos_go (states : BodyStates) (a : Entity) (b : Entity) (target : Quat) (n : I64)
     : BodyStates :=
     if n < 1 then states
@@ -457,7 +457,7 @@ def slider_vel_once (states : BodyStates) (a : Entity) (b : Entity)
     let s1 : BodyStates := perp_vel_axis states a b pa pb ra rb d1 in
     perp_vel_axis s1 a b pa pb ra rb d2
 
-#[terminating]
+#[partial]
 def slider_vel_go (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (lb : Vec3)
     (axis_a : Vec3) (n : I64) : BodyStates :=
     if n < 1 then states
@@ -487,7 +487,7 @@ def slider_pos_once (states : BodyStates) (a : Entity) (b : Entity)
         let ka : F64 := k_axis pa pb ra rb ax in
         apply_pos_pair_j s2 a b pa pb (v3_scale ax ((0.0 - 0.2 * over) * ka)) ra rb
 
-#[terminating]
+#[partial]
 def slider_pos_go (states : BodyStates) (a : Entity) (b : Entity) (la : Vec3) (lb : Vec3)
     (axis_a : Vec3) (lower : F64) (upper : F64) (n : I64) : BodyStates :=
     if n < 1 then states
@@ -603,21 +603,21 @@ def joint_velocity_pass (j : Joint) (states : BodyStates) (dt : F64) : BodyState
 def joint_position_pass (j : Joint) (states : BodyStates) : BodyStates :=
     solve_joint_position j states 1
 
-#[terminating]
+#[terminating js]
 def vel_pass_go (states : BodyStates) (js : List Joint) (dt : F64) : BodyStates :=
     match js {
         List.empty => states,
         List.cons j rest => vel_pass_go (joint_velocity_pass j states dt) rest dt
     }
 
-#[terminating]
+#[terminating js]
 def pos_pass_go (states : BodyStates) (js : List Joint) : BodyStates :=
     match js {
         List.empty => states,
         List.cons j rest => pos_pass_go (joint_position_pass j states) rest
     }
 
-#[terminating]
+#[partial]
 def vel_iters_go (states : BodyStates) (js : Shared (List Joint)) (dt : F64) (n : I64) : BodyStates :=
     if n < 1 then states
     else
@@ -625,7 +625,7 @@ def vel_iters_go (states : BodyStates) (js : Shared (List Joint)) (dt : F64) (n 
             Shared.read js (fn (list : List Joint) => vel_pass_go states list dt) in
         vel_iters_go next js dt (n - 1)
 
-#[terminating]
+#[partial]
 def pos_iters_go (states : BodyStates) (js : Shared (List Joint)) (n : I64) : BodyStates :=
     if n < 1 then states
     else

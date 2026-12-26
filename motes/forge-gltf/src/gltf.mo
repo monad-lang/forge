@@ -82,7 +82,7 @@ pub def added_gltf (a : Added) : GltfOut := a.g
 pub def added_index (a : Added) : I64 := a.index
 
 /// Zero bytes up to the next multiple of 4 (every accessor is 4-aligned).
-#[terminating]
+#[partial]
 def pad_to4 (n : I64) : List U8 := if I64.rem n 4 == 0 then List.empty else List.cons (U32.to_u8 (I64.to_u32 0)) (pad_to4 (n + 1))
 
 /// Append `bs` (already a multiple of 4 long) as a new buffer view.
@@ -157,7 +157,7 @@ def at (s : Shared (List F64)) (i : I64) : F64 :=
         }) in
     r
 
-#[terminating]
+#[partial]
 def split_vertices (vs : List F64) (p : List F64) (u : List F64) (n : List F64) : Streams :=
     match vs {
         List.empty => { pos := List.reverse p, uv := List.reverse u, nrm := List.reverse n : Streams },
@@ -183,7 +183,7 @@ instance Copy Bounds3 {
     def copy (b : Bounds3) : Pair Bounds3 Bounds3 := Pair.pair b b
 }
 
-#[terminating]
+#[partial]
 def bounds_go (xs : List F64) (b : Bounds3) : Bounds3 :=
     match xs {
         List.empty => b,
@@ -564,10 +564,10 @@ def accessor_values (g : GltfIn) (acc : Jv) : Result String (List F64) :=
 
 def took_values (t : Took) : List F64 := t.values
 
-#[terminating]
+#[partial]
 def zeros (n : I64) : List F64 := if n <= 0 then List.empty else List.cons 0.0 (zeros (n - 1))
 
-#[terminating]
+#[partial]
 def range_go (i : I64) (n : I64) : List I64 := if i >= n then List.empty else List.cons i (range_go (i + 1) n)
 
 #[terminating]
@@ -579,7 +579,7 @@ def to_ints (xs : List F64) : List I64 :=
 
 /// Interleave streams back into forge's layout (pos, uv, normal). Stops at
 /// the end of the position stream; a short uv/normal stream reads as 0.
-#[terminating]
+#[partial]
 def interleave (p : List F64) (u : List F64) (n : List F64) (acc : List F64) : List F64 :=
     match p {
         List.empty => List.reverse acc,
@@ -596,7 +596,7 @@ def interleave (p : List F64) (u : List F64) (n : List F64) (acc : List F64) : L
     }
 
 /// `n` copies of the up normal (a file without normals still lights).
-#[terminating]
+#[partial]
 def ups (n : I64) : List F64 := if n <= 0 then List.empty else List.cons 0.0 (List.cons 1.0 (List.cons 0.0 (ups (n - 1))))
 
 def attr_or (g : GltfIn) (attrs : Jv) (name : String) (fallback : List F64) : Result String (List F64) :=
@@ -1026,7 +1026,7 @@ pub def gltf_material_texture (g : GltfIn) (i : I64) : Option GltfTexture :=
 pub def gltf_world_matrices (g : GltfIn) : List (Pair I64 Mat4) :=
     world_go (Shared.of (gltf_nodes g)) (gltf_scene_roots g) mat4_identity 0 List.empty
 
-#[terminating]
+#[partial]
 def world_go (nodes : Shared (List NodeIn)) (ids : List I64) (parent : Mat4) (depth : I64) (acc : List (Pair I64 Mat4)) : List (Pair I64 Mat4) :=
     if depth > 64 then acc
     else

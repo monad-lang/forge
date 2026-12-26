@@ -511,14 +511,12 @@ def held_has (es : List String) (s : String) : Bool :=
         List.cons h t => if h == s then true else held_has t s
     }
 
-#[terminating]
 def held_add (es : List String) (s : String) : List String :=
     match es {
         List.empty => List.cons s List.empty,
         List.cons h t => if h == s then List.cons h t else List.cons h (held_add t s)
     }
 
-#[terminating]
 def held_del (es : List String) (s : String) : List String :=
     match es {
         List.empty => List.empty,
@@ -599,7 +597,7 @@ def look_end_model (m : WebModel) (id : I64) : WebModel :=
     if id == m.look_id then { m with look_id := 0 - 1 } else m
 
 /// Every held on-screen key released (window blur).
-#[terminating]
+#[terminating held]
 def release_all (m : WebModel) (held : List String) : WebModel :=
     match held {
         List.empty =>
@@ -878,7 +876,6 @@ def pump_cmds (socket : Option WebSocket) : List (OakCommand WebFx WebMsg) :=
     }
 
 /// One poll per frame for every request in flight.
-#[terminating]
 def fetch_poll_cmds (ps : List (Pair String RequestId)) : List (OakCommand WebFx WebMsg) :=
     match ps {
         List.empty => List.empty,
@@ -1034,7 +1031,6 @@ def level_path (m : WebModel) (i : I64) : String :=
 def level_fetch_cmd (m : WebModel) (i : I64) : OakCommand WebFx WebMsg :=
     Command.after_render (WebFx.fetch_begin (String.concat "level:" (I64.to_string i)) (level_path m i) 0 "")
 
-#[terminating]
 def asked (xs : List I64) (i : I64) : Bool :=
     match xs {
         List.empty => false,
@@ -1196,7 +1192,6 @@ def xchg_turned (m : WebModel) (x : Xchg) : Pair WebModel (OakCommand WebFx WebM
     else if xchg_stage x == 9 then settled { m with xchg := xchg_idle, atp_note := xchg_note x, atp_form := true }
     else settled { m with xchg := x }
 
-#[terminating]
 def drop_kind (ps : List (Pair String RequestId)) (kind : String) : List (Pair String RequestId) :=
     match ps {
         List.empty => List.empty,
@@ -1579,7 +1574,6 @@ def provider_title (p : String) : String :=
         Result.err _ => p
     }
 
-#[terminating]
 def level_cards (names : List String) (pick : I64) (i : I64) : List (Oak.Node WebMsg) :=
     match names {
         List.empty => List.empty,

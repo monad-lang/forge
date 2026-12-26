@@ -172,7 +172,7 @@ def test_scale_propagates_into_the_child_translation : Bool :=
 // index built in one pass; this checks every sibling and every grandchild is
 // still reached, not just the first.
 
-#[terminating]
+#[partial]
 def add_branches (world : World) (root : Entity) (n : I64) : World :=
     if I64.lt 0 n
     then
@@ -181,7 +181,6 @@ def add_branches (world : World) (root : Entity) (n : I64) : World :=
         add_branches grand.world root (I64.sub n 1)
     else world
 
-#[terminating]
 def count_at (world : World) (es : List Entity) (want : Vec3) (n : I64) : I64 :=
     match es {
         List.empty => n,

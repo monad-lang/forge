@@ -40,7 +40,6 @@ pub def sign_in_action (p : String) (dev_name : String) : SignIn :=
 pub def sign_in_is_offered (p : String) : Bool := p == "atproto" || p == "dev"
 
 /// The providers worth a button, in the broker's order.
-#[terminating]
 pub def offered_providers (ps : List String) : List String :=
     match ps {
         List.empty => List.empty,
@@ -48,7 +47,6 @@ pub def offered_providers (ps : List String) : List String :=
     }
 
 /// Keep letters, digits, `-`, `_` and `.` (a dev name goes into a query).
-#[terminating]
 def url_safe_go (bs : List U8) (acc : List U8) : List U8 :=
     match bs {
         List.empty => List.reverse acc,

@@ -11,6 +11,7 @@
 
 use std::io {IO.println}
 use std::parse {Parse.i64}
+use init::copy {Copy}
 use clap::spec {
     Cli.CommandSpec, Cli.command, Cli.with_args, Cli.positional_optional, Cli.flag,
     Cli.option_i64_optional, Cli.Parsed, Cli.positional_value, Cli.option_value,
@@ -24,6 +25,13 @@ pub struct StudioCliArgs {
     scene : Option String,
     smoke : Bool,
     quit_after : I64
+}
+
+/// Immutable command-line data, read field-by-field in `studio_cli_run`;
+/// identity `Copy` like the model's persistent structs (the checker cannot
+/// resolve a parametric `Copy (Option A)`, so the instance is written here).
+pub instance Copy StudioCliArgs {
+    def copy (a : StudioCliArgs) : Pair StudioCliArgs StudioCliArgs := Pair.pair a a
 }
 
 pub def studio_cli_spec : Cli.CommandSpec :=

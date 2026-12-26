@@ -13,7 +13,7 @@ use lib::{
 
 def dt : F64 := 1.0 / 60.0
 
-#[terminating]
+#[partial]
 def play (a : App) (w : World) (n : I64) : World :=
     if n <= 0 then w else play a (frame_world (app_frame_dt a w dt)) (n - 1)
 

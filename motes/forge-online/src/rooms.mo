@@ -64,7 +64,6 @@ pub def room_idle_ms : I64 := 300000
 
 // ── Table helpers (one pass each: a `List` is not `Copy`) ───────────
 
-#[terminating]
 def find_go (code : String) (rs : List Room) : Option Room :=
     match rs {
         List.empty => Option.none,
@@ -74,7 +73,6 @@ def find_go (code : String) (rs : List Room) : Option Room :=
 pub def room_find (t : RoomTable) (code : String) : Option Room :=
     find_go (normalize_code code) t.rooms
 
-#[terminating]
 def replace_go (code : String) (r : Room) (rs : List Room) : List Room :=
     match rs {
         List.empty => List.empty,
@@ -83,7 +81,6 @@ def replace_go (code : String) (r : Room) (rs : List Room) : List Room :=
             else List.cons x (replace_go code r rest)
     }
 
-#[terminating]
 def remove_go (code : String) (rs : List Room) : List Room :=
     match rs {
         List.empty => List.empty,
@@ -93,7 +90,6 @@ def remove_go (code : String) (rs : List Room) : List Room :=
     }
 
 /// Keep the rooms still inside the idle window.
-#[terminating]
 def expire_go (now : I64) (idle : I64) (rs : List Room) (kept : List Room) : List Room :=
     match rs {
         List.empty => List.reverse kept,
@@ -115,8 +111,9 @@ pub def code_digits (seq : I64) : List I64 :=
     let s : I64 := if seq < 0 then 0 - seq else seq in
     [ s, I64.add (I64.mul s 7) 3, I64.add (I64.mul s 13) 5, I64.add (I64.mul s 31) 11 ]
 
-/// A code for `seq` that no live room already holds.
-#[terminating]
+/// A code for `seq` that no live room already holds. `#[partial]`: the retry
+/// counter walks UP toward its bound, which no measure can verify.
+#[partial]
 def fresh_code_go (t : RoomTable) (seq : I64) (tries : I64) : Option String :=
     if tries > 64 then Option.none
     else
@@ -301,7 +298,7 @@ pub def tickets_max : I64 := 256
 /// How long a ticket lives.
 pub def ticket_ttl_ms : I64 := 30000
 
-#[terminating]
+#[partial]
 def i64_text_go (n : I64) (acc : String) : String :=
     if n < 10 then String.concat (String.slice "0123456789" n 1) acc
     else i64_text_go (I64.div n 10) (String.concat (String.slice "0123456789" (I64.rem n 10) 1) acc)
@@ -340,7 +337,6 @@ pub def ticket_mint (t : TicketTable) (subject : String) (entropy : String) (now
               token := token
               : Minted }
 
-#[terminating]
 def ticket_take_go (token : String) (now : I64) (ts : List Ticket) (kept : List Ticket)
     (found : Option Ticket) : Pair (List Ticket) (Option Ticket) :=
     match ts {
@@ -384,7 +380,6 @@ pub def ticket_consume (t : TicketTable) (token : String) (now : I64)
 pub def ticket_sweep (t : TicketTable) (now : I64) : TicketTable :=
     { tickets := ticket_live_go t.tickets now List.empty, seq := t.seq : TicketTable }
 
-#[terminating]
 def ticket_live_go (ts : List Ticket) (now : I64) (kept : List Ticket) : List Ticket :=
     match ts {
         List.empty => List.reverse kept,

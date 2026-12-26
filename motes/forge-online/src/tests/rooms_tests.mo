@@ -172,7 +172,7 @@ def fake_room (code : String) : Room :=
     { code := code, host := "fill", guest := Option.none, seen_ms := 0 : Room }
 
 /// `n` distinct-code rooms, so a table can be filled to the limit directly.
-#[terminating]
+#[partial]
 def fill_rooms (n : I64) (acc : List Room) : List Room :=
     if n <= 0 then acc
     else
@@ -277,7 +277,7 @@ def test_a_ticket_needs_entropy : Bool :=
         Result.ok _ => false
     }
 
-#[terminating]
+#[partial]
 def fill_tickets (n : I64) (acc : List Ticket) : List Ticket :=
     if n <= 0 then acc
     else

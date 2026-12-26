@@ -23,7 +23,7 @@ def dt : F64 := 1.0 / 60.0
 
 def gravity : Vec3 := vec3 0.0 (0.0 - 9.81) 0.0
 
-#[terminating]
+#[partial]
 def run_go (n : I64) (g : Vec3) (w : World) : World :=
     if n < 1 then w else run_go (n - 1) g (physics_step_dt w dt g)
 

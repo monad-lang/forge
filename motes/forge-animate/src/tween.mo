@@ -98,7 +98,7 @@ def tween_one (dt : F64) (world : World) (e : Entity) : World :=
         Option.none => world
     }
 
-#[terminating]
+#[terminating es]
 def tween_all (dt : F64) (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,

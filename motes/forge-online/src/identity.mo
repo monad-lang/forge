@@ -85,7 +85,6 @@ pub def avatar_max : I64 := 512
 
 /// Drop control bytes (below 0x20 and DEL), trim the ends, cap the length.
 /// Provider display names are attacker-controlled text and end up in the DOM.
-#[terminating]
 def clean_bytes (bs : List U8) (acc : List U8) : List U8 :=
     match bs {
         List.empty => acc,
@@ -95,7 +94,6 @@ def clean_bytes (bs : List U8) (acc : List U8) : List U8 :=
             else clean_bytes rest (List.cons b acc)
     }
 
-#[terminating]
 def reverse_bytes (bs : List U8) (acc : List U8) : List U8 :=
     match bs {
         List.empty => acc,
@@ -105,7 +103,6 @@ def reverse_bytes (bs : List U8) (acc : List U8) : List U8 :=
 /// The largest index <= `max` that is a UTF-8 boundary (a non-continuation
 /// byte, or the end of the string). `String.slice` answers "" when it cuts a
 /// character, which would drop an entire long display name.
-#[terminating]
 def utf8_cut (bs : List U8) (i : I64) (max : I64) (best : I64) : I64 :=
     match bs {
         List.empty => best,
@@ -131,7 +128,6 @@ pub def sanitize_display (s : String) : String :=
 /// Characters allowed in an avatar URL: no controls, spaces, quotes, angle
 /// brackets or backslashes, so the value cannot break out of an HTML
 /// attribute if a renderer ever fails to escape it.
-#[terminating]
 def avatar_bytes_ok (bs : List U8) : Bool :=
     match bs {
         List.empty => true,
@@ -297,21 +293,18 @@ pub def providers_scope (p : ProvidersInfo) : String := p.atproto_scope
 
 pub def providers_client_name (p : ProvidersInfo) : String := p.atproto_client_name
 
-#[terminating]
 def providers_json (ps : List Provider) : List Json :=
     match ps {
         List.empty => List.empty,
         List.cons p rest => List.cons (Json.make_str (provider_name p)) (providers_json rest)
     }
 
-#[terminating]
 def reverse_providers (ps : List Provider) (acc : List Provider) : List Provider :=
     match ps {
         List.empty => acc,
         List.cons p rest => reverse_providers rest (List.cons p acc)
     }
 
-#[terminating]
 def providers_of_json_list (js : List Json) (acc : List Provider) : Result String (List Provider) :=
     match js {
         List.empty => Result.ok (reverse_providers acc List.empty),

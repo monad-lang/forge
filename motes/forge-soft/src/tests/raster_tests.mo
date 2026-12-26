@@ -11,7 +11,7 @@ use lib::shade {rgba8, Rgba8}
 def size : I64 := 16
 def pixels : I64 := 256
 
-#[terminating]
+#[partial]
 def blank (cs : Shared (Buf U8)) (i : I64) (n : I64) : IO Unit :=
     if I64.gt i (n - 1)
     then IO.pure unit
@@ -27,7 +27,7 @@ def blank (cs : Shared (Buf U8)) (i : I64) (n : I64) : IO Unit :=
         blank cs (i + 1) n
     }
 
-#[terminating]
+#[partial]
 def clear_depth (ds : Shared (Buf F64)) (i : I64) (n : I64) : IO Unit :=
     if I64.gt i (n - 1)
     then IO.pure unit

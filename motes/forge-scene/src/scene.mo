@@ -174,10 +174,10 @@ pub def children_of (world : World) (parent_e : Entity) : List Entity :=
 // `parent_global * local`. Starting at the roots means a parent is always
 // written before its children are read.
 //
-// `#[terminating]` is load-bearing: the recursion descends into an INDEXED
-// child list, not a structural subterm, so the checker cannot see the
-// decrease. (A cyclic parent graph would therefore loop; component chains are
-// assumed acyclic, as in every ECS.)
+// `#[partial]` is load-bearing on `prop_one`/`prop_forest`: the recursion
+// descends into an INDEXED child list, not a structural subterm, so the
+// checker cannot see the decrease. (A cyclic parent graph would therefore
+// loop; component chains are assumed acyclic, as in every ECS.)
 
 def global_for (world : World) (e : Entity) (local : NodeTransform) : Mat4 :=
     let local_m : Mat4 := transform_matrix local in
@@ -221,7 +221,6 @@ def index_step (world : World) (ix : ChildIndex) (e : Entity) : ChildIndex :=
         Option.some pe => index_add_child ix pe.id e
     }
 
-#[terminating]
 def index_go (world : World) (es : List Entity) (ix : ChildIndex) : ChildIndex :=
     match es {
         List.empty => ix,
@@ -250,7 +249,7 @@ def global_unchanged (world : World) (e : Entity) (g : Mat4) : Bool :=
         Option.some old => mat4_same old g
     }
 
-#[terminating]
+#[partial]
 def prop_one (world : World) (ix : ChildIndex) (e : Entity) : World :=
     match entity_transform world e {
         Option.none => world,
@@ -262,7 +261,7 @@ def prop_one (world : World) (ix : ChildIndex) (e : Entity) : World :=
             prop_forest world1 ix (index_children ix e.id)
     }
 
-#[terminating]
+#[partial]
 def prop_forest (world : World) (ix : ChildIndex) (es : List Entity) : World :=
     match es {
         List.empty => world,

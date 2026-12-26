@@ -105,7 +105,7 @@ def children_go (world : World) (es : List Entity) (k : Kids) (roots : List Enti
     }
 
 /// Write `e` and its subtree; answers the node index of `e`.
-#[terminating]
+#[partial]
 def write_entity (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (e : Entity) (depth : I64)
     : Pair Acc I64 :=
     let below : List Entity := (match Map.lookup (entity_id e) kids.m { Option.some l => List.reverse l, Option.none => List.empty }) in
@@ -132,7 +132,7 @@ def write_entity (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (e 
             }
     }
 
-#[terminating]
+#[partial]
 def write_all (world : World) (assets : Assets) (kids : Kids) (acc : Acc) (es : List Entity) (depth : I64)
     (out : List I64) : Pair Acc (List I64) :=
     if depth > 32 then Pair.pair acc List.empty

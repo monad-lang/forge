@@ -256,7 +256,7 @@ def add_provides (ps : List String) (served : List String) : List String :=
         List.cons p rest => add_provides rest (List.cons p served)
     }
 
-#[terminating]
+#[partial]
 def pass (ps : Shared (List StudioPlugin)) (n : I64) (i : I64)
     (enabled : Shared (List String)) (served : List String) (acc : List StudioPlugin)
     : Pair (List StudioPlugin) (List String) :=
@@ -277,7 +277,7 @@ def pass (ps : Shared (List StudioPlugin)) (n : I64) (i : I64)
                 }
         }
 
-#[terminating]
+#[partial]
 def settle (ps : Shared (List StudioPlugin)) (n : I64) (enabled : Shared (List String))
     (served : List String) (round : I64) (last : List StudioPlugin) : List StudioPlugin :=
     if round > 16 then last

@@ -61,7 +61,7 @@ def mat_crumble : I64 := 11
 def mat_hazard : I64 := 12
 def mat_board : I64 := 13
 
-#[terminating]
+#[terminating cs]
 def add_palette (g : GltfOut) (cs : List (List F64)) (i : I64) : GltfOut :=
     match cs {
         List.empty => g,
@@ -80,7 +80,7 @@ def nth0 (s : Shared (List F64)) (i : I64) : F64 :=
 /// Meshes, one per (shape, material): cubes in materials 0..10 (indices
 /// 0..10), then a cylinder for posts (11), one for the goal (12) and a
 /// sphere for switches (13).
-#[terminating]
+#[partial]
 def add_cubes (g : GltfOut) (i : I64) : GltfOut :=
     if i > 10 then g
     else
@@ -141,7 +141,7 @@ def put (g : GltfOut) (name : String) (mesh : I64) (at : Vec3) (scale : Vec3) (e
 
 def kind_mesh (k : I64) : I64 := if k == kind_crumble then mesh_crumble else if k >= 0 && k <= 4 then k else 0
 
-#[terminating]
+#[terminating ps]
 def put_plats (g : GltfOut) (ps : List Plat) (tag : String) (i : I64) : GltfOut :=
     match ps {
         List.empty => g,
@@ -153,7 +153,7 @@ def put_plats (g : GltfOut) (ps : List Plat) (tag : String) (i : I64) : GltfOut 
                            (v3_scale p.half 2.0) ex) rest tag (i + 1)
     }
 
-#[terminating]
+#[terminating ps]
 def put_points (g : GltfOut) (ps : List Vec3) (tag : String) (mesh : I64) (scale : Vec3) (i : I64) : GltfOut :=
     match ps {
         List.empty => g,
@@ -161,7 +161,7 @@ def put_points (g : GltfOut) (ps : List Vec3) (tag : String) (mesh : I64) (scale
             put_points (put g (String.concat tag (I64.to_string i)) mesh p scale (jv_obj [kv "mo" (jv_str tag)])) rest tag mesh scale (i + 1)
     }
 
-#[terminating]
+#[terminating ss]
 def put_switches (g : GltfOut) (ss : List Switch) (i : I64) : GltfOut :=
     match ss {
         List.empty => g,
@@ -170,7 +170,7 @@ def put_switches (g : GltfOut) (ss : List Switch) (i : I64) : GltfOut :=
                               (jv_obj [kv "mo" (jv_str "switch"), kv "gate" (jv_int s.gate)])) rest (i + 1)
     }
 
-#[terminating]
+#[terminating gs]
 def put_gates (g : GltfOut) (gs : List Gate) (i : I64) : GltfOut :=
     match gs {
         List.empty => g,
@@ -179,10 +179,10 @@ def put_gates (g : GltfOut) (gs : List Gate) (i : I64) : GltfOut :=
                            (jv_obj [kv "mo" (jv_str "gate"), kv "gate" (jv_int gt.gate)])) rest (i + 1)
     }
 
-#[terminating]
+#[partial]
 def range_from (i : I64) (n : I64) : List I64 := if i >= n then List.empty else List.cons i (range_from (i + 1) n)
 
-#[terminating]
+#[terminating hs]
 def put_hazards (g : GltfOut) (hs : List Hazard) (i : I64) : GltfOut :=
     match hs {
         List.empty => g,
@@ -191,7 +191,7 @@ def put_hazards (g : GltfOut) (hs : List Hazard) (i : I64) : GltfOut :=
                              (jv_obj [kv "mo" (jv_str "hazard"), kv "to" (v3j (hazard_to h))])) rest (i + 1)
     }
 
-#[terminating]
+#[terminating ss]
 def put_signs (g : GltfOut) (ss : List Sign) (i : I64) : GltfOut :=
     match ss {
         List.empty => g,
@@ -209,7 +209,7 @@ def sky_jv (s : LevelSky) : Jv :=
 def route_jv (r : List Way) : Jv :=
     jv_arr (List.map (fn (w : Way) => jv_nums [num6 w.at.x, num6 w.at.y, num6 w.at.z, I64.to_f64 w.act]) r)
 
-#[terminating]
+#[terminating ps]
 def put_planets (g : GltfOut) (ps : List Planet) (i : I64) : GltfOut :=
     match ps {
         List.empty => g,
@@ -221,7 +221,7 @@ def put_planets (g : GltfOut) (ps : List Planet) (i : I64) : GltfOut :=
                              (vec3 (r * 2.0) (r * 2.0) (r * 2.0)) ex) rest (i + 1)
     }
 
-#[terminating]
+#[terminating es]
 def put_enemies (g : GltfOut) (es : List EnemySpec) (i : I64) : GltfOut :=
     match es {
         List.empty => g,
@@ -231,7 +231,7 @@ def put_enemies (g : GltfOut) (es : List EnemySpec) (i : I64) : GltfOut :=
             put_enemies (put g (String.concat "enemy" (I64.to_string i)) mesh_switch e.at (vec3 0.8 0.8 0.8) ex) rest (i + 1)
     }
 
-#[terminating]
+#[terminating cs]
 def put_cannons (g : GltfOut) (cs : List Cannon) (i : I64) : GltfOut :=
     match cs {
         List.empty => g,
@@ -240,7 +240,7 @@ def put_cannons (g : GltfOut) (cs : List Cannon) (i : I64) : GltfOut :=
             put_cannons (put g (String.concat "cannon" (I64.to_string i)) mesh_post c.at (vec3 0.5 1.0 0.5) ex) rest (i + 1)
     }
 
-#[terminating]
+#[terminating ps]
 def put_props (g : GltfOut) (ps : List PropSpec) (i : I64) : GltfOut :=
     match ps {
         List.empty => g,
@@ -249,7 +249,7 @@ def put_props (g : GltfOut) (ps : List PropSpec) (i : I64) : GltfOut :=
             put_props (put g (String.concat "prop" (I64.to_string i)) mat_box p.at (v3_scale p.half 2.0) ex) rest (i + 1)
     }
 
-#[terminating]
+#[terminating bs]
 def put_boxes (g : GltfOut) (bs : List BoxSpec) (i : I64) : GltfOut :=
     match bs {
         List.empty => g,
@@ -452,7 +452,7 @@ def mx (a : F64) (b : F64) : F64 := if a > b then a else b
 def world_box (m : Mat4) (lo : Vec3) (hi : Vec3) : Pair Vec3 Vec3 :=
     world_box_go m lo hi 0 (vec3 1000000000.0 1000000000.0 1000000000.0) (vec3 (0.0 - 1000000000.0) (0.0 - 1000000000.0) (0.0 - 1000000000.0))
 
-#[terminating]
+#[partial]
 def world_box_go (m : Mat4) (lo : Vec3) (hi : Vec3) (i : I64) (a : Vec3) (b : Vec3) : Pair Vec3 Vec3 :=
     if i >= 8 then Pair.pair a b
     else
@@ -462,7 +462,6 @@ def world_box_go (m : Mat4) (lo : Vec3) (hi : Vec3) (i : I64) (a : Vec3) (b : Ve
         let w : Vec3 := mat4_transform_point m c in
         world_box_go m lo hi (i + 1) (vec3 (mn a.x w.x) (mn a.y w.y) (mn a.z w.z)) (vec3 (mx b.x w.x) (mx b.y w.y) (mx b.z w.z))
 
-#[terminating]
 def gather_parts (g : GltfIn) (nodes : Shared (List NodeIn)) (ws : List (Pair I64 Mat4)) (p : Parts) : Parts :=
     match ws {
         List.empty => p,
@@ -503,7 +502,6 @@ def sky_of (j : Jv) : LevelSky :=
                 (jv_num_or s "planet_size" d.planet_size)
     }
 
-#[terminating]
 def route_of (xs : List Jv) : List Way :=
     match xs {
         List.empty => List.empty,
@@ -514,7 +512,6 @@ def route_of (xs : List Jv) : List Way :=
             else route_of rest
     }
 
-#[terminating]
 def nums_of_items (xs : List Jv) : List F64 :=
     match xs {
         List.empty => List.empty,
@@ -524,7 +521,6 @@ def nums_of_items (xs : List Jv) : List F64 :=
 def plat_top_at (p : Plat) : Vec3 := vec3 p.center.x (p.center.y + p.half.y) p.center.z
 
 /// The platform top farthest from `s` (the default goal).
-#[terminating]
 def farthest (ps : List Plat) (s : Vec3) (best : Vec3) (d : F64) : Vec3 :=
     match ps {
         List.empty => best,
@@ -534,7 +530,6 @@ def farthest (ps : List Plat) (s : Vec3) (best : Vec3) (d : F64) : Vec3 :=
             if dd > d then farthest rest s t dd else farthest rest s best d
     }
 
-#[terminating]
 def lowest (ps : List Plat) (y : F64) : F64 :=
     match ps {
         List.empty => y,

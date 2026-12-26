@@ -212,7 +212,7 @@ pub def light_view_projection (l : Light) : Mat4 := mat4_mul (light_projection l
 
 // ── Fitting the shadow box to a scene ───────────────────────────────
 
-#[terminating]
+#[partial]
 def corners_go (lo : Vec3) (hi : Vec3) (i : I64) : List Vec3 :=
     if i >= 8 then []
     else

@@ -126,7 +126,7 @@ pub def shape_margin (s : Shape) : F64 :=
 
 def sgn (x : F64) (h : F64) : F64 := if x < 0.0 then 0.0 - h else h
 
-#[terminating]
+#[terminating ps]
 def hull_support (best : Vec3) (best_d : F64) (d : Vec3) (ps : List Vec3) : Vec3 :=
     match ps {
         List.empty => best,
@@ -173,7 +173,7 @@ def grow (b : AABB) (m : F64) : AABB :=
 def extent_of (x : Pose) (h : Vec3) : Vec3 :=
     v3_add (v3_scale (abs3 x.ax) h.x) (v3_add (v3_scale (abs3 x.ay) h.y) (v3_scale (abs3 x.az) h.z))
 
-#[terminating]
+#[terminating ps]
 def hull_bounds (b : AABB) (x : Pose) (ps : List Vec3) : AABB :=
     match ps {
         List.empty => b,

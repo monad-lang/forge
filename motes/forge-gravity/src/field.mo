@@ -68,7 +68,6 @@ pub def gravity_source_accel (s : GravitySource) (p : Vec3) : Vec3 :=
     }
 
 /// The summed acceleration of `ss` at `p`.
-#[terminating]
 def sources_accel_go (ss : List GravitySource) (p : Vec3) (acc : Vec3) : Vec3 :=
     match ss {
         List.empty => acc,
@@ -106,7 +105,6 @@ pub def gravity_source_same (a : GravitySource) (b : GravitySource) : Bool :=
             }
     }
 
-#[terminating]
 def sources_same_go (as : List GravitySource) (bs : List GravitySource) : Bool :=
     match as {
         List.empty =>

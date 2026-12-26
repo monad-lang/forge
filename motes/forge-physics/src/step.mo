@@ -208,7 +208,7 @@ def integrate_poses_go (dt : F64) (xs : List BodyState) : List BodyState :=
 
 // ── Write-back ──────────────────────────────────────────────────────
 
-#[terminating]
+#[terminating xs]
 def write_bodies_go (world : World) (xs : List BodyState) : World :=
     match xs {
         List.empty => world,
@@ -243,7 +243,7 @@ def body_needs_step (st : BodyState) : Bool :=
 
 /// Does any body need a step? The list is viewed through `Shared`, so the
 /// caller can still move it into the solver afterwards.
-#[terminating]
+#[partial]
 def body_needs_step_go (xs : Shared (List BodyState)) : Bool :=
     Shared.read xs (fn (ys : List BodyState) =>
         match ys {

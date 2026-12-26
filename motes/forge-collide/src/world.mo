@@ -131,7 +131,7 @@ def halve (xs : List Entry) (l : List Entry) (r : List Entry) : Halves :=
         List.cons x rest => halve rest r (List.cons x l)
     }
 
-#[terminating]
+#[partial]
 def merge (xs : List Entry) (ys : List Entry) : List Entry :=
     match xs {
         List.empty => ys,
@@ -145,7 +145,7 @@ def merge (xs : List Entry) (ys : List Entry) : List Entry :=
             }
     }
 
-#[terminating]
+#[partial]
 def sort_go (xs : List Entry) (n : I64) : List Entry :=
     if n < 2 then xs
     else
@@ -173,7 +173,7 @@ def sweep_one (x : Entry) (ys : List Entry) (acc : List Candidate) : List Candid
 
 /// The sorted entries are `Copy`-wrapped, so each step can both read its
 /// head's followers and recurse on them.
-#[terminating]
+#[partial]
 def sweep (s : Scene) (acc : List Candidate) : List Candidate :=
     match s.entries {
         List.empty => acc,
@@ -223,7 +223,7 @@ pub def broad_phase (s : Scene) : List Candidate :=
 
 /// Every admitted pair with overlapping boxes, by brute force (the
 /// reference the tests hold `broad_phase` to).
-#[terminating]
+#[partial]
 def brute_go (s : Scene) (acc : List Candidate) : List Candidate :=
     match s.entries {
         List.empty => acc,

@@ -115,13 +115,13 @@ def test_sending_restarts_the_counter : Bool :=
 def test_sixty_frames_send_at_the_promised_rate : Bool :=
     host_sends 60 == 15 && guest_sends 60 == 20
 
-#[terminating]
+#[partial]
 def host_sends_go (n : I64) (c : Coop) (acc : I64) : I64 :=
     if n <= 0 then acc
     else if state_due c then host_sends_go (I64.sub n 1) (tick (sent c)) (I64.add acc 1)
     else host_sends_go (I64.sub n 1) (tick c) acc
 
-#[terminating]
+#[partial]
 def guest_sends_go (n : I64) (c : Coop) (acc : I64) : I64 :=
     if n <= 0 then acc
     else if intent_due c then guest_sends_go (I64.sub n 1) (tick (sent c)) (I64.add acc 1)
@@ -308,7 +308,7 @@ def test_a_quiet_guest_is_detected_at_the_boundary : Bool :=
     Bool.not (peer_gone (aged_n start peer_quiet))
         && peer_gone (aged_n start (I64.add peer_quiet 1))
 
-#[terminating]
+#[partial]
 def aged_n (c : Coop) (n : I64) : Coop :=
     if n <= 0 then c else aged_n (tick c) (I64.sub n 1)
 

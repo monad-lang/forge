@@ -54,11 +54,17 @@ def apply_command (world : World) (cmd : WorldCommand) : World :=
         remove_cmd entity key => remove_component world entity key
     }
 
-#[terminating]
 pub def flush (world : World) (buffer : CommandBuffer) : World :=
-    match buffer.commands {
+    flush_go world buffer.commands
+
+/// Walk the queued commands; `#[terminating cmds]` because the world
+/// argument is rebuilt by `apply_command` at every step, so the structural
+/// rule stops at position 1 -- the measure names the list that shrinks.
+#[terminating cmds]
+def flush_go (world : World) (cmds : List WorldCommand) : World :=
+    match cmds {
         List.empty => world,
-        List.cons cmd rest => flush (apply_command world cmd) { commands := rest : CommandBuffer }
+        List.cons cmd rest => flush_go (apply_command world cmd) rest
     }
 
 pub def flush_commands (world : World) (cmds : Commands) : World :=

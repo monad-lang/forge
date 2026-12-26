@@ -98,7 +98,7 @@ def glb_u32 (b : Shared (Buf U8)) (at : I64) : I64 :=
 /// Offsets are tracked arithmetically: a 4-byte length plus a 4-byte type
 /// precede every chunk. Unknown chunk types are skipped (the spec requires
 /// clients to ignore them); a second JSON or BIN chunk is an error.
-#[terminating]
+#[partial]
 def glb_chunks_go (b : Shared (Buf U8)) (pos : I64) (total : I64)
     (has_bin : Bool) (bin_at : I64) (bin_len : I64) : Result String BinSpan :=
     if I64.gt pos (I64.sub total 1i64)
@@ -123,7 +123,7 @@ def glb_chunks_go (b : Shared (Buf U8)) (pos : I64) (total : I64)
         else glb_chunks_go b end total has_bin bin_at bin_len
 
 /// `from`..`from+n` of `b` as a list, clamped to the buffer.
-#[terminating]
+#[partial]
 def buf_slice_go (b : Shared (Buf U8)) (i : I64) (to : I64) (acc : List U8) : List U8 :=
     if I64.gt i (I64.sub to 1i64)
     then List.reverse acc
@@ -197,7 +197,7 @@ pub def glb_buf_text (b : Shared (Buf U8)) : String :=
 // ── Writing ───────────────────────────────────────────────────────────
 
 /// `n` copies of `byte`, for padding.
-#[terminating]
+#[partial]
 def pad_n (n : I64) (byte : U8) (acc : List U8) : List U8 :=
     if I64.lt n 1i64 then acc else pad_n (I64.sub n 1i64) byte (List.cons byte acc)
 

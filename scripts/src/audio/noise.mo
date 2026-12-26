@@ -77,7 +77,7 @@ def test_samples_stay_in_range : Bool :=
     // Eight consecutive values from a fixed seed, all inside [-1, 1).
     noise_in_range (noise_of (noise_hash "x")) 8
 
-#[terminating]
+#[partial]
 def noise_in_range (n : Noise) (count : I64) : Bool :=
     if I64.lt count 1 then true
     else match noise_next n {

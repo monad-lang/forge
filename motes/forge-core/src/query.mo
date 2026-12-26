@@ -29,7 +29,6 @@ pub def query_required (q : Query) : List String := List.append q.reads q.writes
 // ── Row projection ──────────────────────────────────────────────────
 
 /// Keep only the entries whose `ComponentId` is in `want`.
-#[terminating]
 def select_go
     (pairs : List (Pair ComponentId Any))
     (want : Shared (List ComponentId))
@@ -52,7 +51,6 @@ pub def row_select (pairs : List (Pair ComponentId Any)) (want : List ComponentI
 // ── Matching ────────────────────────────────────────────────────────
 
 /// Every entity carrying all of `reads ++ writes`.
-#[terminating]
 def entities_go
     (archs : List Archetype)
     (required : Shared (List ComponentId))
@@ -70,7 +68,7 @@ pub def query_entities (world : World) (reads : List String) (writes : List Stri
     entities_go world.storage.archetypes (Shared.of required)
 
 /// Every row of one archetype, as `(entity, component row)` pairs.
-#[terminating]
+#[partial]
 def rows_of_arch (a : Archetype) (i : I64) : List (Pair Entity (List (Pair ComponentId Any))) :=
     if I64.lt i (archetype_rows a)
     then
@@ -81,7 +79,6 @@ def rows_of_arch (a : Archetype) (i : I64) : List (Pair Entity (List (Pair Compo
         }
     else []
 
-#[terminating]
 def rows_go
     (archs : List Archetype)
     (required : Shared (List ComponentId))

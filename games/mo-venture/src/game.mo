@@ -169,7 +169,7 @@ pub def campaign_names (c : Campaign) : List String :=
     else List.append (catalog_names { entries := c.catalog : Catalog })
              (drop_names (List.length c.catalog) (level_names c.levels))
 
-#[terminating]
+#[terminating xs]
 def drop_names (n : I64) (xs : List String) : List String :=
     if n <= 0 then xs
     else
@@ -369,7 +369,7 @@ pub def select_level (world : World) (i : I64) : World :=
 /// The current level as a `.gltf` document (the page's "Export level").
 pub def export_level (world : World) : String := level_to_gltf (world_level world)
 
-#[terminating]
+#[partial]
 def put_at (fill : Level) (ls : List Level) (i : I64) (lv : Level) (n : I64) : List Level :=
     match ls {
         List.empty => if n == i then [lv] else List.cons fill (put_at fill List.empty i lv (n + 1)),
@@ -748,7 +748,7 @@ def spin_one (world : World) (t : F64) (e : Entity) : World :=
         Option.none => world
     }
 
-#[terminating]
+#[terminating es]
 def spin_go (world : World) (t : F64) (es : List Entity) : World :=
     match es {
         List.empty => world,

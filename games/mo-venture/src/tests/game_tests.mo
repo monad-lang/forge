@@ -39,7 +39,7 @@ def dt : F64 := 1.0 / 60.0
 
 // ── Jump physics (no level) ─────────────────────────────────────────
 
-#[terminating]
+#[partial]
 def fly (s : MoState) (y : F64) (top : F64) (hold : Bool) (n : I64) : F64 :=
     if n > 200 then top
     else
@@ -63,7 +63,7 @@ def test_tapped_jump_is_a_real_short_hop : Bool :=
     h > 1.0 && h < 1.4
 
 /// Like `fly`, pressing again (once) at the apex.
-#[terminating]
+#[partial]
 def fly2 (s : MoState) (y : F64) (top : F64) (again : Bool) (n : I64) : F64 :=
     if n > 300 then top
     else
@@ -123,7 +123,7 @@ def test_one_dash_per_airtime : Bool :=
 
 def floor : Scene := scene_of [entry_new (entity_new 1u64 0u64) (collider (shape_box (vec3 20.0 0.5 20.0))) (pose_at (vec3 0.0 (0.0 - 0.5) 0.0))]
 
-#[terminating]
+#[partial]
 def run (s : MoState) (p : Vec3) (i : Intent) (n : I64) : MoStep :=
     let st : MoStep := mo_step tune floor Option.none s p i dt in
     if n <= 1 then st else run (step_state st) (step_pos st) i (n - 1)
@@ -145,7 +145,7 @@ def test_buffered_jump_fires_on_landing : Bool :=
     v.y > 5.0
 
 /// Highest feet height above the floor over `n` frames of intent `i`.
-#[terminating]
+#[partial]
 def run_top (s : MoState) (p : Vec3) (i : Intent) (top : F64) (n : I64) : F64 :=
     if n <= 0 then top
     else
@@ -175,7 +175,7 @@ def seam (rise : F64) : Scene :=
 
 /// Running -z across `sc` at step `h` for `n` frames: is Mo grounded on
 /// every frame? (Lost ground for longer than coyote time drops a jump.)
-#[terminating]
+#[partial]
 def stays_grounded (sc : Scene) (s : MoState) (p : Vec3) (h : F64) (n : I64) : Bool :=
     if n <= 0 then true
     else
@@ -202,7 +202,7 @@ def test_grounded_up_a_small_step : Bool :=
 /// `act` decides the presses: `act_dash` dashes at the top of the jump,
 /// `act_double` air-jumps there, `act_double_dash` air-jumps and then
 /// dashes at the top of the second jump (as the autopilot does).
-#[terminating]
+#[partial]
 def reach_go (s : MoState) (x : F64) (y : F64) (dy : F64) (act : I64) (n : I64) : F64 :=
     if n > 400 then x
     else
@@ -229,7 +229,6 @@ def edge_gap (a : Plat) (b : Plat) : F64 :=
     let z : F64 := if gz > 0.0 then gz else 0.0 in
     f64_sqrt (x * x + z * z)
 
-#[terminating]
 def gaps_ok (ps : List Plat) (dash_after : I64) (i : I64) : Bool :=
     match ps {
         List.empty => true,
@@ -254,7 +253,6 @@ def margin (act : I64) : F64 := if act == act_double_dash then 0.9 else 0.8
 
 /// Every consecutive pair of platforms (a mover leaves from its far end)
 /// is within `margin` of the reach of the action `acts` names for it.
-#[terminating]
 def gaps_acts (ps : List Plat) (acts : List I64) : Bool :=
     match ps {
         List.empty => true,
@@ -358,7 +356,7 @@ def won (w : World) : Bool :=
         Option.none => false
     }
 
-#[terminating]
+#[partial]
 def play (a : App) (w : World) (n : I64) (limit : I64) : Run :=
     if n >= limit || won w then { world := w, frames := n : Run }
     else play a (frame_world (app_frame_dt a w dt)) (n + 1) limit
@@ -393,7 +391,7 @@ def mo_of (w : World) : Vec3 :=
     }
 
 /// `n` frames with `code` held down every frame.
-#[terminating]
+#[partial]
 def hold (a : App) (w : World) (code : String) (n : I64) : World :=
     if n <= 0 then w
     else hold a
@@ -463,7 +461,7 @@ def test_a_moving_platform_carries_mo : Bool :=
         Option.none => false
     }
 
-#[terminating]
+#[partial]
 def play_to_level (a : App) (w : World) (n : I64) (limit : I64) (want : I64) : Run :=
     if n >= limit || world_level_index w == want then { world := w, frames := n : Run }
     else play_to_level a (frame_world (app_frame_dt a w dt)) (n + 1) limit want
@@ -593,7 +591,7 @@ def climb_scene : Scene :=
                   (layer_world + layer_climb) layer_all)
               (pose_at (vec3 0.0 2.0 (0.0 - 1.1))) ]
 
-#[terminating]
+#[partial]
 def climb_run (_h : I64) (s : MoState) (p : Vec3) (n : I64) : MoStep :=
     let i : Intent := intent 0.0 (0.0 - 1.0) false false false false in
     let st : MoStep := mo_step tune climb_scene Option.none s p i dt in
@@ -625,7 +623,7 @@ def test_spin_starts_and_expires : Bool :=
     let s2 : MoState := run_ability s1 idle 30 in
     started && mo_ability s2 == ability_none
 
-#[terminating]
+#[partial]
 def run_ability (s : MoState) (i : Intent) (n : I64) : MoState :=
     if n <= 0 then s
     else run_ability (mo_velocity tune s i dt) i (n - 1)

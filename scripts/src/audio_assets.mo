@@ -89,7 +89,7 @@ pub def score_track (name : String) : TrackScore :=
     }
 
 /// `steps`'s notes rendered into `r`.
-#[terminating]
+#[terminating steps]
 def play_steps (r : Renderer) (steps : List Step) : IO Renderer :=
     match (steps) {
         List.empty => IO.pure r,
@@ -233,7 +233,7 @@ pub def dirname_of (path : String) : String :=
 ///
 /// `String.slice s start LEN` takes a LENGTH, not an end index, so the
 /// one-character probe is `slice s from 1`.
-#[terminating]
+#[partial]
 def last_slash (s : String) (from : I64) : I64 :=
     if I64.lt from 0 then 0
     else if String.beq (String.slice s from 1) "/" then from

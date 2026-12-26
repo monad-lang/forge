@@ -56,7 +56,6 @@ pub def code_alphabet : String := "abcdefghjkmnpqrstuvwxyz23456789"
 /// A room code made of `code_len` chars drawn from `code_alphabet` by
 /// `digits` (each value reduced mod the alphabet's length). Pure, so a broker
 /// can derive one from a counter and a test can pin the mapping.
-#[terminating]
 def code_go (digits : List I64) (n : I64) (acc : String) : String :=
     match digits {
         List.empty => acc,
@@ -74,7 +73,6 @@ pub def code_of (digits : List I64) : String :=
 pub def normalize_code (s : String) : String := String.to_lowercase (String.trim s)
 
 /// Is `c` (one character) in the alphabet?
-#[terminating]
 def alphabet_has_go (want : U8) (bs : List U8) : Bool :=
     match bs {
         List.empty => false,
@@ -84,7 +82,6 @@ def alphabet_has_go (want : U8) (bs : List U8) : Bool :=
 pub def alphabet_has (c : U8) : Bool := alphabet_has_go c (String.to_list code_alphabet)
 
 /// Is every byte of `s` in the alphabet? (Codes are ASCII by construction.)
-#[terminating]
 def code_bytes_ok (bs : List U8) : Bool :=
     match bs {
         List.empty => true,

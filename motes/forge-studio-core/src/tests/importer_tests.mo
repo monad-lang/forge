@@ -11,7 +11,7 @@ use lib::{
 }
 use lib::sample {studio_sample_gltf}
 
-#[terminating]
+#[terminating xs]
 def importer_fill_buf (b : Buf U8) (xs : List U8) (i : I64) : Buf U8 :=
     match xs {
         List.empty => b,

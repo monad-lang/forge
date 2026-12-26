@@ -81,7 +81,6 @@ pub def models_list (m : Models) : List Model := m.models
 
 pub def models_warnings (m : Models) : List String := m.warnings
 
-#[terminating]
 pub def find_model (ms : List Model) (tag : String) : Option Model :=
     match ms {
         List.empty => Option.none,
@@ -105,7 +104,6 @@ pub instance Copy LibMeshEntry {
 /// Mesh indices ascending: the files `models.mo` writes lay their accessors
 /// out in mesh order, so a monotonic decode keeps the buffer cursor moving
 /// forward (see `MeshCursor`) instead of re-walking the BIN per accessor.
-#[terminating]
 def mv_insert_id (i : I64) (xs : List I64) : List I64 :=
     match xs {
         List.empty => List.cons i List.empty,
@@ -114,14 +112,12 @@ def mv_insert_id (i : I64) (xs : List I64) : List I64 :=
             else List.cons x (mv_insert_id i rest)
     }
 
-#[terminating]
 def mv_sort_ids (xs : List I64) : List I64 :=
     match xs {
         List.empty => List.empty,
         List.cons x rest => mv_insert_id x (mv_sort_ids rest)
     }
 
-#[terminating]
 def mv_add_meshes_go (g : GltfIn) (ids : List I64) (a : Assets) (acc : List LibMeshEntry)
     (warns : List String) (cur : MeshCursor)
     : Pair (Pair Assets (List LibMeshEntry)) (Pair (List String) MeshCursor) :=
@@ -150,7 +146,6 @@ def mv_add_meshes_go (g : GltfIn) (ids : List I64) (a : Assets) (acc : List LibM
             }
     }
 
-#[terminating]
 def mv_lookup_mesh (ms : List LibMeshEntry) (i : I64) : Option LibMeshEntry :=
     match ms {
         List.empty => Option.none,
@@ -158,7 +153,6 @@ def mv_lookup_mesh (ms : List LibMeshEntry) (i : I64) : Option LibMeshEntry :=
     }
 
 /// The meshed node indices, each once.
-#[terminating]
 def mv_unique_ids_go (ns : List NodeIn) (seen : List I64) (acc : List I64) : List I64 :=
     match ns {
         List.empty => List.reverse acc,
@@ -174,7 +168,6 @@ def mv_unique_ids_go (ns : List NodeIn) (seen : List I64) (acc : List I64) : Lis
             }
     }
 
-#[terminating]
 def mv_parts_of (nodes : Shared (List NodeIn)) (entries : Shared (List LibMeshEntry)) (ids : List I64)
     (acc : List ModelPart) : List ModelPart :=
     match ids {
@@ -197,7 +190,6 @@ def mv_parts_of (nodes : Shared (List NodeIn)) (entries : Shared (List LibMeshEn
             }
     }
 
-#[terminating]
 def mv_models_of_roots (nodes : Shared (List NodeIn)) (entries : Shared (List LibMeshEntry))
     (roots : List I64) (acc : List Model) : List Model :=
     match roots {

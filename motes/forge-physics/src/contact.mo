@@ -201,7 +201,7 @@ instance Copy ClipPoly {
     def copy (p : ClipPoly) : Pair ClipPoly ClipPoly := Pair.pair p p
 }
 
-#[terminating]
+#[partial]
 def clip_edges_go
     (poly : ClipPoly) (i : I64) (n : I64) (pn : Vec3) (pd : F64) (out : List Vec3)
     : List Vec3 :=
@@ -393,7 +393,7 @@ def both_immovable (world : World) (a : Entity) (b : Entity) : Bool :=
     Bool.not (body_movable world a) && Bool.not (body_movable world b)
 
 /// Copy matching warm-start impulses from the previous manifold.
-#[terminating]
+#[terminating fresh]
 def warm_go (old : List ContactPoint) (fresh : List ContactPoint) : List ContactPoint :=
     match fresh {
         List.empty => [],

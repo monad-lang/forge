@@ -267,7 +267,7 @@ def sat_axis (best : Best) (xa : Pose) (ha : Vec3) (xb : Pose) (hb : Vec3) (raw 
         then { depth := o, axis := if t < 0.0 then v3_neg l else l : Best }
         else best
 
-#[terminating]
+#[terminating aas]
 def sat_crosses (best : Best) (xa : Pose) (ha : Vec3) (xb : Pose) (hb : Vec3) (aas : List Vec3) (bs : List Vec3) : Best :=
     match aas {
         List.empty => best,

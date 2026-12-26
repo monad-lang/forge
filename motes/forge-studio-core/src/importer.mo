@@ -61,7 +61,7 @@ def roots_of (ns : List StudioNode) (acc : List I64) : List I64 :=
             else roots_of rest acc
     }
 
-#[terminating]
+#[partial]
 def meshes_go (jvs : Shared (List Jv)) (g : GltfIn) (i : I64) (n : I64)
     (acc : List StudioMesh) : List StudioMesh :=
     if i >= n then List.reverse acc
@@ -88,7 +88,7 @@ def meshes_go (jvs : Shared (List Jv)) (g : GltfIn) (i : I64) (n : I64)
             } in
         meshes_go jvs g (i + 1) n (List.cons row acc)
 
-#[terminating]
+#[partial]
 def materials_go (g : GltfIn) (i : I64) (n : I64) (acc : List StudioMaterial)
     : List StudioMaterial :=
     if i >= n then List.reverse acc

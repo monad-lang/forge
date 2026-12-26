@@ -10,7 +10,7 @@ use lib::overlay {soft_text, soft_i64_text, glyph_width, glyph_height, glyph_adv
 
 /// Count the pixels that are not fully transparent, so a blit is observable
 /// without caring which glyph it drew.
-#[terminating]
+#[partial]
 def count_ink (b : Buf U8) (i : I64) (n : I64) (acc : I64) : Pair I64 (Buf U8) :=
     if Bool.not (I64.lt i n)
     then Pair.pair acc b

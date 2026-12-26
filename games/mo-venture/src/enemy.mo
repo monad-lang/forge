@@ -127,7 +127,7 @@ pub def enemy_step (t : Tune) (sc : Scene) (world : World) (e : Entity) : World 
                   chase := en.chase, kind := en.kind, dir := dir, up := up, facing := face : Enemy }
     }
 
-#[terminating]
+#[terminating es]
 def enemies_go (t : Tune) (sc : Scene) (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,

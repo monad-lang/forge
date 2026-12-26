@@ -91,7 +91,7 @@ pub def soft_raster_tri (cs : Shared (Buf U8)) (ds : Shared (Buf F64))
             rows cbuf dbuf w h a b c area cr cg cb ca y0 y1 x0 x1))
     }
 
-#[terminating]
+#[partial]
 def rows (cs : Buf U8) (ds : Buf F64) (w : I64) (h : I64)
     (a : ScreenVert) (b : ScreenVert) (c : ScreenVert) (area : F64)
     (cr : U8) (cg : U8) (cb : U8) (ca : U8)
@@ -106,7 +106,7 @@ def rows (cs : Buf U8) (ds : Buf F64) (w : I64) (h : I64)
 /// One pixel: three edge functions, the barycentric depth and four byte
 /// stores. The buffers travel as bare handles threaded through the `_own`
 /// accessors and come back as the `Pair` the row walk passes on.
-#[terminating]
+#[partial]
 def cols (cs : Buf U8) (ds : Buf F64) (w : I64) (h : I64)
     (a : ScreenVert) (b : ScreenVert) (c : ScreenVert) (area : F64)
     (cr : U8) (cg : U8) (cb : U8) (ca : U8)

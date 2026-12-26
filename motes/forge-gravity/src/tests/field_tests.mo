@@ -93,7 +93,7 @@ def field : List GravitySource := [planet]
 
 def dt : F64 := 0.01
 
-#[terminating]
+#[partial]
 def fly (n : I64) (p : Vec3) (v : Vec3) : Vec3 :=
     if n <= 0 then p
     else

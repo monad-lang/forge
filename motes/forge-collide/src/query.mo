@@ -111,7 +111,7 @@ def ray_box (r : Ray) (h : Vec3) (x : Pose) : Option (Pair F64 Vec3) :=
 def cast_skin : F64 := 0.0001
 
 /// Conservative advancement of a point along `r` toward `s`.
-#[terminating]
+#[partial]
 def march (r : Ray) (s : Shape) (x : Pose) (t : F64) (max_t : F64) (n : I64) : Option (Pair F64 Vec3) :=
     if t > max_t || n > 64 then Option.none
     else
@@ -253,7 +253,7 @@ pub def penetrations (s : Scene) (shape : Shape) (x : Pose) (mask : I64) (skip :
 
 /// Conservative advancement of `shape` from `x` along unit `dir` toward one
 /// obstacle.
-#[terminating]
+#[partial]
 def advance (shape : Shape) (x : Pose) (dir : Vec3) (e : Entry) (t : F64) (max_t : F64) (n : I64) : Option Hit :=
     if t > max_t || n > 48 then Option.none
     else

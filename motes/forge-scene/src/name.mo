@@ -38,12 +38,15 @@ def named (world : World) (e : Entity) (n : String) : Bool :=
     }
 
 /// The first descendant of `root` (depth first, children before their
-/// children) labelled `n`.
-#[terminating]
+/// children) labelled `n`. `#[partial]`: the walk descends the entity
+/// hierarchy through `children_of`, which the checker cannot see as a
+/// subterm -- a cyclic parent graph would loop (component chains are assumed
+/// acyclic, as in every ECS).
+#[partial]
 pub def find_named (world : World) (root : Entity) (n : String) : Option Entity :=
     find_in world (children_of world root) n
 
-#[terminating]
+#[partial]
 def find_in (world : World) (es : List Entity) (n : String) : Option Entity :=
     match es {
         List.empty => Option.none,

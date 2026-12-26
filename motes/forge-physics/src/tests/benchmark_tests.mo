@@ -19,7 +19,7 @@ def dt : F64 := 1.0 / 60.0
 
 def gravity : Vec3 := vec3 0.0 (0.0 - 9.81) 0.0
 
-#[terminating]
+#[partial]
 def run_go (n : I64) (w : World) : World :=
     if n < 1 then w else run_go (n - 1) (physics_step_dt w dt gravity)
 
@@ -39,7 +39,7 @@ def box_entity (w : World) (i : I64) : Spawned :=
     let w2 : World := set_collider s.world s.entity c in
     { world := w2, entity := s.entity : Spawned }
 
-#[terminating]
+#[partial]
 def spawn_grid_go (w : World) (i : I64) (n : I64) : World :=
     if i >= n then w
     else

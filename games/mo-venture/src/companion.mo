@@ -98,11 +98,11 @@ pub def follow_slot (t : Tune) (sc : Scene) (player_pos : Vec3) (cam_f : Vec3) (
 /// the first candidate with ground under it. (`slot_scan` must be defined
 /// before `scan_step`, which recurses into it: monad has no forward
 /// references.)
-#[terminating]
+#[partial]
 def slot_scan (sc : Scene) (feet_at : Vec3) (offset : Vec3) (feet : F64) (shrink : F64) : Option Vec3 :=
     scan_step sc feet_at offset feet shrink
 
-#[terminating]
+#[partial]
 def scan_step (sc : Scene) (feet_at : Vec3) (offset : Vec3) (feet : F64) (shrink : F64) : Option Vec3 :=
     if shrink > 0.0
     then
@@ -112,7 +112,7 @@ def scan_step (sc : Scene) (feet_at : Vec3) (offset : Vec3) (feet : F64) (shrink
 
 /// The probe's answer, as a binder (`match` takes a binder, not an
 /// application: `match f x with` is a parse error).
-#[terminating]
+#[partial]
 def scan_try (sc : Scene) (feet_at : Vec3) (offset : Vec3) (feet : F64) (shrink : F64)
     (p : Vec3) (g : Option F64) : Option Vec3 :=
     match g {

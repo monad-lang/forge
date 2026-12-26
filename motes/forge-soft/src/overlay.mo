@@ -68,7 +68,7 @@ def bit_at (g : I64) (c : I64) : Bool :=
     I64.beq (I64.and (I64.shr g shift) 1) 1
 
 /// Blit one scaled glyph row: `scale` x `scale` pixels per set cell.
-#[terminating]
+#[partial]
 def blit_cells (buf : Buf U8) (w : I64) (h : I64)
     (x0 : I64) (y0 : I64) (scale : I64) (g : I64) (r : U8) (gr : U8) (b : U8)
     (c : I64) (sx : I64) : Buf U8 :=
@@ -85,7 +85,7 @@ def blit_cells (buf : Buf U8) (w : I64) (h : I64)
 
 /// Blit one scaled glyph column-group: `scale` rows per set cell, walking the
 /// glyph's five rows.
-#[terminating]
+#[partial]
 def blit_rows (buf : Buf U8) (w : I64) (h : I64)
     (x0 : I64) (y0 : I64) (scale : I64) (g : I64) (r : U8) (gr : U8) (b : U8)
     (row : I64) (sy : I64) : Buf U8 :=
@@ -118,14 +118,14 @@ pub def soft_i64_text (n : I64) : String :=
     let s : String := i64_text_go n "" in
     s
 
-#[terminating]
+#[partial]
 def i64_text_go (n : I64) (acc : String) : String :=
     let q : I64 := I64.div n 10 in
     let r : I64 := I64.rem n 10 in
     let acc1 : String := String.concat (String.slice "0123456789" r 1) acc in
     if I64.lt q 1 then acc1 else i64_text_go q acc1
 
-#[terminating]
+#[partial]
 def text_chars (buf : Buf U8) (w : I64) (h : I64)
     (x : I64) (y : I64) (scale : I64) (text : String) (len : I64)
     (r : U8) (g : U8) (b : U8) (i : I64) : Buf U8 :=
@@ -150,7 +150,7 @@ def draw_one (buf : Buf U8) (w : I64) (h : I64)
 def glyph_index (ch : String) : I64 :=
     glyph_index_go ch 0
 
-#[terminating]
+#[partial]
 def glyph_index_go (ch : String) (i : I64) : I64 :=
     if Bool.not (I64.lt i 13)
     then 0 - 1

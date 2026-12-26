@@ -104,7 +104,7 @@ def face (a : Vec3) (b : Vec3) (c : Vec3) (d : Vec3) : List F64 :=
             (List.append (vertex c 1.0 1.0 n) (vertex d 0.0 1.0 n)))
 
 /// Two triangles per quad, for `n` quads whose corners start at `base`.
-#[terminating]
+#[partial]
 def quad_indices (base : I64) (n : I64) : List I64 :=
     if I64.lt 0 n
     then List.append
@@ -144,7 +144,7 @@ def clamp_segments (n : I64) : I64 := if I64.lt n 3 then 3 else n
 
 /// `n` ring vertices at height `y`, starting on +x and turning toward +z;
 /// the uv is the ring's own unit disc, the normal `(0, ny, 0)` (a cap's).
-#[terminating]
+#[partial]
 def ring_go (r : F64) (y : F64) (ny : F64) (step : F64) (n : I64) (i : I64) : List F64 :=
     if I64.lt i n
     then
@@ -157,7 +157,7 @@ def ring_go (r : F64) (y : F64) (ny : F64) (step : F64) (n : I64) (i : I64) : Li
 
 /// A fan around `center` over the `n` ring vertices that follow it. `up`
 /// picks the winding: true faces +y, false faces -y.
-#[terminating]
+#[partial]
 def fan_go (center : I64) (n : I64) (i : I64) (up : Bool) : List I64 :=
     if I64.lt i n
     then
@@ -177,7 +177,7 @@ pub def mesh_disc (radius : F64) (segments : I64) : MeshData :=
 
 /// The side wall's vertex columns: bottom then top, `n + 1` columns so the
 /// seam has both `u = 0` and `u = 1`.
-#[terminating]
+#[partial]
 def wall_go (r : F64) (half : F64) (step : F64) (n : I64) (i : I64) : List F64 :=
     if I64.lt n i
     then []
@@ -191,7 +191,7 @@ def wall_go (r : F64) (half : F64) (step : F64) (n : I64) (i : I64) : List F64 :
         List.append [x, 0.0 - half, z, u, 0.0, nx, 0.0, nz, x, half, z, u, 1.0, nx, 0.0, nz]
                     (wall_go r half step n (I64.add i 1))
 
-#[terminating]
+#[partial]
 def wall_indices (n : I64) (i : I64) : List I64 :=
     if I64.lt i n
     then
@@ -220,7 +220,7 @@ pub def mesh_cylinder (radius : F64) (height : F64) (segments : I64) : MeshData 
 
 /// One latitude row of a UV sphere: `segs + 1` vertices (the seam repeats
 /// with `u = 1`), normal = position / radius.
-#[terminating]
+#[partial]
 def sphere_row (r : F64) (polar : F64) (v : F64) (segs : I64) (j : I64) : List F64 :=
     if I64.lt segs j then []
     else
@@ -232,7 +232,7 @@ def sphere_row (r : F64) (polar : F64) (v : F64) (segs : I64) (j : I64) : List F
         List.append [r * nx, r * ny, r * nz, f64_of_i64 j / f64_of_i64 segs, v, nx, ny, nz]
                     (sphere_row r polar v segs (I64.add j 1))
 
-#[terminating]
+#[partial]
 def sphere_rows (r : F64) (rings : I64) (segs : I64) (i : I64) : List F64 :=
     if I64.lt rings i then []
     else
@@ -241,7 +241,7 @@ def sphere_rows (r : F64) (rings : I64) (segs : I64) (i : I64) : List F64 :=
 
 /// Two triangles per cell between row `i` and row `i + 1`, wound
 /// counter-clockwise from outside.
-#[terminating]
+#[partial]
 def sphere_cells (rings : I64) (segs : I64) (i : I64) (j : I64) : List I64 :=
     if I64.lt i rings
     then

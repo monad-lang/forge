@@ -96,7 +96,7 @@ def put_pixel (acc : List U8) (p : List U8) : List U8 :=
             }
     }
 
-#[terminating]
+#[partial]
 def pixels_go (name : String) (size : I64) (x : I64) (y : I64) (acc : List U8) : List U8 :=
     if y >= size then List.reverse acc
     else if x >= size then pixels_go name size 0 (y + 1) acc
@@ -192,7 +192,7 @@ pub def texture_count : I64 := List.length texture_names
 def test_the_texture_directory_is_under_the_game_web : Bool :=
     (textures_dir "/r") == "/r/games/mo-venture/web/textures"
 
-#[terminating]
+#[partial]
 def alpha_ok_from (xs : Shared (List U8)) (i : I64) (len : I64) : Bool :=
     if i >= len then true
     else

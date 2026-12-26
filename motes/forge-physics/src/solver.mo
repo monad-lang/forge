@@ -311,7 +311,7 @@ def solve_point (states : BodyStates) (pm : PreparedManifold) (p : SolverPoint)
         { p with normal_impulse := new_n, tangent1_impulse := new_t1, tangent2_impulse := new_t2 } in
     Pair.pair s2 np
 
-#[terminating]
+#[terminating ps]
 def solve_points_go (states : BodyStates) (pm : PreparedManifold) (ps : List SolverPoint)
     (acc : List SolverPoint) : Pair BodyStates (List SolverPoint) :=
     match ps {
@@ -328,7 +328,7 @@ def solve_manifold_once (states : BodyStates) (pm : PreparedManifold)
         Pair.pair s1 pts => Pair.pair s1 { pm with points := pts }
     }
 
-#[terminating]
+#[terminating pms]
 def solve_list_once (states : BodyStates) (pms : List PreparedManifold)
     (acc : List PreparedManifold) : Pair BodyStates (List PreparedManifold) :=
     match pms {
@@ -339,7 +339,7 @@ def solve_list_once (states : BodyStates) (pms : List PreparedManifold)
             }
     }
 
-#[terminating]
+#[terminating ps]
 def warm_points_go (states : BodyStates) (pm : PreparedManifold) (ps : List SolverPoint)
     : BodyStates :=
     match ps {
@@ -351,14 +351,14 @@ def warm_points_go (states : BodyStates) (pm : PreparedManifold) (ps : List Solv
             warm_points_go (apply_pair_e states pm.a pm.b pm.props_a pm.props_b j p.r_a p.r_b) pm rest
     }
 
-#[terminating]
+#[terminating pms]
 def warm_start_go (states : BodyStates) (pms : List PreparedManifold) : BodyStates :=
     match pms {
         List.empty => states,
         List.cons pm rest => warm_start_go (warm_points_go states pm pm.points) rest
     }
 
-#[terminating]
+#[partial]
 def solve_iterations_go (states : BodyStates) (ps : Prepared) (left : I64)
     : Pair BodyStates Prepared :=
     if left < 1
@@ -415,7 +415,7 @@ def add_position_go (e : Entity) (dp : Vec3) (dw : Vec3) (xs : List BodyState) :
 pub def add_position (states : BodyStates) (e : Entity) (dp : Vec3) (dw : Vec3) : BodyStates :=
     { items := add_position_go e dp dw (body_states_items states) : BodyStates }
 
-#[terminating]
+#[terminating ps]
 def solve_position_points_go (states : BodyStates) (pm : PreparedManifold)
     (ps : List SolverPoint) : BodyStates :=
     match ps {
@@ -453,7 +453,7 @@ def solve_position_points_go (states : BodyStates) (pm : PreparedManifold)
             }
     }
 
-#[terminating]
+#[terminating pms]
 def solve_position_list_go (states : BodyStates) (pms : List PreparedManifold) : BodyStates :=
     match pms {
         List.empty => states,
@@ -462,7 +462,7 @@ def solve_position_list_go (states : BodyStates) (pms : List PreparedManifold) :
             solve_position_list_go s1 rest
     }
 
-#[terminating]
+#[partial]
 def solve_position_iterations_go (states : BodyStates) (ps : Prepared) (left : I64) : BodyStates :=
     if left < 1 then states
     else solve_position_iterations_go (solve_position_list_go states ps.items) ps (left - 1)

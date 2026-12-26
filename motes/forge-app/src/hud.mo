@@ -40,7 +40,6 @@ pub def hud_empty : Hud := { entries := [] : Hud }
 
 pub def hud_list (h : Hud) : List HudEntry := h.entries
 
-#[terminating]
 def put_go (es : List HudEntry) (k : String) (v : String) : List HudEntry :=
     match es {
         List.empty => [hud_entry k v],
@@ -50,7 +49,6 @@ def put_go (es : List HudEntry) (k : String) (v : String) : List HudEntry :=
 
 pub def hud_put (h : Hud) (k : String) (v : String) : Hud := { entries := put_go h.entries k v : Hud }
 
-#[terminating]
 def lookup_go (es : List HudEntry) (k : String) : Option String :=
     match es {
         List.empty => Option.none,
@@ -61,7 +59,6 @@ pub def hud_lookup (h : Hud) (k : String) : Option String := lookup_go h.entries
 
 /// The entries of `now` that are new or changed since `prev`: what a host
 /// must redraw.
-#[terminating]
 def changes_go (prev : Hud) (es : List HudEntry) : List HudEntry :=
     match es {
         List.empty => [],

@@ -229,7 +229,7 @@ pub def sfx_dash (r : Renderer) : IO Renderer :=
     noise_burst r FilterKind.bandpass 600.0 3200.0 0.25 0.22 0.0 0.004
 
 /// Notes `freqs` at `gap` apart, each `dur` long with `peak`.
-#[terminating]
+#[terminating freqs]
 def arp (r : Renderer) (w : Wave) (freqs : List F64) (gap : F64) (dur : F64) (peak : F64) (index : I64) : IO Renderer :=
     (match freqs {
         List.empty => IO.pure r,
@@ -521,7 +521,7 @@ def chord_note_deg (root : I64) (n : I64) (degree : I64) (k : I64) : I64 :=
     root + I64.mul 12 (I64.div d n)
 
 /// A whole loop as steps: `count` sixteenths, from the first.
-#[terminating]
+#[partial]
 def score_go (chords0 : List I64) (lead0 : List I64) (key : Key) (tuning : Tuning) (sixteenth : F64) (index : I64) (count : I64) (acc : List Step) : List Step :=
     if I64.lt count index then List.reverse acc
     else

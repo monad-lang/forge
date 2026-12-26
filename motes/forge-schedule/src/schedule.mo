@@ -79,7 +79,9 @@ pub def stage_batches (sch : Schedule) (st : ScheduleState) : List (List System)
 // ── Running ─────────────────────────────────────────────────────────
 
 /// Run one system against the world. `PureWorld.run` consumes a `WorldM Id A`.
-#[terminating]
+/// `#[terminating systems]`: the world is rebuilt by each system's run, so the
+/// structural rule stops at position 1; the measure names the list that shrinks.
+#[terminating systems]
 def run_systems_go (world : World) (systems : List System) : World :=
     match systems {
         List.empty => world,
@@ -102,7 +104,7 @@ pub def run_stage (world : World) (sch : Schedule) (st : ScheduleState) : World 
 /// command -- that needs the `Commands` handle the `WorldM IO` app carries,
 /// Phase 7 -- so the buffer is a one-shot input here, and the stage boundaries
 /// are where Phase 7 will flush instead.)
-#[terminating]
+#[terminating stages]
 def run_stages_go
     (world : World) (sch : Schedule) (stages : List ScheduleState) (buffer : CommandBuffer)
     : World :=
@@ -124,7 +126,7 @@ pub def run_schedule_pure (world : World) (sch : Schedule) : World :=
 
 /// Run the `fixed_update_s` stage `n` times -- what a fixed-timestep frame does
 /// with `clock_advance`'s step count.
-#[terminating]
+#[partial]
 def run_fixed_go (world : World) (sch : Schedule) (n : I64) : World :=
     if I64.lt 0 n
     then run_fixed_go (run_stage world sch fixed_update_s) sch (I64.sub n 1)
@@ -135,7 +137,7 @@ pub def run_fixed_steps (world : World) (sch : Schedule) (n : I64) : World :=
 
 /// Like `run_stages_go`, but the fixed stage runs `fixed_steps` times (0 is
 /// "not this frame") instead of exactly once.
-#[terminating]
+#[terminating stages]
 def run_timed_go (world : World) (sch : Schedule) (stages : List ScheduleState) (fixed_steps : I64)
     : World :=
     match stages {

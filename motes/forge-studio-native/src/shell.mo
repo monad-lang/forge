@@ -15,7 +15,7 @@ use std::path {Path}
 use std::io {IO.read_file_buf}
 use init::buf {Buf, Buf.get_u8_own}
 use canopy {
-    Element, Event, Frame, Primitive, Point, Point.origin, Rect, WidgetStates,
+    Element, Event, Frame, Primitive, Point, Point.origin, Rect, Size, WidgetStates,
     WidgetStates.record_extents, MouseButton,
     FontId, FontId.of_id,
     layout_frame, layout_frame_state, Frame.prims, Frame.items, scroll_extents,
@@ -183,7 +183,9 @@ pub def initial_model (p : Option String) : IO StudioModel :=
             load_path model_initial path
     }
 
-#[terminating]
+// The measure names the effect list: the model is rebuilt by `apply_fx` at
+// every step, so the structural rule stops at position 1.
+#[terminating fxs]
 def apply_fxs (m : StudioModel) (fxs : List StudioFx) : IO StudioModel :=
     match fxs {
         List.empty => IO.pure m,
@@ -200,7 +202,9 @@ def apply_msg (m : StudioModel) (msg : StudioMsg) : IO StudioModel := do {
     }
 }
 
-#[terminating]
+// The measure names the message list: the model is rebuilt by `apply_msg` at
+// every step, so the structural rule stops at position 1.
+#[terminating msgs]
 def fold_msgs (m : StudioModel) (msgs : List StudioMsg) : IO StudioModel :=
     match msgs {
         List.empty => IO.pure m,
@@ -319,16 +323,20 @@ def next_last (ev : Event) (last : Point) : Point :=
 
 /// Lay out the view, apply the theme, draw with canopy's registered font,
 /// present. The face is parsed once and threaded (`canopy_text::font` rebuilds
-/// its tables per call).
-def paint_studio (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (font : Font) (den : I64)
+/// its tables per call). The window, canvas, metrics, widget state and font
+/// arrive as `Shared` handles: a paint reads each of them several times (two
+/// layout passes, the glyph paint, the present), and a bare parameter would be
+/// used more than once.
+def paint_studio (sw : Shared Window) (sc : Shared Canvas) (sm : Shared TextMetrics) (t : Theme)
+    (model : StudioModel) (sws : Shared WidgetStates) (sf : Shared Font) (den : I64)
     (cache : ViewportCache) : IO (Pair StudioModel ViewportCache) := do {
-    let area : Rect := area_of w;
+    let area : Rect := Shared.read sw (fn w => area_of w);
     // Pass 1: lay the current view out to find the viewport pane. The image
     // element is present even with handle 0 (canopy draws a placeholder), so
     // the rect exists before the first raster.
     let screen0 : Element StudioMsg := view model;
-    let f0 : Frame StudioMsg := layout_frame_state m widgets screen0 area;
+    let f0 : Frame StudioMsg := Shared.read sm (fn m => Shared.read sws (fn widgets =>
+        layout_frame_state m widgets screen0 area));
     let rectOpt : Option Rect := find_rect "viewport#image" (Frame.prims f0);
     let chosen <- match rectOpt {
         Option.none => IO.pure (Pair.pair (model_set_viewport_image model 0) viewport_cache_empty),
@@ -367,20 +375,25 @@ def paint_studio (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
         Pair.pair model2 cache2 => do {
             // Pass 2: rebuild with the real handle and paint. The geometry is
             // unchanged (the handle is not a size), so the rect is the same.
-            let screen : Element StudioMsg := view model2;
-            let f : Frame StudioMsg := layout_frame_state m widgets screen area;
+            // The match binders are rebound through annotated lets: the
+            // collector attributes match-arm binders to the constructor's
+            // generic field, so `model2`/`cache2` would read as affine even
+            // though both types are `Copy`.
+            let m2 : StudioModel := model2;
+            let vc2 : ViewportCache := cache2;
+            let screen : Element StudioMsg := view m2;
+            let f : Frame StudioMsg := Shared.read sm (fn m => Shared.read sws (fn widgets =>
+                layout_frame_state m widgets screen area));
             let prims : List Primitive := frame_prims (Frame.items f) t;
-            let store : ImageStore := if cache2.valid then cache2.store else ImageStore.empty;
-            let _ <- paint_font_images c prims store (Theme.bg t)
-                (FontId.of_id (TextMetrics.font m)) font;
-            let _ <- show w c;
-            IO.pure (Pair.pair model2 cache2)
+            let store : ImageStore := if vc2.valid then vc2.store else ImageStore.empty;
+            let _ <- Shared.read sc (fn c => Shared.read sm (fn m => Shared.read sf (fn font =>
+                paint_font_images c prims store (Theme.bg t)
+                    (FontId.of_id (TextMetrics.font m)) font)));
+            let _ <- Shared.read sw (fn w => Shared.read sc (fn c => show w c));
+            IO.pure (Pair.pair m2 vc2)
         }
     }
 }
-
-/// The "no pending resize" size; a real request is clamped above zero.
-def no_resize : Pair I64 I64 := Pair.pair 0i64 0i64
 
 // ── Event routing ─────────────────────────────────────────────────────
 
@@ -430,152 +443,194 @@ def studio_time_is_up (quit_after_ms : I64) (started : I64) : Bool :=
 
 // ── The loop ───────────────────────────────────────────────────────────
 
-def finish (w : Window) (frames : I64) (why : String) : IO (Result String StudioOutcome) := do {
-    Window.close w;
+def finish (sw : Shared Window) (frames : I64) (why : String) : IO (Result String StudioOutcome) := do {
+    Shared.read sw (fn w => Window.close w);
     close unit;
     IO.pure (Result.ok (studio_outcome frames why))
 }
 
-#[terminating]
-def loop (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (font : Font)
+#[partial]
+def loop (sw : Shared Window) (sc : Shared Canvas) (sm : Shared TextMetrics) (t : Theme)
+    (model : StudioModel) (sws : Shared WidgetStates) (sf : Shared Font)
     (focused : I64) (pointer : Point) (nav : StudioNav) (last : Point)
     (cache : ViewportCache)
-    (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
+    (frames : I64) (started : I64) (quit_after_ms : I64) (pnw : I64) (pnh : I64)
     : IO (Result String StudioOutcome) := do {
     if studio_time_is_up quit_after_ms started
-    then finish w frames "quit_after_ms"
+    then finish sw frames "quit_after_ms"
     else do {
         // Block on events when idle; a pending resize, or a `--quit-after`
         // budget, needs a short timeout so it can be applied on the next quiet
-        // iteration.
+        // iteration. The pending size arrives as two `I64`s rather than a
+        // `Pair`: a `Pair` is not `Copy`, and the size is read twice (the
+        // timeout, then the idle arm), so one destructuring would not cover
+        // both reads.
         let timeout : I64 :=
-            match pending {
-                Pair.pair nw nh =>
-                    if Bool.and (I64.beq nw 0i64) (I64.beq nh 0i64)
-                    then (if I64.beq quit_after_ms 0i64 then 0i64 - 1i64 else 16i64)
-                    else 16i64
-            };
+            if Bool.and (I64.beq pnw 0i64) (I64.beq pnh 0i64)
+            then (if I64.beq quit_after_ms 0i64 then 0i64 - 1i64 else 16i64)
+            else 16i64;
         let ev <- wait timeout;
         match ev {
-            Option.none =>
-                match pending {
-                    Pair.pair nw nh =>
-                        if Bool.and (I64.beq nw 0i64) (I64.beq nh 0i64)
-                        then loop w c m t model widgets font focused pointer nav last cache
-                            frames started quit_after_ms no_resize
-                        else do {
-                            let cw : I64 := if I64.lt nw 320i64 then 320i64 else nw;
-                            let ch : I64 := if I64.lt nh 240i64 then 240i64 else nh;
-                            Window.close w;
-                            let opened <- Window.create "Forge Studio" cw ch;
-                            match opened {
-                                Result.err e => do {
-                                    close unit;
-                                    IO.pure (Result.err (String.concat
-                                        "SDL_CreateWindow failed: " (SdlError.message e)))
-                                },
-                                Result.ok w2 => do {
-                                    let c2 <- Canvas.new cw ch;
-                                    let pair2 <- paint_studio w2 c2 m t model widgets font 1i64 cache;
-                                    match pair2 {
-                                        Pair.pair model2 cache2 =>
-                                            loop w2 c2 m t model2 widgets font focused pointer
-                                                StudioNav.nav_none Point.origin cache2
-                                                frames started quit_after_ms no_resize
-                                    }
+            Option.none => do {
+                if Bool.and (I64.beq pnw 0i64) (I64.beq pnh 0i64)
+                then loop sw sc sm t model sws sf focused pointer nav last cache
+                    frames started quit_after_ms pnw pnh
+                else do {
+                    let cw : I64 := if I64.lt pnw 320i64 then 320i64 else pnw;
+                    let ch : I64 := if I64.lt pnh 240i64 then 240i64 else pnh;
+                    let _ <- Shared.read sw (fn w => Window.close w);
+                    let opened <- Window.create "Forge Studio" cw ch;
+                    match opened {
+                        Result.err e => do {
+                            close unit;
+                            IO.pure (Result.err (String.concat
+                                "SDL_CreateWindow failed: " (SdlError.message e)))
+                        },
+                        Result.ok w2 => do {
+                            let c2 <- Canvas.new cw ch;
+                            let sw2 : Shared Window := Shared.of w2;
+                            let sc2 : Shared Canvas := Shared.of c2;
+                            let pair2 <- paint_studio sw2 sc2 sm t model sws sf 1i64 cache;
+                            match pair2 {
+                                Pair.pair model2 cache2 => do {
+                                    let m2 : StudioModel := model2;
+                                    let vc2 : ViewportCache := cache2;
+                                    loop sw2 sc2 sm t m2 sws sf focused pointer
+                                        StudioNav.nav_none Point.origin vc2
+                                        frames started quit_after_ms 0i64 0i64
                                 }
                             }
                         }
-                },
+                    }
+                }
+            },
             Option.some sev =>
-                match to_canopy w sev {
+                match Shared.read sw (fn w => to_canopy w sev) {
                     Option.none =>
-                        loop w c m t model widgets font focused pointer nav last cache
-                            frames started quit_after_ms pending,
+                        loop sw sc sm t model sws sf focused pointer nav last cache
+                            frames started quit_after_ms pnw pnh,
                     Option.some cev =>
-                        match cev {
-                            Event.close_requested => finish w frames "close_requested",
-                            Event.resized sz _ =>
-                                loop w c m t model widgets font focused pointer nav last cache
-                                    frames started quit_after_ms
-                                    (Pair.pair (F64.to_i64 sz.width) (F64.to_i64 sz.height)),
-                            _ => handle_ev w c m t model widgets font focused pointer nav last
-                                cache frames started quit_after_ms pending cev
-                        }
+                        handle_ev sw sc sm t model sws sf focused pointer nav last
+                            cache frames started quit_after_ms pnw pnh (Shared.of cev)
                 }
         }
     }
 }
 
-#[terminating]
-def handle_ev (w : Window) (c : Canvas) (m : TextMetrics) (t : Theme)
-    (model : StudioModel) (widgets : WidgetStates) (font : Font)
+// The event loop is genuine general recursion (it runs until the user quits),
+// so `#[partial]` is the honest label for both partners. The window, canvas,
+// metrics, widget state, font and the event itself arrive as `Shared` handles:
+// each is read several times per turn, and a bare binder would be used more
+// than once (wrapping a value spends its single use, so the event is wrapped
+// by the caller and matched here inside a read). `close_requested` and
+// `resized` are matched here rather than in `loop`, so the event is passed on
+// exactly once.
+#[partial]
+def handle_ev (sw : Shared Window) (sc : Shared Canvas) (sm : Shared TextMetrics) (t : Theme)
+    (model : StudioModel) (sws : Shared WidgetStates) (sf : Shared Font)
     (focused : I64) (pointer : Point) (nav : StudioNav) (last : Point)
     (cache : ViewportCache)
-    (frames : I64) (started : I64) (quit_after_ms : I64) (pending : Pair I64 I64)
-    (ev : Event) : IO (Result String StudioOutcome) := do {
-    let area : Rect := area_of w;
-    let screen : Element StudioMsg := view model;
-    // Layout first, so a scroll region knows how far its content runs; a wheel
-    // or drag then clamps against a real maximum instead of zero.
-    let ws0 : WidgetStates :=
-        WidgetStates.record_extents widgets (scroll_extents m screen area);
-    let f : Frame StudioMsg := layout_frame_state m ws0 screen area;
-    let vpRect : Option Rect := find_rect "viewport#image" (Frame.prims f);
-    let vpmsgs : List StudioMsg := nav_msgs ev nav last pointer vpRect;
-    let nav2 : StudioNav := next_nav ev nav vpRect;
-    let last2 : Point := next_last ev last;
-    let chord <- chord_for ev (Frame.elements f) focused;
-    let routed_ev : Event :=
-        match chord {
-            Option.some cev => cev,
-            Option.none => ev
-        };
-    let routed : Routed StudioMsg :=
-        dispatch_metrics m (Frame.elements f) (Frame.rects_of f) ws0 focused pointer routed_ev;
-    copy_to_clipboard (Routed.clipboard routed);
-    let focused2 : I64 := moved_focus routed focused;
-    let _ <- studio_text_input_sync w (Frame.elements f) focused2;
-    let widgets2 : WidgetStates := Routed.widgets routed;
-    let model2 <- fold_msgs model (List.append (Routed.messages routed) vpmsgs);
-    let pointer2 : Point := pointer_after pointer routed_ev;
-    // A drag re-renders the viewport at a third of the pane's resolution; the
-    // release repaints it at full resolution. The CPU fill is dominated by
-    // per-pixel runtime calls, so the pixel count is the lever.
-    let den : I64 := match nav2 {
-        StudioNav.nav_none => 1i64,
-        _ => 3i64
-    };
-    let pair3 <- paint_studio w c m t model2 widgets2 font den cache;
-    match pair3 {
-        Pair.pair model3 cache2 =>
-            loop w c m t model3 widgets2 font focused2 pointer2 nav2 last2 cache2
-                (I64.add frames 1i64) started quit_after_ms pending
-    }
-}
+    (frames : I64) (started : I64) (quit_after_ms : I64) (pnw : I64) (pnh : I64)
+    (sev : Shared Event) : IO (Result String StudioOutcome) :=
+    Shared.read sev (fn e => match e {
+        Event.close_requested => finish sw frames "close_requested",
+        Event.resized sz _ => do {
+            let sz2 : Size := sz;
+            loop sw sc sm t model sws sf focused pointer nav last cache
+                frames started quit_after_ms (F64.to_i64 sz2.width) (F64.to_i64 sz2.height)
+        },
+        _ => do {
+            let area : Rect := Shared.read sw (fn w => area_of w);
+            let screen : Element StudioMsg := view model;
+            let sscreen : Shared (Element StudioMsg) := Shared.of screen;
+            // Layout first, so a scroll region knows how far its content runs; a wheel
+            // or drag then clamps against a real maximum instead of zero.
+            let ws0 : WidgetStates := Shared.read sws (fn widgets => Shared.read sm (fn m =>
+                Shared.read sscreen (fn s =>
+                    WidgetStates.record_extents widgets (scroll_extents m s area))));
+            let sws0 : Shared WidgetStates := Shared.of ws0;
+            let f : Frame StudioMsg := Shared.read sm (fn m => Shared.read sws0 (fn ws =>
+                Shared.read sscreen (fn s => layout_frame_state m ws s area)));
+            let sf_ : Shared (Frame StudioMsg) := Shared.of f;
+            let vpRect : Option Rect := Shared.read sf_ (fn fr =>
+                find_rect "viewport#image" (Frame.prims fr));
+            let svpRect : Shared (Option Rect) := Shared.of vpRect;
+            let vpmsgs : List StudioMsg := Shared.read sev (fn e => Shared.read svpRect (fn r =>
+                nav_msgs e nav last pointer r));
+            let nav2 : StudioNav := Shared.read sev (fn e => Shared.read svpRect (fn r =>
+                next_nav e nav r));
+            let last2 : Point := Shared.read sev (fn e => next_last e last);
+            let dispatched <- Shared.read sev (fn e => do {
+                let chord <- chord_for e (Shared.read sf_ (fn fr => Frame.elements fr)) focused;
+                let routed_ev : Event :=
+                    match chord {
+                        Option.some cev => cev,
+                        Option.none => e
+                    };
+                let srev : Shared Event := Shared.of routed_ev;
+                let routed : Routed StudioMsg := Shared.read sm (fn m => Shared.read sf_ (fn fr =>
+                    Shared.read sws0 (fn ws => Shared.read srev (fn rev =>
+                        dispatch_metrics m (Frame.elements fr) (Frame.rects_of fr) ws
+                            focused pointer rev))));
+                let pointer2 : Point := Shared.read srev (fn rev => pointer_after pointer rev);
+                IO.pure (Pair.pair routed pointer2)
+            });
+            match dispatched {
+                Pair.pair routed pointer2 => do {
+                    let srouted : Shared (Routed StudioMsg) := Shared.of routed;
+                    copy_to_clipboard (Shared.read srouted (fn r => Routed.clipboard r));
+                    let focused2 : I64 := Shared.read srouted (fn r => moved_focus r focused);
+                    let _ <- Shared.read sw (fn w => Shared.read sf_ (fn fr =>
+                        studio_text_input_sync w (Frame.elements fr) focused2));
+                    let sws2 : Shared WidgetStates :=
+                        Shared.of (Shared.read srouted (fn r => Routed.widgets r));
+                    let model2 <- fold_msgs model
+                        (List.append (Shared.read srouted (fn r => Routed.messages r)) vpmsgs);
+                    // A drag re-renders the viewport at a third of the pane's
+                    // resolution; the release repaints it at full resolution. The CPU
+                    // fill is dominated by per-pixel runtime calls, so the pixel count
+                    // is the lever.
+                    let den : I64 := match nav2 {
+                        StudioNav.nav_none => 1i64,
+                        _ => 3i64
+                    };
+                    let pair3 <- paint_studio sw sc sm t model2 sws2 sf den cache;
+                    match pair3 {
+                        Pair.pair model3 cache2 => do {
+                            let m3 : StudioModel := model3;
+                            let vc2 : ViewportCache := cache2;
+                            loop sw sc sm t m3 sws2 sf focused2 pointer2 nav2 last2 vc2
+                                (I64.add frames 1i64) started quit_after_ms pnw pnh
+                        }
+                    }
+                }
+            }
+        }
+    })
 
 // ── Opening the window ────────────────────────────────────────────────
 
 def open_canvas (w : Window) (initial : StudioModel) (quit_after_ms : I64)
     : IO (Result String StudioOutcome) := do {
-    let m : TextMetrics := metrics unit;
+    let sw : Shared Window := Shared.of w;
+    let sm : Shared TextMetrics := Shared.of (metrics unit);
     let t : Theme := studio_theme unit;
     // Logical size, matching the window texture `Window.create` allocates. A
     // density-scaled canvas has a larger row pitch than the texture, so only
     // its top-left logical region reaches the texture and the extra pixels are
     // wasted; true HiDPI needs an sdl3 high-density window and a texture at
-    // pixel size.
-    let c <- Canvas.new (Window.width w) (Window.height w);
-    let widgets : WidgetStates := WidgetStates.empty;
+    // pixel size. `Window.size` reads both extents in one use of the window.
+    let c <- Shared.read sw (fn w => match Window.size w { Pair.pair ww wh => Canvas.new ww wh });
+    let sc : Shared Canvas := Shared.of c;
+    let sws : Shared WidgetStates := Shared.of WidgetStates.empty;
     let focused : I64 := 0i64 - 1i64;
-    let font : Font := the_font unit;
-    let pair0 <- paint_studio w c m t initial widgets font 1i64 viewport_cache_empty;
+    let sf : Shared Font := Shared.of (the_font unit);
+    let pair0 <- paint_studio sw sc sm t initial sws sf 1i64 viewport_cache_empty;
     let started : I64 := ticks unit;
     match pair0 {
         Pair.pair model0 cache0 =>
-            loop w c m t model0 widgets font focused Point.origin StudioNav.nav_none Point.origin
-                cache0 1i64 started quit_after_ms no_resize
+            loop sw sc sm t model0 sws sf focused Point.origin StudioNav.nav_none Point.origin
+                cache0 1i64 started quit_after_ms 0i64 0i64
     }
 }
 
@@ -703,8 +758,9 @@ def find_four (ds : List Drawn) (k1 : String) (k2 : String) (k3 : String) (k4 : 
 
 /// Pixels that differ from the viewport clear colour, in the rasterized image.
 /// Tail-recursive with an accumulator: a non-tail `acc + count_ink ...` over a
-/// full pane overflows the stack.
-#[terminating]
+/// full pane overflows the stack. The index counts up toward `n`, so
+/// `#[partial]` is the honest label.
+#[partial]
 def count_ink (px : Shared (Buf U8)) (i : I64) (n : I64)
     (r : I64) (g : I64) (b : I64) (acc : I64) : I64 :=
     if I64.gt i (n - 1)
@@ -758,7 +814,7 @@ def viewport_smoke (model : StudioModel) (r : Rect) : IO I64 := do {
 /// painted. This is the gate `monad script native-smoke` runs; it needs no
 /// display because `draw_once` is driven under `SDL_VIDEO_DRIVER=offscreen`.
 pub def smoke (initial : StudioModel) : IO I64 := do {
-    let m : TextMetrics := metrics unit;
+    let sm : Shared TextMetrics := Shared.of (metrics unit);
     let t : Theme := studio_theme unit;
     let status : String := model_status initial;
     let _ <- IO.println (String.concat_list
@@ -770,7 +826,7 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
             let screen : Element StudioMsg := view initial;
             let area : Rect := { x := 0.0, y := 0.0,
                 width := I64.to_f64 studio_width, height := I64.to_f64 studio_height };
-            let f : Frame StudioMsg := layout_frame m screen area;
+            let f : Frame StudioMsg := Shared.read sm (fn m => layout_frame m screen area);
             let ds : List Drawn := Frame.prims f;
             let found : Found :=
                 find_four ds "node-0#button" "inspector#card" "statusbar#card" "viewport#image"
@@ -796,7 +852,8 @@ pub def smoke (initial : StudioModel) : IO I64 := do {
                                                     let vp : Rect := vp0;
                                                     let code <- viewport_smoke initial vp;
                                                     if I64.beq code 0i64
-                                                    then smoke_probe m t initial row insp status_rect
+                                                    then Shared.read sm (fn m =>
+                                                        smoke_probe m t initial row insp status_rect)
                                                     else IO.pure code
                                                 }
                                             }

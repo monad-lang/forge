@@ -242,14 +242,14 @@ def shown (w : World) (p : Vec3) (r : Quat) (s : Vec3) (m : MeshHandle) (mt : Ma
     let e : Spawned := spawn_transform w (transform_new p r s) in
     { world := set_mesh e.world e.entity (mesh_component m mt), entity := e.entity : Spawned }
 
-#[terminating]
+#[terminating es]
 def despawn_kids (w : World) (es : List Entity) : World :=
     match es {
         List.empty => w,
         List.cons c rest => despawn_kids (despawn_tree w c) rest
     }
 
-#[terminating]
+#[partial]
 pub def despawn_tree (w : World) (e : Entity) : World :=
     despawn (despawn_kids w (children_of w e)) e
 
@@ -285,7 +285,7 @@ def attach_part (lk : Looks) (w : World) (parent : Entity) (p : ModelPart) : Wor
     let meshed : World := set_mesh e.world e.entity (mesh_component (part_mesh p) (palette_material lk (part_material p))) in
     if String.is_empty (part_name p) then meshed else set_name meshed e.entity (part_name p)
 
-#[terminating]
+#[terminating ps]
 def attach_parts (lk : Looks) (w : World) (parent : Entity) (ps : List ModelPart) : World :=
     match ps {
         List.empty => w,
@@ -364,7 +364,7 @@ def spawn_plat (lk : Looks) (w : World) (p : Plat) : World :=
     then insert_component w1 e.entity crumble_name (Any.any { home := p.center, half := p.half, stood := 0.0 - 1.0, gone := 0.0 - 1.0 : Crumble })
     else w1
 
-#[terminating]
+#[terminating ps]
 def spawn_plats (lk : Looks) (w : World) (ps : List Plat) : World :=
     match ps {
         List.empty => w,
@@ -385,7 +385,7 @@ def spawn_spark (lk : Looks) (w : World) (p : Vec3) (i : I64) : World :=
     let w3 : World := insert_component w2 e.entity spark_name (Any.any { value := 1 : Spark }) in
     insert_component w3 e.entity spark_index_name (Any.any i)
 
-#[terminating]
+#[terminating ps]
 def spawn_sparks (lk : Looks) (w : World) (ps : List Vec3) (i : I64) : World :=
     match ps {
         List.empty => w,
@@ -415,7 +415,7 @@ def spawn_post (lk : Looks) (w : World) (p : Vec3) (up0 : Vec3) (index : I64) : 
                          lit := mesh_component lk.cube lk.flag_on : Post } in
     insert_component w1 trig.entity post_name (Any.any post)
 
-#[terminating]
+#[terminating ps]
 def spawn_posts (lk : Looks) (w : World) (ps : List Vec3) (lv : Level) (index : I64) : World :=
     match ps {
         List.empty => w,
@@ -519,7 +519,7 @@ def spawn_box (lk : Looks) (w : World) (bs : BoxSpec) : World :=
     let e : Spawned := spawn_model_at lk w "crate" centre quat_identity (v3_scale half 2.0) in
     insert_component (set_collider e.world e.entity (collider (shape_box half))) e.entity box_name (Any.any true)
 
-#[terminating]
+#[terminating ps]
 def spawn_boxes (lk : Looks) (w : World) (ps : List BoxSpec) : World :=
     match ps {
         List.empty => w,
@@ -535,7 +535,7 @@ def spawn_switch (lk : Looks) (w : World) (sw : Switch) : World :=
     let w1 : World := set_collider trig.world trig.entity (collider_trigger (shape_sphere 1.0)) in
     insert_component w1 trig.entity switch_name (Any.any sw)
 
-#[terminating]
+#[terminating sws]
 def spawn_switches (lk : Looks) (w : World) (sws : List Switch) : World :=
     match sws {
         List.empty => w,
@@ -548,7 +548,7 @@ def spawn_gate (lk : Looks) (w : World) (g : Gate) : World :=
     let w1 : World := set_collider e.world e.entity (collider (shape_box (gate_half g))) in
     insert_component w1 e.entity gate_name (Any.any g)
 
-#[terminating]
+#[terminating gs]
 def spawn_gates (lk : Looks) (w : World) (gs : List Gate) : World :=
     match gs {
         List.empty => w,
@@ -564,7 +564,7 @@ def spawn_hazard (lk : Looks) (w : World) (h : Hazard) : World :=
     let w2 : World := set_animator w1 e.entity (animator (shuttle_clip (hazard_at h) (hazard_to h)) LoopMode.loop_ping_pong) in
     insert_component w2 e.entity hazard_name (Any.any h)
 
-#[terminating]
+#[terminating hs]
 def spawn_hazards (lk : Looks) (w : World) (hs : List Hazard) : World :=
     match hs {
         List.empty => w,
@@ -593,7 +593,7 @@ def spawn_sign (lk : Looks) (w : World) (sg : Sign) : World :=
             insert_component w1 board sign_name (Any.any sg)
     }
 
-#[terminating]
+#[terminating ss]
 def spawn_signs (lk : Looks) (w : World) (ss : List Sign) : World :=
     match ss {
         List.empty => w,
@@ -615,7 +615,7 @@ def spawn_planet (lk : Looks) (w : World) (p : Planet) : World :=
         shown w (planet_centre p) quat_identity (vec3 (r * 2.0) (r * 2.0) (r * 2.0)) lk.sphere lk.planet in
     set_collider e.world e.entity (collider (shape_sphere r))
 
-#[terminating]
+#[terminating ps]
 def spawn_planets (lk : Looks) (w : World) (ps : List Planet) : World :=
     match ps {
         List.empty => w,
@@ -631,7 +631,7 @@ def spawn_prop (lk : Looks) (w : World) (p : PropSpec) : World :=
     let w1 : World := set_collider s.world s.entity c in
     attach_model lk w1 s.entity "prop"
 
-#[terminating]
+#[terminating ps]
 def spawn_props (lk : Looks) (w : World) (ps : List PropSpec) : World :=
     match ps {
         List.empty => w,
@@ -648,7 +648,7 @@ def spawn_enemy (lk : Looks) (w : World) (spec : EnemySpec) (up : Vec3) : World 
     let w2 : World := insert_component w1 e.entity enemy_name (Any.any (enemy_from_spec spec up)) in
     attach_model lk w2 e.entity (if enemy_kind spec == 1 then "robot_brute" else "robot_scout")
 
-#[terminating]
+#[terminating es]
 def spawn_enemies (lk : Looks) (w : World) (lv : Level) (es : List EnemySpec) : World :=
     match es {
         List.empty => w,
@@ -665,7 +665,7 @@ def spawn_cannon (lk : Looks) (w : World) (c : Cannon) (up : Vec3) : World :=
     let root : Spawned := spawn_model_at lk w "cannon" at (look_quat up (cannon_dir c)) (vec3 1.0 1.0 1.0) in
     insert_component root.world root.entity cannon_name (Any.any c)
 
-#[terminating]
+#[terminating cs]
 def spawn_cannons (lk : Looks) (w : World) (lv : Level) (cs : List Cannon) : World :=
     match cs {
         List.empty => w,
@@ -717,7 +717,7 @@ pub def spawn_level (lk : Looks) (w : World) (lv : Level) : World := spawn_level
 /// A whole level in a fresh world, with Mo at the start.
 pub def level_world (lk : Looks) (lv : Level) : World := spawn_level lk empty_world lv
 
-#[terminating]
+#[terminating es]
 def despawn_all (w : World) (es : List Entity) : World :=
     match es {
         List.empty => w,

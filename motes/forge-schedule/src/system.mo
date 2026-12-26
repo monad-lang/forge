@@ -147,10 +147,11 @@ def fits_batch (s : System) (batch : List System) : Bool :=
     List.all (fn (o : System) => Bool.not (systems_conflict s o)) batch
 
 /// Greedy: put `s` in the first batch it fits, else open a new one. Preserves
-/// registration order within a batch.
-#[terminating]
-def place_in_batch (s : System) (batches : List (List System)) : List (List System) :=
-    match batches {
+/// registration order within a batch. (The parameter is `bs`, not `batches`:
+/// the termination checker compares name halves, so a parameter named after
+/// the def `batches` reads as a call to it and spins a spurious mutual cycle.)
+def place_in_batch (s : System) (bs : List (List System)) : List (List System) :=
+    match bs {
         List.empty => [List.cons s []],
         List.cons b rest =>
             if fits_batch s b
@@ -158,7 +159,6 @@ def place_in_batch (s : System) (batches : List (List System)) : List (List Syst
             else List.cons b (place_in_batch s rest)
     }
 
-#[terminating]
 def batches_go (systems : List System) (acc : List (List System)) : List (List System) :=
     match systems {
         List.empty => acc,
@@ -166,7 +166,6 @@ def batches_go (systems : List System) (acc : List (List System)) : List (List S
     }
 
 /// Partition `systems` into batches that may each run concurrently.
-#[terminating]
 pub def batches (systems : List System) : List (List System) :=
     batches_go systems []
 
@@ -193,7 +192,7 @@ pub struct Drained {
 
 /// Drain whole `delta`s out of `acc`, counting them. No int->float conversion
 /// is needed (the subtraction is floating point, the count integral).
-#[terminating]
+#[partial]
 def drain_go (acc : F64) (delta : F64) (n : I64) : Drained :=
     if acc >= delta
     then drain_go (acc - delta) delta (I64.add n 1)

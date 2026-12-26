@@ -477,7 +477,6 @@ def climb_dir_up (up : Vec3) (i : Intent) : Vec3 :=
 def climb_dir (i : Intent) : Vec3 := climb_dir_up v3_up i
 
 /// The layer of the collider `e` has in `scene` (0 when it has none).
-#[terminating]
 def entry_layer (es : List Entry) (e : Entity) : I64 :=
     match es {
         List.empty => 0,
@@ -724,7 +723,7 @@ def update_carrier (world : World) (e : Entity) : World :=
         Option.none => world
     }
 
-#[terminating]
+#[terminating es]
 def update_carriers (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -867,7 +866,7 @@ def step_mo (sc : Scene) (world : World) (e : Entity) : World :=
         set_footing (set_mo (place_mo_up world e st.pos s1.facing s1.up) e s1) e (slide_ground st.slide) in
     step_sounds (juice w1 e s0 s1) e s0 s1
 
-#[terminating]
+#[terminating es]
 def mo_step_all (sc : Scene) (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,

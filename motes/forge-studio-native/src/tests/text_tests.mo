@@ -28,30 +28,33 @@ def text_f_gid (u : Unit) : I64 := Font.glyph (font unit) 70i64
 // read in the caller's own frame, so `Canvas.pixel` sees the real pixels --
 // which is also exactly what the user sees.
 
-/// The number of dark pixels in the painted glyph.
-#[terminating]
-def ink_count (c : Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
+/// The number of dark pixels in the painted glyph. The canvas is threaded as
+/// a `Shared` handle: the walk reads a pixel and recurses at every step, so a
+/// bare `Canvas` parameter would be used twice per step. The index walk counts
+/// up toward `w`/`h`, so `#[partial]` is the honest label.
+#[partial]
+def ink_count (sc : Shared Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
     if I64.lt (I64.sub h 1i64) dy
     then 0i64
     else if I64.lt (I64.sub w 1i64) dx
-    then ink_count c w h 0i64 (I64.add dy 1i64)
+    then ink_count sc w h 0i64 (I64.add dy 1i64)
     else
-        let p := Canvas.pixel c dx dy in
+        let p := Shared.read sc (fn c => Canvas.pixel c dx dy) in
         let dark : I64 := if I64.lt (U8.to_i64 p.r) 128i64 then 1i64 else 0i64 in
-        I64.add dark (ink_count c w h (I64.add dx 1i64) dy)
+        I64.add dark (ink_count sc w h (I64.add dx 1i64) dy)
 
 /// The x centroid of the painted ink, and the count, so a mirrored glyph can be
 /// told from an upright one: `F`'s ink leans left of its box's centre.
-#[terminating]
-def ink_sum_x (c : Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
+#[partial]
+def ink_sum_x (sc : Shared Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
     if I64.lt (I64.sub h 1i64) dy
     then 0i64
     else if I64.lt (I64.sub w 1i64) dx
-    then ink_sum_x c w h 0i64 (I64.add dy 1i64)
+    then ink_sum_x sc w h 0i64 (I64.add dy 1i64)
     else
-        let p := Canvas.pixel c dx dy in
+        let p := Shared.read sc (fn c => Canvas.pixel c dx dy) in
         let x : I64 := if I64.lt (U8.to_i64 p.r) 128i64 then dx else 0i64 in
-        I64.add x (ink_sum_x c w h (I64.add dx 1i64) dy)
+        I64.add x (ink_sum_x sc w h (I64.add dx 1i64) dy)
 
 // ── The painter ──────────────────────────────────────────────────────
 
@@ -61,17 +64,20 @@ def ink_sum_x (c : Canvas) (w : I64) (h : I64) (dx : I64) (dy : I64) : I64 :=
 #[test]
 def test_painter_draws_ink : IO Bool := do {
     let m : TextMetrics := metrics unit;
-    let fid : FontId := FontId.of_id (TextMetrics.font m);
+    let sm : Shared TextMetrics := Shared.of m;
+    let fid : FontId := FontId.of_id (Shared.read sm (fn mm => TextMetrics.font mm));
     let ink : Color := Color.rgb 0 0 0;
     let bg : Color := Color.rgb 255 255 255;
     let c <- Canvas.new 160i64 120i64;
-    Canvas.clear c bg;
+    let sc : Shared Canvas := Shared.of c;
+    Shared.read sc (fn c => Canvas.clear c bg);
     let origin : Point := { x := 24.0, y := 96.0 };
     let prims : List Primitive :=
         [Primitive.text_run origin fid 48.0 "F" ink];
-    let st : State := State.with_font (State.start c) fid (font unit);
-    draw_with c prims st;
-    let dark : I64 := ink_count c 160i64 120i64 0i64 0i64;
+    let st : State := Shared.read sc (fn c => State.with_font (State.start c)
+        (FontId.of_id (Shared.read sm (fn mm => TextMetrics.font mm))) (font unit));
+    Shared.read sc (fn c => draw_with c prims st);
+    let dark : I64 := ink_count sc 160i64 120i64 0i64 0i64;
     IO.pure (I64.gt dark 40i64)
 }
 
@@ -83,18 +89,21 @@ def test_painter_draws_ink : IO Bool := do {
 #[test]
 def test_painter_is_not_mirrored : IO Bool := do {
     let m : TextMetrics := metrics unit;
-    let fid : FontId := FontId.of_id (TextMetrics.font m);
+    let sm : Shared TextMetrics := Shared.of m;
+    let fid : FontId := FontId.of_id (Shared.read sm (fn mm => TextMetrics.font mm));
     let ink : Color := Color.rgb 0 0 0;
     let bg : Color := Color.rgb 255 255 255;
     let c <- Canvas.new 160i64 120i64;
-    Canvas.clear c bg;
+    let sc : Shared Canvas := Shared.of c;
+    Shared.read sc (fn c => Canvas.clear c bg);
     let origin : Point := { x := 24.0, y := 96.0 };
     let prims : List Primitive :=
         [Primitive.text_run origin fid 48.0 "F" ink];
-    let st : State := State.with_font (State.start c) fid (font unit);
-    draw_with c prims st;
-    let dark : I64 := ink_count c 160i64 120i64 0i64 0i64;
-    let sum_x : I64 := ink_sum_x c 160i64 120i64 0i64 0i64;
+    let st : State := Shared.read sc (fn c => State.with_font (State.start c)
+        (FontId.of_id (Shared.read sm (fn mm => TextMetrics.font mm))) (font unit));
+    Shared.read sc (fn c => draw_with c prims st);
+    let dark : I64 := ink_count sc 160i64 120i64 0i64 0i64;
+    let sum_x : I64 := ink_sum_x sc 160i64 120i64 0i64 0i64;
     let advance : I64 := 48i64;
     // Mean ink x is left of the advance's midpoint (pen x 24 + advance/2).
     if I64.lt dark 40i64

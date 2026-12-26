@@ -92,7 +92,6 @@ def read_bytes (path : String) : IO (Option (List U8)) :=
         },
     }
 
-#[terminating]
 def bytes_eq (a : List U8) (b : List U8) : Bool :=
     match a {
         List.empty => match b { List.empty => true, List.cons _ _ => false },
@@ -104,7 +103,6 @@ def bytes_eq (a : List U8) (b : List U8) : Bool :=
 
 def level_file (i : I64) : String := String.concat (I64.to_string (i + 1)) ".glb"
 
-#[terminating]
 def index_entries (ls : List Level) (i : I64) : List Jv :=
     match ls {
         List.empty => List.empty,
@@ -115,7 +113,6 @@ def index_entries (ls : List Level) (i : I64) : List Jv :=
 /// The index the page reads: the files in campaign order with their names.
 pub def levels_index (ls : List Level) : String := jv_write (jv_obj [kv "levels" (jv_arr (index_entries ls 0))])
 
-#[terminating]
 def export_go (dir : String) (ls : List Level) (i : I64) : IO Bool :=
     match ls {
         List.empty => IO.pure true,
@@ -131,7 +128,6 @@ def export_levels (dir : String) : IO I64 := do {
     IO.pure (if ok2 then 0 else 1)
 }
 
-#[terminating]
 def check_go (dir : String) (ls : List Level) (i : I64) (bad : I64) : IO I64 :=
     match ls {
         List.empty => IO.pure bad,

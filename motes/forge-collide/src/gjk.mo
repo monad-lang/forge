@@ -208,7 +208,7 @@ def gjk_apart (r : Reduced) : Gjk :=
 
 def gjk_eps : F64 := 0.0000000001
 
-#[terminating]
+#[partial]
 def gjk_go (p : Pair2) (r : Reduced) (iter : I64) : Gjk :=
     let vv : F64 := v3_length_sq r.v in
     if vv < gjk_eps then gjk_overlap r.verts
@@ -265,7 +265,7 @@ def make_face (a : SV) (b : SV) (c : SV) (center : Vec3) : Face :=
     then let n : Vec3 := v3_neg n0 in { a := a, b := c, c := b, n := n, d := v3_dot n a.w : Face }
     else { a := a, b := b, c := c, n := n0, d := v3_dot n0 a.w : Face }
 
-#[terminating]
+#[terminating fs]
 def nearest_face (best : Face) (fs : List Face) : Face :=
     match fs {
         List.empty => best,
@@ -355,7 +355,7 @@ def epa_result (f : Face) : Epa :=
       pb := v3_add (v3_scale f.a.b u) (v3_add (v3_scale f.b.b v) (v3_scale f.c.b w))
       : Epa }
 
-#[terminating]
+#[partial]
 def epa_go (p : Pair2) (center : Vec3) (poly : Poly) (first : Face) (iter : I64) : Epa :=
     let f : Face := nearest_face first poly.faces in
     let w : SV := support p f.n (100 + iter) in

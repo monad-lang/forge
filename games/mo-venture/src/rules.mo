@@ -126,7 +126,6 @@ pub def game_replay (g : GameState) (lv : Level) (falls : I64) : GameState :=
 
 def as_i64 (v : Any) : I64 := match v { Any.any x => let n : I64 := x in n }
 
-#[terminating]
 def in_indices (i : I64) (xs : List I64) : Bool :=
     match xs {
         List.empty => false,
@@ -135,7 +134,7 @@ def in_indices (i : I64) (xs : List I64) : Bool :=
 
 /// After a replay respawned the level, despawn the sparks that were already
 /// collected before the checkpoint.
-#[terminating]
+#[terminating es]
 def restore_go (world : World) (es : List Entity) (kept : Shared (List I64)) : World :=
     match es {
         List.empty => world,
@@ -154,7 +153,7 @@ pub def restore_collected (world : World) (kept : List I64) : World :=
     restore_go world (query_entities world [spark_name] []) (Shared.of kept)
 
 /// Light the checkpoint flags up to (and including) `upto`, after a replay.
-#[terminating]
+#[terminating es]
 def light_posts_go (world : World) (es : List Entity) (upto : I64) : World :=
     match es {
         List.empty => world,
@@ -285,7 +284,7 @@ def touch (p : Play) (e : Entity) : Play :=
             Option.none => p
         }
 
-#[terminating]
+#[terminating es]
 def touch_all (p : Play) (es : List Entity) : Play :=
     match es {
         List.empty => p,
@@ -317,7 +316,7 @@ def open_gate (world : World) (e : Entity) (g : Gate) : World :=
     set_tween w1 e (tween_then (tween_scale (gate_scale g) (vec3 0.02 0.02 0.02) 0.3 Easing.quad_in)
                                   TweenEnd.end_despawn)
 
-#[terminating]
+#[terminating es]
 def break_boxes (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -326,7 +325,7 @@ def break_boxes (world : World) (es : List Entity) : World :=
             else break_boxes world rest
     }
 
-#[terminating]
+#[terminating es]
 def open_matching (world : World) (id : I64) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -341,7 +340,7 @@ def open_matching (world : World) (id : I64) (es : List Entity) : World :=
     }
 
 /// Every switch the spin is touching opens its gates.
-#[terminating]
+#[terminating es]
 def trip_switches (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -392,7 +391,7 @@ def respawn (p : Play) (mo : Entity) (why : String) : Play :=
 
 /// Defeat every enemy in `es` (a slam, spin or stomp landed). The debris
 /// system is a later milestone; for now the enemy pops with the crate sound.
-#[terminating]
+#[terminating es]
 def defeat_enemies (world : World) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -440,7 +439,6 @@ pub def cannon_step (world : World) : World :=
         }
 
 /// Did the player touch a hazard bar this frame?
-#[terminating]
 def touched_hazard (world : World) (es : List Entity) : Bool :=
     match es {
         List.empty => false,
@@ -453,7 +451,7 @@ pub def game_kill_y (g : GameState) : F64 := g.kill_y
 // ── HUD ─────────────────────────────────────────────────────────────
 
 /// `floor y` for 0 <= y < 2^31, by binary digits (no F64 -> I64 in `init`).
-#[terminating]
+#[partial]
 def trunc_go (y : F64) (p : F64) (pi : I64) (acc : I64) : I64 :=
     if pi == 0 then acc
     else if y >= p then trunc_go (y - p) (p * 0.5) (I64.div pi 2) (acc + pi)
@@ -605,7 +603,7 @@ def crumble_one (world : World) (mo : Entity) (dt : F64) (e : Entity) : World :=
             else world
     }
 
-#[terminating]
+#[terminating es]
 def crumble_go (world : World) (mo : Entity) (dt : F64) (es : List Entity) : World :=
     match es {
         List.empty => world,
@@ -628,7 +626,6 @@ pub def sign_reach : F64 := 2.5
 def as_sign (v : Any) : Sign :=
     match v { Any.any x => let s : Sign := x in s }
 
-#[terminating]
 def nearest_sign (world : World) (pos : Vec3) (es : List Entity) (best : Option Sign) (best_d : F64) : Option Sign :=
     match es {
         List.empty => best,

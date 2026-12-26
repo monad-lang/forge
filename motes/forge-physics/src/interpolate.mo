@@ -42,7 +42,7 @@ pub def interpolated_transform (world : World) (e : Entity) (alpha : F64) : Opti
             }
     }
 
-#[terminating]
+#[terminating es]
 def interpolate_go (world : World) (es : List Entity) (alpha : F64) : World :=
     match es {
         List.empty => world,

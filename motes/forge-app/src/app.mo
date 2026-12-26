@@ -241,7 +241,7 @@ pub def app_step (a : App) (world : World) : IO World := do {
     return f.world
 }
 
-#[terminating]
+#[partial]
 def app_run_go (a : App) (world : World) (n : I64) : IO World :=
     if I64.lt 0 n
     then do {
@@ -250,7 +250,6 @@ def app_run_go (a : App) (world : World) (n : I64) : IO World :=
     }
     else Monad.pure world
 
-#[terminating]
 def run_plugins_go (ps : List Plugin) : IO Unit :=
     match ps {
         List.empty => Monad.pure unit,

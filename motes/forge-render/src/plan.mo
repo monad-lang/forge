@@ -196,7 +196,7 @@ def plan_step (assets : Assets) (p : FramePlan) (cmd : RenderCommand) : FramePla
         RenderCommand.present_cmd => { p with presents := true }
     }
 
-#[terminating]
+#[terminating cmds]
 def plan_go (assets : Assets) (p : FramePlan) (cmds : List RenderCommand) : FramePlan :=
     match cmds {
         List.empty => p,

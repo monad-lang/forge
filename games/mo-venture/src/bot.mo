@@ -142,7 +142,6 @@ def seg_distance (p : Vec3) (a : Vec3) (b : Vec3) : F64 :=
 
 /// The nearest hazard bar (a collider on `layer_hazard`) to the path from
 /// `a` to `b`; 1000 when there is none.
-#[terminating]
 def hazard_go (es : List Entry) (a : Vec3) (b : Vec3) (best : F64) : F64 :=
     match es {
         List.empty => best,
@@ -229,7 +228,6 @@ pub def bot_think (lv : Level) (sc : Scene) (b : Bot) (s : MoState) (pos : Vec3)
         Option.none => { intent := intent_none, bot := b : Thought }
     }
 
-#[terminating]
 def nearest_go (ws : List Way) (pos : Vec3) (i : I64) (best : I64) (best_d : F64) : I64 :=
     match ws {
         List.empty => best,
