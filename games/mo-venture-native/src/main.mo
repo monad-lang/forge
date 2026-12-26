@@ -163,7 +163,13 @@ def game_loop (sw : Shared Window) (app : App) (rig : CameraRig) (world : World)
                 let _ <- if prof
                     then IO.println (profile_line n (I64.sub t1 t0) (I64.sub t2 t1) (I64.sub t3 t2))
                     else IO.pure unit;
-                let _ <- delay 16;
+                // Sleep only the REMAINDER of the 16 ms budget: an
+                // unconditional `delay 16` would cap the loop at 62 FPS no
+                // matter how fast a frame is, and a slow frame would pay the
+                // delay on top of its own overrun.
+                let elapsed : I64 := I64.sub (ticks unit) now;
+                let rest : I64 := I64.sub 16 elapsed;
+                let _ <- delay (if I64.gt rest 0 then rest else 0);
                 game_loop sw app rig (frame_world f) (input_end_frame ic)
                     now (n + 1) budget fps prof smooth
             }
