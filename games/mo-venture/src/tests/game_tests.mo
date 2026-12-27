@@ -18,9 +18,10 @@ use lib::{
     vine_wall, brick_yard, loaded_looks, load, rules_step, set_mo, entity_mo, place_mo,
     layer_world, layer_climb,
     Follow, follow_new, follow_target_of, follow_moving, follow_slot, follow_step, follow_seed, follow_intent,
-    intent_move
+    intent_move, spark_name
 }
-use forge_core::ecs {World, Entity, entity_new, entity_id}
+use forge_core::ecs {World, Entity, entity_new, entity_id, get_component_named, world_entity_count,
+    entity_exists, entity_row, components_of}
 use forge_core::query {query_entities}
 use forge_math {Vec3, vec3, v3_zero, v3_sub, v3_length, f64_abs, f64_sqrt}
 use forge_collide {
@@ -30,8 +31,10 @@ use forge_app {
     App, AppFrame, app_frame_dt, frame_world, app_initial_world, hud_get, world_set_input, input_apply, input_empty,
     input_key_down
 }
-use forge_scene {children_of}
-use forge_render {Light, world_light, light_shadows}
+use forge_scene {children_of, entity_name}
+use forge_render {Light, world_light, light_shadows, mesh_name}
+use forge_animate {tween_name, entity_tween, tween_done, Tween}
+use std::io {IO.println}
 
 def near (e : F64) (a : F64) (b : F64) : Bool := f64_abs (a - b) < e
 
@@ -899,4 +902,185 @@ def test_a_settled_follower_stands_still : Bool :=
     let settled : Follow := follow_new (vec3 2.2 0.0 2.6) in
     let i : Intent := follow_intent tune wide_floor mo_rest (vec3 2.2 0.7 2.6) settled in
     let m : Vec3 := intent_move i in
-    near 0.001 (v3_length m) 0.0
+    let r : Bool := near 0.001 (v3_length m) 0.0 in
+    r
+
+// ── A collected spark pops and is despawned ──────────────────────────
+//
+// The bug report: a collected spark (the floating cube) stays visible
+// forever. The chain is touch -> pop_spark (removes the spark component
+// and the collider, starts a 0.22 s scale tween ending in end_despawn) ->
+// mo.tween advances it -> finish despawns the entity -> extract no longer
+// draws it. This test walks that chain through the real frame loop and
+// prints what it finds at each step.
+
+/// The run's collected-spark counter, or -1 when no run state exists.
+def sparks_of (w : World) : I64 :=
+    match (world_game_opt w) {
+        Option.some g0 => let g : GameState := g0 in game_sparks g,
+        Option.none => 0 - 1
+    }
+
+/// Frames until the counter first reads >= 1 (the bot took a spark), with
+/// the world at that frame. The trailing `let ... in r` is load-bearing:
+/// a def whose body ends in a bare application swallows the next def's
+/// parameter group.
+#[partial]
+def frames_until_spark (a : App) (w : World) (n : I64) (limit : I64) : Pair World I64 :=
+    let r : Pair World I64 :=
+        if n >= limit || sparks_of w >= 1
+        then Pair.pair w n
+        else frames_until_spark a (frame_world (app_frame_dt a w dt)) (n + 1) limit in
+    r
+
+/// One-line Bool flag for the trace.
+def yn (b : Bool) : String :=
+    match b {
+        true => "1",
+        false => "0"
+    }
+
+/// Is the entity's tween present? (A match cannot be bound with `;` inside
+/// a do block, so the trace's reads live in their own defs.)
+def tween_present (w : World) (e : Entity) : Bool :=
+    match (entity_tween w e) {
+        Option.some _ => true,
+        Option.none => false
+    }
+
+/// Has the entity's tween reached its duration?
+def tween_finished (w : World) (e : Entity) : Bool :=
+    match (entity_tween w e) {
+        Option.some t0 => let t : Tween := t0 in tween_done t,
+        Option.none => false
+    }
+
+/// The entity's row, or -1 when it is not in the location map.
+def row_of (w : World) (e : Entity) : I64 :=
+    match (entity_row w e) {
+        Option.some r0 => let r : I64 := r0 in r,
+        Option.none => 0 - 1
+    }
+
+/// How many components the entity's row carries.
+def ncomps (w : World) (e : Entity) : I64 :=
+    let r : I64 := List.length (components_of w e) in
+    r
+
+/// The entity's name label, or "-" when it has none. After a despawn the
+/// test's handle is stale and may alias a reused id, so the name says what
+/// the handle actually resolves to.
+def name_of (w : World) (e : Entity) : String :=
+    match (entity_name w e) {
+        Option.some s0 => let s : String := s0 in s,
+        Option.none => "-"
+    }
+
+/// Step frame by frame, printing the spark parent's state through both read
+/// paths (the entity_location map and the archetype query) plus the tween's
+/// own done flag. The pop tween lasts 0.22 s -- about 14 frames at dt -- so
+/// the trace shows the exact frame it vanishes and what the world looks like
+/// there.
+#[partial]
+def trace_frames (a : App) (w : World) (e : Entity) (n : I64) (limit : I64) : IO World :=
+    if n >= limit
+    then IO.pure w
+    else do {
+        let w1 : World := frame_world (app_frame_dt a w dt);
+        let ex : Bool := entity_exists w1 e;
+        let has : Bool := tween_present w1 e;
+        let dn : Bool := tween_finished w1 e;
+        let sp : Bool := has_named_in w1 e spark_name;
+        let qt : I64 := List.length (query_entities w1 [tween_name] []);
+        let qs : I64 := List.length (query_entities w1 [spark_name] []);
+        let ne : I64 := world_entity_count w1;
+        let _ <- IO.println (String.concat_list [
+            I64.to_string n, " ex=", yn ex, " tw=", yn has, " done=", yn dn,
+            " sp=", yn sp, " qtw=", I64.to_string qt, " qsp=", I64.to_string qs,
+            " nc=", I64.to_string (ncomps w1 e), " row=", I64.to_string (row_of w1 e),
+            " nm=", name_of w1 e, " n=", I64.to_string ne]);
+        trace_frames a w1 e (I64.add n 1) limit
+    }
+
+/// Does `e` still carry the component `name` in `w`?
+def has_named_in (w : World) (e : Entity) (name : String) : Bool :=
+    match (get_component_named w e name) {
+        Option.some _ => true,
+        Option.none => false
+    }
+
+/// How many of `es` still exist in `w`.
+#[terminating es]
+def count_alive (w : World) (es : List Entity) : I64 :=
+    match es {
+        List.empty => 0,
+        List.cons e rest => (if entity_exists w e then 1 else 0) + count_alive w rest
+    }
+
+#[test]
+def test_a_collected_spark_pops_and_is_despawned : IO Bool := do {
+    let a : App := mo_venture_autopilot tiny_level;
+    let w0 : World := app_initial_world a;
+    let sparks0 : List Entity := query_entities w0 [spark_name] [];
+    match sparks0 {
+        List.empty => do {
+            let _ <- IO.println "spark entities at start: 0";
+            IO.pure false
+        },
+        List.cons e0 rest => do {
+            let e : Entity := e0;
+            // The drawn cube is a CHILD of the spark entity (attach_model
+            // spawns model parts under the root), so track the kids too.
+            let nkids0 : I64 := List.length (children_of w0 e);
+            let kids0 : List Entity := children_of w0 e;
+            let _ <- IO.println (String.concat "spark entities at start: "
+                (I64.to_string (I64.add 1 (List.length rest))));
+            let _ <- IO.println (String.concat "spark children at start: " (I64.to_string nkids0));
+            let _ <- IO.println (String.concat "entities at start: "
+                (I64.to_string (world_entity_count w0)));
+            match (frames_until_spark a w0 0 900) {
+                Pair.pair w10 n10 => do {
+                    // Match-arm binders stay affine even for Copy types;
+                    // rebind them annotated before reusing.
+                    let w1 : World := w10;
+                    let n1 : I64 := n10;
+                    let _ <- IO.println (String.concat "collected at frame: " (I64.to_string n1));
+                    let _ <- IO.println (String.concat "entities at collection: "
+                        (I64.to_string (world_entity_count w1)));
+                    let _ <- IO.println (String.concat "at collection, parent exists: "
+                        (if entity_exists w1 e then "yes" else "no"));
+                    let during_tween : Bool := has_named_in w1 e tween_name;
+                    let _ <- IO.println (String.concat "during pop, has tween: "
+                        (if during_tween then "yes" else "no"));
+                    let _ <- IO.println (String.concat "during pop, children: "
+                        (I64.to_string (List.length (children_of w1 e))));
+                    let mesh_at_pop : I64 := List.length (query_entities w1 [mesh_name] []);
+                    let _ <- IO.println "--- trace after collection ---";
+                    let w2 : World <- trace_frames a w1 e 0 20;
+                    let parent_alive : Bool := entity_exists w2 e;
+                    let kids_alive : I64 := count_alive w2 kids0;
+                    let tweens_left : I64 := List.length (query_entities w2 [tween_name] []);
+                    let sparks_left : I64 := List.length (query_entities w2 [spark_name] []);
+                    let meshes_left : I64 := List.length (query_entities w2 [mesh_name] []);
+                    let _ <- IO.println (String.concat "after 20 frames, entities: "
+                        (I64.to_string (world_entity_count w2)));
+                    let _ <- IO.println (String.concat "after, parent exists: "
+                        (if parent_alive then "yes" else "no"));
+                    let _ <- IO.println (String.concat "after, original children alive: "
+                        (I64.to_string kids_alive));
+                    let _ <- IO.println (String.concat "after, tweens left: " (I64.to_string tweens_left));
+                    let _ <- IO.println (String.concat "after, sparks left: " (I64.to_string sparks_left));
+                    let _ <- IO.println (String.concat "after, mesh entities left: "
+                        (I64.to_string meshes_left));
+                    // The user-visible contract: the pop happened and exactly
+                    // the drawn cube left the world. Counts, not handles:
+                    // after a despawn the test's handles are stale and may
+                    // alias reused ids, so handle-based checks lie.
+                    IO.pure (n1 < 900 && during_tween
+                        && I64.beq meshes_left (I64.sub mesh_at_pop 1)
+                        && I64.beq sparks_left 0 && I64.beq tweens_left 0)
+                }
+            }
+        }
+    }
+}

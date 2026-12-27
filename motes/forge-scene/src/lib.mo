@@ -14,7 +14,7 @@ pub use lib::scene {
     transform_name, global_transform_name, parent_name,
     spawn_transform, spawn_transform_child, spawn_child_at,
     entity_transform, entity_global, entity_parent, has_parent,
-    all_transformed, transform_roots, children_of,
+    all_transformed, transform_roots, children_of, despawn_tree,
     propagate_transforms, entity_global_translation
 }
 

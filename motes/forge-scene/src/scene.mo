@@ -20,7 +20,8 @@ use std::map {HashMap, Map}
 use init::copy {Copy}
 use init::clone {Clone}
 use forge_core::ecs {
-    Entity, World, Spawned, spawn, insert_component, get_component_named
+    Entity, World, Spawned, spawn, despawn, insert_component, get_component_named,
+    empty_world, entity_exists
 }
 use forge_core::query {query_entities}
 use forge_math::{
@@ -168,6 +169,24 @@ pub def children_of (world : World) (parent_e : Entity) : List Entity :=
             })
         (all_transformed world)
 
+/// Despawn `e` and its whole subtree. Model parts are children of their
+/// root (a game's attach_model spawns them under it), so a plain `despawn`
+/// of a root orphans the parts: they keep their GlobalTransform and keep
+/// drawing -- the collected spark whose cube never disappears. Children go
+/// first: `children_of` reads Parent components, which the root's own
+/// despawn does not touch.
+#[terminating es]
+def despawn_children (world : World) (es : List Entity) : World :=
+    match es {
+        List.empty => world,
+        List.cons c rest => despawn_children (despawn_tree world c) rest
+    }
+
+#[partial]
+pub def despawn_tree (world : World) (e : Entity) : World :=
+    let r : World := despawn (despawn_children world (children_of world e)) e in
+    r
+
 // ── Propagation ─────────────────────────────────────────────────────
 //
 // Top-down depth-first: a root's global is its local; a child's global is
@@ -281,3 +300,13 @@ pub def entity_global_translation (world : World) (e : Entity) : Option Vec3 :=
         Option.none => Option.none,
         Option.some m => Option.some (mat4_translation m)
     }
+
+#[test]
+def test_despawn_tree_removes_the_whole_subtree : Bool :=
+    let root : Spawned := spawn_transform empty_world transform_identity in
+    let child : Spawned := spawn_transform_child root.world transform_identity root.entity in
+    let grand : Spawned := spawn_transform_child child.world transform_identity child.entity in
+    let w : World := despawn_tree grand.world root.entity in
+    Bool.not (entity_exists w root.entity)
+        && Bool.not (entity_exists w child.entity)
+        && Bool.not (entity_exists w grand.entity)

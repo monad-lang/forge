@@ -11,11 +11,11 @@ use std::derive {derive_copy, derive_clone, derive_debug}
 use init::copy {Copy}
 use init::clone {Clone}
 use init::id {Id}
-use forge_core::ecs {World, Entity, insert_component, get_component_named, remove_component, despawn}
+use forge_core::ecs {World, Entity, insert_component, get_component_named, remove_component}
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math::{Vec3, Vec4, Quat, f64_min}
-use forge_scene::{transform_name}
+use forge_scene::{transform_name, despawn_tree}
 use forge_schedule {world_time, time_delta}
 use lib::ease {Easing, ease}
 use lib::pose {Property, prop_blend, write_prop, v4_of_v3, v4_of_quat}
@@ -81,11 +81,14 @@ pub def entity_tween (world : World) (e : Entity) : Option Tween :=
         Option.none => Option.none
     }
 
+/// What a finished tween does to the entity. `end_despawn` removes the
+/// whole subtree: a pop's model parts are children of the tweened root, and
+/// despawning only the root would leave them drawing as orphans.
 def finish (world : World) (e : Entity) (t : Tween) : World :=
     match t.end {
         TweenEnd.end_hold => set_tween world e t,
         TweenEnd.end_remove => remove_component world e tween_name,
-        TweenEnd.end_despawn => despawn world e
+        TweenEnd.end_despawn => despawn_tree world e
     }
 
 def tween_one (dt : F64) (world : World) (e : Entity) : World :=

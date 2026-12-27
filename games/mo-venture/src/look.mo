@@ -242,17 +242,6 @@ def shown (w : World) (p : Vec3) (r : Quat) (s : Vec3) (m : MeshHandle) (mt : Ma
     let e : Spawned := spawn_transform w (transform_new p r s) in
     { world := set_mesh e.world e.entity (mesh_component m mt), entity := e.entity : Spawned }
 
-#[terminating es]
-def despawn_kids (w : World) (es : List Entity) : World :=
-    match es {
-        List.empty => w,
-        List.cons c rest => despawn_kids (despawn_tree w c) rest
-    }
-
-#[partial]
-pub def despawn_tree (w : World) (e : Entity) : World :=
-    despawn (despawn_kids w (children_of w e)) e
-
 // ── Models ──────────────────────────────────────────────────────────
 
 /// The material a model part's palette name means. Names come from

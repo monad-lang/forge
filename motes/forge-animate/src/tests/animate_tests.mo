@@ -10,7 +10,7 @@ use lib::{
     anim_event_name, crossed, Tween, TweenEnd, tween_scale, tween_translation, tween_then, end_despawn,
     set_tween, tween_by, entity_tween
 }
-use forge_core::ecs {World, Entity, Spawned, empty_world, entity_exists}
+use forge_core::ecs {World, Entity, Spawned, empty_world, entity_exists, insert_component, remove_component}
 use forge_math::{Vec3, vec3, v3_zero, v3_one, Vec4, vec4, Quat, quat_identity, quat_from_axis_angle, quat_length, f64_abs}
 use forge_scene::{NodeTransform, transform_new, transform_identity, spawn_transform, spawn_transform_child, entity_transform, set_name}
 
@@ -196,3 +196,26 @@ def test_a_despawning_tween_removes_the_entity : Bool :=
     let w1 : World := tween_by 0.3 w0 in
     let w2 : World := tween_by 0.3 w1 in
     entity_exists w1 s.entity && Bool.not (entity_exists w2 s.entity)
+
+/// A spark parent's whole career, mirroring look.mo's spawn_spark and
+/// rules.mo's pop_spark: several inserts (each a relocation), then the
+/// pop's remove/remove/set_tween, then the tween walk. The isolated test
+/// above covers a single relocation; a collected spark in the game keeps
+/// floating, so something in this longer career breaks the despawn.
+#[test]
+def test_a_relocated_spark_parent_still_despawns : Bool :=
+    let s : Spawned := spawn_transform empty_world transform_identity in
+    let w0 : World := set_name s.world s.entity "spark" in
+    let w1 : World := insert_component w0 s.entity "forge.collider" (Any.any 1) in
+    let w2 : World := insert_component w1 s.entity "mo.spin" (Any.any 2) in
+    let w3 : World := insert_component w2 s.entity "mo.spark" (Any.any 3) in
+    let w4 : World := insert_component w3 s.entity "mo.spark_index" (Any.any 0) in
+    let w5 : World := remove_component w4 s.entity "mo.spark" in
+    let w6 : World := remove_component w5 s.entity "forge.collider" in
+    let w7 : World := set_tween w6 s.entity
+        (tween_then (tween_scale v3_one (vec3 2.0 2.0 2.0) 0.25 Easing.linear) TweenEnd.end_despawn) in
+    let w8 : World := tween_by 0.1 w7 in
+    let w9 : World := tween_by 0.1 w8 in
+    let w10 : World := tween_by 0.1 w9 in
+    let w11 : World := tween_by 0.1 w10 in
+    entity_exists w9 s.entity && Bool.not (entity_exists w11 s.entity)

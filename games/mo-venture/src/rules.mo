@@ -14,7 +14,7 @@ use forge_core::ecs {World, Entity, Spawned, spawn, despawn, insert_component, r
 use forge_core::query {query_entities}
 use forge_core::world_m {WorldM, WorldM.modify}
 use forge_math {Vec3, vec3, v3_up, v3_scale, v3_add, v3_sub, v3_dot, v3_length, f64_abs, f64_max, f64_sin}
-use forge_scene {NodeTransform, transform_new, transform_name, entity_transform}
+use forge_scene {NodeTransform, transform_new, transform_name, entity_transform, despawn_tree}
 use forge_schedule {world_time, time_delta}
 use forge_render {set_mesh}
 use forge_collide {
@@ -32,7 +32,6 @@ use lib::level {
 }
 use lib::look {
     Post, post_name, spark_name, spark_index_name, goal_name, box_name, switch_name, gate_name, crate_half,
-    despawn_tree,
     hazard_name, Crumble, crumble_name, sign_name, cannon_name
 }
 use lib::mo {
@@ -133,7 +132,8 @@ def in_indices (i : I64) (xs : List I64) : Bool :=
     }
 
 /// After a replay respawned the level, despawn the sparks that were already
-/// collected before the checkpoint.
+/// collected before the checkpoint. `despawn_tree`, not `despawn`: a spark's
+/// model parts are children, and a plain despawn would leave them drawing.
 #[terminating es]
 def restore_go (world : World) (es : List Entity) (kept : Shared (List I64)) : World :=
     match es {
@@ -143,7 +143,7 @@ def restore_go (world : World) (es : List Entity) (kept : Shared (List I64)) : W
                 Option.some v0 =>
                     let i : I64 := as_i64 v0 in
                     if Shared.read kept (fn (xs : List I64) => in_indices i xs)
-                    then restore_go (despawn world e) rest kept
+                    then restore_go (despawn_tree world e) rest kept
                     else restore_go world rest kept,
                 Option.none => restore_go world rest kept
             }
